@@ -718,7 +718,7 @@ class TestSupervisorApproveToolRegistration:
         tools = await list_tools()
         sa_tool = next(t for t in tools if t.name == "supervisor_approve")
 
-        required = sa_tool.inputSchema["required"]
+        required = sa_tool.input_schema["required"]
         assert "request_id" in required
         assert "decision" in required
         assert "supervisor_id" in required

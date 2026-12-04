@@ -15,9 +15,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from dotenv import load_dotenv
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.stdio import stdio_server
-from mcp.types import TextContent, Tool
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+)
 
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
@@ -380,18 +387,13 @@ def cache_decision(operation_hash: str, decision: str, evaluation: Any):
     )
 
 
-# Create MCP server
-app = Server("phlegyas")
-
-
-@app.list_tools()
 async def list_tools() -> list[Tool]:
     """List available tools."""
     return [
         Tool(
             name="permissions__approve",
             description="Intelligent permission approval using three-tier evaluation",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "tool_name": {
@@ -413,7 +415,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="validate_operation",
             description="Validate an operation before execution (for Task agents). Returns structured approval status: 'approved', 'denied', or 'pending' (awaiting human approval with TTL).",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "tool_name": {
@@ -439,7 +441,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_approval_stats",
             description="Get statistics about approval decisions from the audit log",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {},
             },
@@ -447,7 +449,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="submit_approval",
             description="Submit human decision for a pending approval request. Use this to approve or deny operations that were escalated for human review.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "request_id": {
@@ -474,7 +476,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="poll_approval",
             description="Check the resolution status of a specific pending approval request. Returns current status including whether it has been approved, denied, or is still pending.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "request_id": {
@@ -488,7 +490,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_pending_approvals",
             description="List all pending approval requests awaiting human decision. Returns operations that were escalated and are still within their TTL window.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "workflow_id": {
@@ -505,7 +507,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="supervisor_approve",
             description="Approve, deny, or escalate a pending approval request on behalf of a supervised workflow. Enforces delegation policy constraints: cannot override Tier 1 dangerous decisions, cannot approve below confidence 0.3, and cannot approve own requests.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "request_id": {
@@ -536,7 +538,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@app.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     """Handle tool calls."""
     if name == "permissions__approve":
@@ -555,6 +556,32 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         return await handle_supervisor_approve(arguments)
     else:
         raise ValueError(f"Unknown tool: {name}")
+
+
+# --- MCP SDK 2.x registration ------------------------------------------------
+# SDK 2.x removed the @app.list_tools()/@app.call_tool() decorators: handlers are
+# constructor kwargs taking (ctx, params) and returning full result types, and
+# the low-level server no longer turns handler exceptions into error results.
+# These adapters keep list_tools()/call_tool() as plain, directly testable
+# functions and restore the v1 "exception -> is_error result" behavior.
+
+
+async def _on_list_tools(
+    ctx: ServerRequestContext, params: PaginatedRequestParams | None
+) -> ListToolsResult:
+    return ListToolsResult(tools=await list_tools())
+
+
+async def _on_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+    try:
+        content = await call_tool(params.name, params.arguments or {})
+    except Exception as exc:
+        logger.error("Tool %s failed: %s", params.name, exc)
+        return CallToolResult(content=[TextContent(type="text", text=str(exc))], is_error=True)
+    return CallToolResult(content=content)
+
+
+app = Server("phlegyas", on_list_tools=_on_list_tools, on_call_tool=_on_call_tool)
 
 
 @dataclass
