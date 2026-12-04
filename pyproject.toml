@@ -21,10 +21,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "mcp>=1.0.0",
-    "anthropic>=0.39.0",
-    "pydantic>=2.0.0",
-    "python-dotenv>=1.0.0",
+    "mcp>=2.3,<3",
+    "anthropic>=2.17,<3",
+    "pydantic>=2.12",
+    "python-dotenv>=1.2",
 ]
 
 [project.urls]
@@ -34,14 +34,14 @@ Issues = "https://github.com/innago-property-management/phlegyas/issues"
 
 [project.optional-dependencies]
 slack = [
-    "slack-sdk>=3.31.0",
+    "slack-sdk>=3.49",
 ]
 dev = [
-    "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
-    "pytest-mock>=3.14.0",
-    "black>=24.0.0",
-    "ruff>=0.4.0",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "pytest-mock>=3.17",
+    "black>=26.10",
+    "ruff>=0.17",
 ]
 
 [project.scripts]
@@ -60,6 +60,7 @@ packages = ["phlegyas"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]

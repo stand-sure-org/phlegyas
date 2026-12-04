@@ -1,7 +1,7 @@
 # Auto-generated for CI merge-checks (pip-audit, pip-licenses)
 # Source of truth is pyproject.toml — this file is for CI tooling only
-mcp>=1.0.0
-anthropic>=0.39.0
-pydantic>=2.0.0
-python-dotenv>=1.0.0
+mcp>=2.3,<3
+anthropic>=2.17,<3
+pydantic>=2.12
+python-dotenv>=1.2
 
