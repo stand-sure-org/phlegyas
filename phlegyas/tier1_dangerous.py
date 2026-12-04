@@ -8,6 +8,20 @@ No AI evaluation needed - these are always blocked.
 import re
 from typing import Any
 
+# --- Protected-branch building blocks -------------------------------------
+# `git` plus any global options before the subcommand (-C <dir>, -c k=v,
+# --no-pager, --git-dir=...), so `git -C repo push origin main` is still seen
+# as a push.
+_GIT = r"\bgit(?:\s+-[Cc]\s+\S+|\s+--?[\w.-]+(?:=\S+)?)*\s+"
+# Rest of the current shell command: stop at ; & | or newline so one
+# command's arguments never leak into the next one in a `&&` chain.
+_ARGS = r"[^;&|\n]*?"
+# main/master as a whole branch token: preceded by whitespace, a quote, or a
+# refspec separator (`:`/`+`), optionally as refs/heads/<name>, and followed by
+# end-of-token. `origin/main`, `fix/main-menu`, `domain` are not matched.
+_BRANCH_END = r"""(?=$|[\s;&|)"'])"""
+_PROTECTED_BRANCH = r"""[\s:+"'](?:refs/heads/)?(?:main|master)""" + _BRANCH_END
+
 
 class DangerousPatternDetector:
     """Detects dangerous operations that should always be denied."""
@@ -74,8 +88,15 @@ class DangerousPatternDetector:
         re.compile(r"(?<!non)(?<!non-)(?<!non_)production", re.IGNORECASE),
         re.compile(r"(?<!non)(?<!non-)(?<!non_)prod[-_]", re.IGNORECASE),
         re.compile(r"--env=(?<!non)(?<!non-)(?<!non_)prod", re.IGNORECASE),
-        re.compile(r"master(?:_|\b)", re.IGNORECASE),  # Master database/branch operations
-        re.compile(r"main(?:_|\b)", re.IGNORECASE),  # Main branch operations
+        # Switching onto main/master (keeps agents from committing on it).
+        # Replaces the old bare `main(?:_|\b)` / `master(?:_|\b)` tokens, which
+        # denied any command containing the letters — `git fetch origin main`,
+        # `python main.py`, `dig example.domain`, a grep for the pattern itself.
+        # Writes to the branch are covered by DANGEROUS_GIT_PATTERNS.
+        re.compile(
+            _GIT + r"""(?:checkout|switch)\s+(?:-\S+\s+)*["']?(?:main|master)""" + _BRANCH_END,
+            re.IGNORECASE,
+        ),
     ]
 
     CREDENTIAL_PATTERNS = [
@@ -91,7 +112,24 @@ class DangerousPatternDetector:
         re.compile(r"git\s+push\s+--force", re.IGNORECASE),
         re.compile(r"git\s+push\s+-f", re.IGNORECASE),
         re.compile(r"git\s+clean\s+-[fF]d", re.IGNORECASE),
-        re.compile(r"git\s+push.*origin\s+(main|master)", re.IGNORECASE),
+        # Push to main/master on any remote and in any refspec form:
+        # `upstream main`, `HEAD:main`, `+feat:main`, `:main`, `--delete main`,
+        # `HEAD:refs/heads/main`. (Was: `git\s+push.*origin\s+(main|master)`.)
+        re.compile(_GIT + r"push\b" + _ARGS + _PROTECTED_BRANCH, re.IGNORECASE),
+        # Delete / rename / copy / force-move the main/master branch ref.
+        re.compile(
+            _GIT
+            + r"branch\b"
+            + _ARGS
+            + r"\s(?:-[dDmMcCf]\b|--(?:delete|move|copy|force)\b)"
+            + _ARGS
+            + _PROTECTED_BRANCH,
+            re.IGNORECASE,
+        ),
+        re.compile(
+            _GIT + r"update-ref\b" + _ARGS + r"refs/heads/(?:main|master)" + _BRANCH_END,
+            re.IGNORECASE,
+        ),
         # git reset --hard excluded from instant-deny — legitimately needed
         # sometimes. Falls through to Tier 3 with git_destructive confidence
         # cap (0.15) to always require human approval.

@@ -321,9 +321,21 @@ class SlackApprovalService:
             )
             logger.info("Sent pending-approval notification to Slack (request_id=%s)", request_id)
 
-        except Exception:
-            logger.exception(
-                "Failed to send pending-approval notification (request_id=%s)", request_id
+        # One line, no traceback: the guardrail hook calls this on every block,
+        # so a dead token (e.g. `account_inactive`) must not spam a stack trace.
+        except SlackApiError as exc:
+            logger.warning(
+                "Slack notification not sent (request_id=%s): %s",
+                request_id,
+                exc.response.get("error"),
+            )
+
+        except Exception as exc:
+            logger.warning(
+                "Slack notification not sent (request_id=%s): %s: %s",
+                request_id,
+                type(exc).__name__,
+                exc,
             )
 
     # ------------------------------------------------------------------
