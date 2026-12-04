@@ -460,6 +460,56 @@ class TestSlackNotifyPending:
             request_id="req-runtime-error",
         )
 
+    @pytest.mark.asyncio
+    async def test_notify_pending_slack_api_error_logs_one_line_without_traceback(
+        self, service, caplog
+    ):
+        """A dead Slack account (account_inactive) must log ONE warning line, no traceback.
+
+        The guardrail hook runs on every Bash call; a traceback per call is noise
+        that buries the real block reason.
+        """
+        service.web_client.chat_postMessage.side_effect = FakeSlackApiError(
+            "The request to the Slack API failed.", "account_inactive"
+        )
+
+        with caplog.at_level("DEBUG", logger="phlegyas.slack"):
+            await service.notify_pending(
+                tool_name="Bash",
+                input_data={"command": "ls"},
+                reasoning="Listing",
+                category="benign",
+                request_id="req-inactive",
+            )
+
+        records = [r for r in caplog.records if r.name == "phlegyas.slack"]
+        assert len(records) == 1
+        assert records[0].levelname == "WARNING"
+        assert records[0].exc_info is None
+        assert "account_inactive" in records[0].getMessage()
+
+    @pytest.mark.asyncio
+    async def test_notify_pending_unexpected_error_logs_one_line_without_traceback(
+        self, service, caplog
+    ):
+        """Unexpected errors in notify_pending must also log one line, no traceback."""
+        service.web_client.chat_postMessage.side_effect = RuntimeError("network unavailable")
+
+        with caplog.at_level("DEBUG", logger="phlegyas.slack"):
+            await service.notify_pending(
+                tool_name="Bash",
+                input_data={"command": "ls"},
+                reasoning="Listing",
+                category="benign",
+                request_id="req-runtime",
+            )
+
+        records = [r for r in caplog.records if r.name == "phlegyas.slack"]
+        assert len(records) == 1
+        assert records[0].levelname == "WARNING"
+        assert records[0].exc_info is None
+        assert "network unavailable" in records[0].getMessage()
+
 
 # ---------------------------------------------------------------------------
 # TestSlackDecisionHandling
