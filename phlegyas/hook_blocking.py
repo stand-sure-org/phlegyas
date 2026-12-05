@@ -21,10 +21,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from phlegyas import file_queue
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
 
 logger = logging.getLogger(__name__)
+
+# Single source of truth lives in file_queue; tests patch this name to isolate.
+DEFAULT_QUEUE_DIR = file_queue.DEFAULT_QUEUE_DIR
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +53,7 @@ class BlockingConfig:
     supervisor_timeout: int = 60
     human_timeout: int = 120
     poll_interval: float = 2.0
-    queue_dir: Path = field(default_factory=lambda: Path.home() / ".claude" / "pending-approvals")
+    queue_dir: Path = field(default_factory=lambda: DEFAULT_QUEUE_DIR)
     supervisor_id: str | None = None
     workflow_id: str | None = None
     agent_id: str | None = None
@@ -59,9 +63,7 @@ class BlockingConfig:
 def get_blocking_config() -> BlockingConfig:
     """Build a BlockingConfig from environment variables with defaults."""
     queue_dir_str = os.getenv("PHLEGYAS_QUEUE_DIR")
-    queue_dir = (
-        Path(queue_dir_str) if queue_dir_str else Path.home() / ".claude" / "pending-approvals"
-    )
+    queue_dir = Path(queue_dir_str) if queue_dir_str else DEFAULT_QUEUE_DIR
 
     def _safe_int(var: str, default: int) -> int:
         try:

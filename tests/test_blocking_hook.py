@@ -71,7 +71,10 @@ class TestGetBlockingConfig:
         assert config.supervisor_timeout == 60
         assert config.human_timeout == 120
         assert config.poll_interval == 2.0
-        assert config.queue_dir == Path.home() / ".claude" / "pending-approvals"
+        from phlegyas import file_queue, hook_blocking
+
+        assert file_queue.DEFAULT_QUEUE_DIR == Path.home() / ".claude" / "pending-approvals"
+        assert config.queue_dir == hook_blocking.DEFAULT_QUEUE_DIR
         assert config.supervisor_id is None
         assert config.workflow_id is None
         assert config.agent_id is None

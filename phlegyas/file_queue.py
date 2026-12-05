@@ -19,6 +19,8 @@ from phlegyas.sanitize import sanitize_value as _sanitize_value
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_QUEUE_DIR = Path.home() / ".claude" / "pending-approvals"
+
 
 class FileQueueWriter:
     """
@@ -28,7 +30,7 @@ class FileQueueWriter:
     must never disrupt the MCP response path.
     """
 
-    DEFAULT_QUEUE_DIR = Path.home() / ".claude" / "pending-approvals"
+    DEFAULT_QUEUE_DIR = DEFAULT_QUEUE_DIR
 
     def __init__(self, queue_dir: Path | None = None, resolve_ttl: int | None = None):
         self.queue_dir = queue_dir if queue_dir is not None else self.DEFAULT_QUEUE_DIR

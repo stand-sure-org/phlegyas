@@ -230,7 +230,10 @@ class TestFileQueueWriter:
         from phlegyas.file_queue import FileQueueWriter
 
         writer = FileQueueWriter()
-        assert writer.queue_dir == Path.home() / ".claude" / "pending-approvals"
+        from phlegyas import file_queue
+
+        assert file_queue.DEFAULT_QUEUE_DIR == Path.home() / ".claude" / "pending-approvals"
+        assert writer.queue_dir == FileQueueWriter.DEFAULT_QUEUE_DIR
 
     def test_custom_queue_dir(self, tmp_path):
         """Custom queue directory should override the default."""
