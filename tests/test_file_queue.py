@@ -220,8 +220,8 @@ class TestFileQueueWriter:
         writer = FileQueueWriter(queue_dir=tmp_path)
         pending = self._make_pending()
 
-        # Simulate a write error by making open() fail
-        with patch("builtins.open", side_effect=PermissionError("Permission denied")):
+        # Simulate a write error by making the temp-file open fail
+        with patch("phlegyas.file_queue.os.open", side_effect=PermissionError("Permission denied")):
             result = writer.write_pending(pending, "test summary")
             assert result is None
 
@@ -230,7 +230,10 @@ class TestFileQueueWriter:
         from phlegyas.file_queue import FileQueueWriter
 
         writer = FileQueueWriter()
-        assert writer.queue_dir == Path.home() / ".claude" / "pending-approvals"
+        from phlegyas import file_queue
+
+        assert file_queue.DEFAULT_QUEUE_DIR == Path.home() / ".claude" / "pending-approvals"
+        assert writer.queue_dir == FileQueueWriter.DEFAULT_QUEUE_DIR
 
     def test_custom_queue_dir(self, tmp_path):
         """Custom queue directory should override the default."""

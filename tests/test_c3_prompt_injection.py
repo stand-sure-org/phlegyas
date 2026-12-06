@@ -584,7 +584,8 @@ class TestParseToolUseResponseFallbacks:
 
         result = evaluator._parse_tool_use_response(MockResponse())
         assert result.decision == Decision.ASK_USER
-        assert result.confidence == 0.5
+        assert result.confidence == 0.0
+        assert result.category_source == "fallback"
 
     def test_wrong_tool_name_returns_ask_user(self, evaluator):
         """tool_use block with wrong name should fail closed."""

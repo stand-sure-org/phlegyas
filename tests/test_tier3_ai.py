@@ -134,8 +134,9 @@ class TestAIEvaluator:
 
         result = evaluator._parse_tool_use_response(MockResponse())
         assert result.decision == "ask_user"
-        assert result.category == "moderate_risk"
-        assert result.confidence == 0.5
+        assert result.category == "high_risk"
+        assert result.category_source == "fallback"
+        assert result.confidence == 0.0
 
     def test_should_parse_mixed_text_and_tool_use_response(
         self, evaluator, mock_anthropic_tool_use_response
@@ -173,7 +174,8 @@ class TestAIEvaluator:
 
         result = evaluator._parse_tool_use_response(MockResponse())
         assert result.decision == "ask_user"
-        assert result.category == "moderate_risk"
+        assert result.category == "high_risk"
+        assert result.category_source == "fallback"
         assert "malformed" in result.reasoning.lower() or "Malformed" in result.reasoning
 
     def test_should_parse_suggested_message_from_tool_use(

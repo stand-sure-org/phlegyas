@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from phlegyas.risk import effective_category, rank
+
 if TYPE_CHECKING:
     from phlegyas.approver_mcp import PendingApproval
 
@@ -29,12 +31,19 @@ class SupervisorDelegationPolicy:
     Validation order (fail-fast):
     1. workflow_id match
     2. Tier 1 block
-    3. Confidence floor (approve only)
-    4. Self-approval guard
+    3. Critical is never delegable (approve only)
+    4. Confidence floor, when a confidence exists (approve only)
+    5. Self-approval guard
+
+    Risk is judged by the effective category (unclassified counts as
+    high_risk). Before delegation grants exist (P3) supervisors may approve up
+    to SUPERVISOR_CEILING. A missing confidence is not invented, and requests
+    without one cannot be approved by a supervisor.
     """
 
     BLOCKED_TIERS = {"tier1_dangerous"}
     MIN_CONFIDENCE = 0.3
+    SUPERVISOR_CEILING = "high_risk"
 
     def validate(
         self,
@@ -60,7 +69,20 @@ class SupervisorDelegationPolicy:
                 message=f"Cannot override {pending.tier} decisions — these require human review",
             )
 
-        # 3. Confidence floor (only for "approve" decision)
+        # 3. Category ceiling (only for "approve" decision)
+        if decision == "approve":
+            category = effective_category(
+                getattr(pending, "category", None), getattr(pending, "category_source", None)
+            )
+            if rank(category) > rank(self.SUPERVISOR_CEILING):
+                return PolicyViolation(
+                    code="critical_override",
+                    message=f"Cannot delegate approval of {category} operations",
+                )
+
+        # 4. Confidence floor (only for "approve"). A missing confidence means no
+        # AI evaluation ran (e.g. hook requests): unclassified work escalates to
+        # the human rather than being delegated.
         if decision == "approve":
             if pending.confidence is None or pending.confidence < self.MIN_CONFIDENCE:
                 return PolicyViolation(
@@ -69,7 +91,7 @@ class SupervisorDelegationPolicy:
                     f"(minimum: {self.MIN_CONFIDENCE})",
                 )
 
-        # 4. Self-approval guard
+        # 5. Self-approval guard
         if supervisor_id == pending.agent_id:
             return PolicyViolation(
                 code="self_approval",

@@ -3,9 +3,80 @@ Pytest configuration and shared fixtures for phlegyas tests.
 """
 
 import json
+import os
+import pwd
+from pathlib import Path
 from typing import Any
 
 import pytest
+
+# The user's live approval queue, resolved from the passwd entry so that a
+# patched HOME cannot hide it.
+_REAL_QUEUE = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".claude" / "pending-approvals"
+
+
+def _snapshot(path: Path) -> frozenset[str]:
+    try:
+        return frozenset(p.name for p in path.iterdir())
+    except OSError:
+        return frozenset()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _real_queue_untouched():
+    """Fail the run if any test adds or removes files in the live queue."""
+    before = _snapshot(_REAL_QUEUE)
+    yield
+    after = _snapshot(_REAL_QUEUE)
+    assert after == before, (
+        f"tests modified the live approval queue {_REAL_QUEUE}: "
+        f"added={sorted(after - before)} removed={sorted(before - after)}"
+    )
+
+
+@pytest.fixture(autouse=True)
+def isolated_queue_dir(tmp_path, monkeypatch):
+    """Point every queue writer at a per-test temp dir (S0 test isolation).
+
+    Injected through class/module attributes, not PHLEGYAS_QUEUE_DIR, because
+    the guard stops trusting that env var.
+    """
+    queue_dir = tmp_path / "pending-approvals"
+    from phlegyas import hook_blocking, policy
+    from phlegyas.file_queue import FileQueueWriter
+
+    # Never let an installed /Library policy leak into tests.
+    monkeypatch.setattr(policy, "POLICY_PATH", tmp_path / "no-policy" / "policy.json")
+    # ...nor installed trust anchors.
+    from phlegyas import signing
+
+    monkeypatch.setattr(signing, "TRUST_DIR", tmp_path / "no-trust")
+
+    monkeypatch.setattr(FileQueueWriter, "DEFAULT_QUEUE_DIR", queue_dir)
+    monkeypatch.setattr(hook_blocking, "DEFAULT_QUEUE_DIR", queue_dir)
+    from phlegyas.approver_mcp import state
+
+    if state.file_queue is not None:
+        monkeypatch.setattr(state.file_queue, "queue_dir", queue_dir)
+    return queue_dir
+
+
+@pytest.fixture(autouse=True)
+def osascript_calls(monkeypatch):
+    """Capture osascript invocations instead of showing real notifications."""
+    calls: list[list[str]] = []
+    from phlegyas import notifiers
+
+    real_run = notifiers.subprocess.run
+
+    def _fake_run(args, *a, **k):
+        if args and args[0] == "osascript":
+            calls.append(list(args))
+            return None
+        return real_run(args, *a, **k)
+
+    monkeypatch.setattr(notifiers.subprocess, "run", _fake_run)
+    return calls
 
 
 @pytest.fixture(autouse=True, scope="session")

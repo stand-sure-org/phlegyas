@@ -28,12 +28,14 @@ from mcp.types import (
 
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
+from phlegyas.policy import current_policy
+from phlegyas.risk import CategorySource, effective_category
 from phlegyas.sanitize import sanitize_value as _sanitize_value
 from phlegyas.supervisor_policy import SupervisorDelegationPolicy
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 from phlegyas.tier2_5_trust import ScriptTrustStore
 from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
-from phlegyas.tier3_ai import AIEvaluator, EvaluationResult
+from phlegyas.tier3_ai import AIEvaluator, Category, EvaluationResult
 
 # Conditional import — slack is an optional dependency
 try:
@@ -75,6 +77,9 @@ class PendingApproval:
     reason: str = ""
     confidence: float | None = None
     tier: str = ""
+    # Risk label and its provenance; see phlegyas.risk. Never read back from a file.
+    category: str | None = None
+    category_source: str = CategorySource.NONE
     workflow_id: str | None = None
     agent_id: str | None = None
     pending_ttl_seconds: int = 1800
@@ -85,6 +90,11 @@ class PendingApproval:
     resolved_at: datetime | None = None
     resolved_by: str | None = None  # "human:<id>", "supervisor:<id>", "ttl_expiry"
     resolution: str | None = None  # "approved", "denied", "expired"
+
+    @property
+    def effective_category(self) -> Category:
+        """Category used for policy: unclassified/fallback counts as high_risk."""
+        return effective_category(self.category, self.category_source)
 
     def __post_init__(self) -> None:
         if self.expires_at is None:
@@ -802,6 +812,8 @@ def _validate_create_pending(
     confidence: float | None,
     log_level: str = "warning",
     request_id: str | None = None,
+    category: str | None = None,
+    category_source: str = CategorySource.NONE,
 ) -> list[TextContent]:
     """Create a pending approval, notify, audit-log, and return the response."""
     if request_id is None:
@@ -817,6 +829,8 @@ def _validate_create_pending(
         reason=reason,
         confidence=confidence,
         tier=tier,
+        category=category,
+        category_source=category_source,
         workflow_id=workflow_id,
         agent_id=agent_id,
         pending_ttl_seconds=state.pending_ttl_seconds,
@@ -1043,6 +1057,8 @@ async def handle_validate_operation(arguments: dict[str, Any]) -> list[TextConte
         confidence=tier_result.confidence,
         log_level="warning",
         request_id=request_id,
+        category=evaluation.category if evaluation else None,
+        category_source=evaluation.category_source if evaluation else CategorySource.NONE,
     )
 
 
@@ -1102,6 +1118,33 @@ async def handle_get_approval_stats(arguments: dict[str, Any]) -> list[TextConte
         ]
 
 
+def _unsigned_approval_refused(pending: PendingApproval, by: str) -> list[TextContent] | None:
+    """Under enforce, approvals need a signed decision file (DESIGN section 5.8).
+
+    Returns the refusal response, or None when the approval may proceed.
+    Denials and escalations never come through here.
+    """
+    if current_policy().require_signed_decisions != "enforce":
+        return None
+    message = "Approval requires a signed decision (require_signed_decisions=enforce)."
+    logger.warning(f"REFUSED unsigned approval by {by} for {pending.request_id}")
+    write_audit_log(
+        pending.tool_name,
+        pending.input_data,
+        "refused",
+        "signed_decision_required",
+        f"Unsigned approval attempt by {by}",
+        pending.confidence,
+    )
+    result = {
+        "success": False,
+        "error": "signed_decision_required",
+        "request_id": pending.request_id,
+        "message": message,
+    }
+    return [TextContent(type="text", text=json.dumps(result))]
+
+
 async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]:
     """
     Handle submit_approval tool call.
@@ -1137,6 +1180,11 @@ async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]
             "expired_at": pending.expires_at.isoformat(),
         }
         return [TextContent(type="text", text=json.dumps(result))]
+
+    if decision == "approve":
+        refused = _unsigned_approval_refused(pending, f"human:{approver_id}")
+        if refused is not None:
+            return refused
 
     # Process the decision
     if decision == "approve":
@@ -1265,7 +1313,9 @@ def _load_pending_from_file(request_id: str, file_queue: FileQueueWriter) -> Pen
     file queue without going through the MCP server).
 
     Returns None if file not found or missing required fields.
-    Sets confidence to 0.5 when the file has confidence=None (hook-originated).
+    The file is agent-writable, so risk labels in it are ignored: the result is
+    always unclassified (category_source "none"), which policy treats as
+    high_risk. A missing confidence stays None; nothing is invented.
     """
     data = file_queue.read_pending(request_id)
     if data is None:
@@ -1278,10 +1328,9 @@ def _load_pending_from_file(request_id: str, file_queue: FileQueueWriter) -> Pen
         logger.warning(f"File for {request_id} missing required fields (request_id, tool_name)")
         return None
 
-    # Hook-originated files may have confidence=None; default to 0.5
     confidence = data.get("confidence")
-    if confidence is None:
-        confidence = 0.5
+    if not isinstance(confidence, int | float) or isinstance(confidence, bool):
+        confidence = None
 
     # Parse timestamps with fallback
     created_at = datetime.now(UTC)
@@ -1355,6 +1404,11 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
             "expired_at": pending.expires_at.isoformat(),
         }
         return [TextContent(type="text", text=json.dumps(result))]
+
+    if decision == "approve":
+        refused = _unsigned_approval_refused(pending, f"supervisor:{supervisor_id}")
+        if refused is not None:
+            return refused
 
     # Run delegation policy validation
     violation = state.supervisor_policy.validate(pending, supervisor_id, workflow_id, decision)

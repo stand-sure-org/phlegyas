@@ -24,6 +24,7 @@ from typing import Any
 from anthropic import Anthropic
 from pydantic import BaseModel
 
+from phlegyas.risk import CategorySource
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,8 @@ class EvaluationResult(BaseModel):
     reasoning: str
     confidence: float  # 0.0-1.0
     suggested_message: str | None = None
+    # Where the category came from; anything but "ai"/"rule" counts as high_risk.
+    category_source: CategorySource = CategorySource.AI
 
 
 class AIEvaluator:
@@ -206,6 +209,7 @@ class AIEvaluator:
                 category=Category.CRITICAL,
                 reasoning=f"AI evaluation failed: {str(e)}",
                 confidence=0.0,
+                category_source=CategorySource.FALLBACK,
                 suggested_message="AI evaluation service unavailable - manual approval required",
             )
 
@@ -345,17 +349,19 @@ Use the security_evaluation tool to submit your assessment."""
                     logger.warning("Malformed tool_use response: %s", e)
                     return EvaluationResult(
                         decision=Decision.ASK_USER,
-                        category=Category.MODERATE_RISK,
+                        category=Category.HIGH_RISK,
                         reasoning="Malformed tool_use response from AI",
-                        confidence=0.5,
+                        confidence=0.0,
+                        category_source=CategorySource.FALLBACK,
                     )
 
         # Fallback: no tool_use block found
         return EvaluationResult(
             decision=Decision.ASK_USER,
-            category=Category.MODERATE_RISK,
+            category=Category.HIGH_RISK,
             reasoning="No structured evaluation in AI response",
-            confidence=0.5,
+            confidence=0.0,
+            category_source=CategorySource.FALLBACK,
         )
 
     def _apply_confidence_caps(

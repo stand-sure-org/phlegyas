@@ -163,6 +163,9 @@ pytest -m integration
 ### Running the MCP Server
 
 ```bash
+# The PreToolUse guard runs from a pinned runtime, never from this checkout.
+# See deploy/README.md (scripts/release-runtime.sh, managed settings).
+
 # Run directly with Python (official MCP SDK)
 python phlegyas/approver_mcp.py
 ```
@@ -408,7 +411,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**663 tests, 100% passing.**
+**1174 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -597,6 +600,7 @@ phlegyas/
   supervisor_policy.py     # Supervisor delegation policy enforcement
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
+  guard.py                 # PreToolUse hook entry point (python -I -m phlegyas.guard); exits only 0 or 2
 
 tests/
   conftest.py                  # Shared fixtures and test data

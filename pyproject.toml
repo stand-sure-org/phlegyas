@@ -25,6 +25,7 @@ dependencies = [
     "anthropic>=2.17,<3",
     "pydantic>=2.12",
     "python-dotenv>=1.2",
+    "cryptography>=46",
 ]
 
 [project.urls]

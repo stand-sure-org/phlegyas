@@ -25,6 +25,17 @@ import pytest
 
 @pytest.mark.unit
 class TestIsBlockingMode:
+    @pytest.fixture(autouse=True)
+    def _interactive_session(self, monkeypatch):
+        """Run as an interactive session whatever session runs the tests."""
+        for var in (
+            "CYGNUS_AGENT_ID",
+            "CYGNUS_WORKFLOW_ID",
+            "PHLEGYAS_NONINTERACTIVE",
+            "CLAUDE_CODE_ENTRYPOINT",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
     def test_returns_true_when_env_is_blocking(self, monkeypatch):
         monkeypatch.setenv("PHLEGYAS_APPROVAL_MODE", "blocking")
         from phlegyas.hook_blocking import is_blocking_mode
@@ -71,7 +82,10 @@ class TestGetBlockingConfig:
         assert config.supervisor_timeout == 60
         assert config.human_timeout == 120
         assert config.poll_interval == 2.0
-        assert config.queue_dir == Path.home() / ".claude" / "pending-approvals"
+        from phlegyas import file_queue, hook_blocking
+
+        assert file_queue.DEFAULT_QUEUE_DIR == Path.home() / ".claude" / "pending-approvals"
+        assert config.queue_dir == hook_blocking.DEFAULT_QUEUE_DIR
         assert config.supervisor_id is None
         assert config.workflow_id is None
         assert config.agent_id is None
@@ -93,7 +107,10 @@ class TestGetBlockingConfig:
         assert config.supervisor_timeout == 30
         assert config.human_timeout == 60
         assert config.poll_interval == 0.5
-        assert config.queue_dir == Path("/tmp/test-queue")
+        # S2: the guard never takes its queue dir from env.
+        from phlegyas import hook_blocking
+
+        assert config.queue_dir == hook_blocking.DEFAULT_QUEUE_DIR
         assert config.supervisor_id == "sup-001"
         assert config.workflow_id == "wf-001"
         assert config.agent_id == "agent-001"
@@ -143,7 +160,14 @@ class TestCreatePendingApproval:
         assert data["tool_name"] == "Bash"
         assert data["status"] == "pending"
         assert data["source"] == "hook"
-        assert data["schema_version"] == 2
+        # v3: the full operation and its hash (DESIGN section 5.1), v2 fields kept
+        assert data["schema_version"] == 3
+        assert data["operation"] == {
+            "tool_name": "Bash",
+            "input": {"command": "npm install lodash"},
+        }
+        assert data["op_hash"].startswith("sha256:")
+        assert "operation_c14n" in data
         assert "request_id" in data
         assert "created_at" in data
         assert "expires_at" in data

@@ -116,8 +116,8 @@ class TestLoadPendingFromFile:
         assert result.tier == "tier3_needs_human"
 
     @pytest.mark.unit
-    def test_load_pending_from_file_sets_default_confidence(self, tmp_path: Path):
-        """Sets confidence to 0.5 when file has confidence=None (hook-originated)."""
+    def test_load_pending_from_file_keeps_missing_confidence(self, tmp_path: Path):
+        """A hook-originated file has no confidence; none is invented (S1)."""
         fq = FileQueueWriter(queue_dir=tmp_path)
         data = {
             "schema_version": 1,
@@ -137,7 +137,7 @@ class TestLoadPendingFromFile:
         result = _load_pending_from_file("req-hook", fq)
 
         assert result is not None
-        assert result.confidence == 0.5
+        assert result.confidence is None
 
     @pytest.mark.unit
     def test_load_pending_from_file_missing_file_returns_none(self, tmp_path: Path):
