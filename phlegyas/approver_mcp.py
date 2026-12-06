@@ -33,7 +33,7 @@ from phlegyas.risk import CategorySource, effective_category
 from phlegyas.sanitize import sanitize_value as _sanitize_value
 from phlegyas.supervisor_policy import SupervisorDelegationPolicy
 from phlegyas.tier1_dangerous import DangerousPatternDetector
-from phlegyas.tier2_5_trust import ScriptTrustStore
+from phlegyas.tier2_5_trust import ScriptTrustStore, load_trust_store
 from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
 from phlegyas.tier3_ai import AIEvaluator, Category, EvaluationResult
 
@@ -140,7 +140,8 @@ class ApproverState:
         self.supervisor_policy = SupervisorDelegationPolicy()
         safe_pattern_store = SafePatternStore()
         self.safe_detector = SafeOperationDetector(user_store=safe_pattern_store)
-        self.trust_store = ScriptTrustStore()
+        # None: load the root-protected store on each call (tests inject one).
+        self.trust_store: ScriptTrustStore | None = None
 
         # -- AI evaluator --
         self.ai_evaluator: AIEvaluator | None = None
@@ -629,7 +630,8 @@ async def _evaluate_tiers(tool_name: str, input_data: dict[str, Any]) -> TierRes
         return TierResult(tier="tier2_safe", decision="allow", reason=safe_category)
 
     # Tier 2.5: Check script trust store (TOFU - Trust On First Use)
-    is_trusted, trust_category = state.trust_store.is_trusted(tool_name, input_data)
+    trust_store = state.trust_store if state.trust_store is not None else load_trust_store()
+    is_trusted, trust_category = trust_store.is_trusted(tool_name, input_data)
     if is_trusted:
         logger.info(f"APPROVED (Tier 2.5): {trust_category}")
         write_audit_log(tool_name, input_data, "allow", "tier2_5_trusted_script", trust_category)

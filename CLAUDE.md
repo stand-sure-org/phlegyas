@@ -198,11 +198,10 @@ ruff check --fix phlegyas/ tests/
    - Checks: read-only tools, safe bash commands (git/test/lint/build/info), safe directories
    - Returns: `(is_safe: bool, category: str | None)`
 
-3. **Tier 2.5: ScriptTrustStore** (phlegyas/tier2_5_trust.py:54)
-   - TOFU (Trust On First Use) with SHA-256 content hashing
-   - Human trusts a script once via `phlegyas-trust` CLI; auto-approves if hash matches
-   - Hash mismatch or missing file → falls through to Tier 3
-   - Persistent store at `~/.claude/trusted-scripts.json`
+3. **Tier 2.5: ScriptTrustStore** (phlegyas/tier2_5_trust.py)
+   - Scripts pinned by SHA-256 (plus pinned dependencies) in a root-owned store
+   - Only a single plain invocation matches; hash mismatch or missing file → Tier 3
+   - Store at `/Library/Application Support/Phlegyas/trusted-scripts.json` (see below)
    - Returns: `(is_trusted: bool, category: str | None)`
 
 4. **Tier 3: AIEvaluator** (phlegyas/tier3_ai.py:26)
@@ -303,31 +302,31 @@ claude -p "Your task here" \
 
 ## Script Trust Store (Tier 2.5)
 
-Trust scripts for auto-approval using content hashing (TOFU model).
+A human pins a script (and any files it sources or runs) by SHA-256. Afterwards a
+**single plain invocation** of it skips Tier 3, in both the guard and the MCP server,
+including in blocking mode.
 
-### CLI: `phlegyas-trust`
+### Rules
+- Store: `/Library/Application Support/Phlegyas/trusted-scripts.json`, root-owned, file 0644,
+  directory 0755, not a symlink. Anything else is treated as an empty store, so agents can't
+  trust their own scripts.
+- Match: an absolute or unquoted `~/` path, optionally after `/bin/bash` or `/bin/sh`, then
+  arguments. Any `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, backtick or newline
+  means no match (conservatively, even inside quotes). Relative paths, symlinked paths and
+  `..` never match (a symlinked trusted script would load the link's neighbours).
+- Every call re-hashes the script and its pinned dependencies. Non-regular files and files over
+  1 MiB never match. Tier 1 still runs first.
+
+### CLI: `phlegyas-trust` (prints; you install with sudo)
 ```bash
-# Trust a script (computes SHA-256, adds to store)
-phlegyas-trust /path/to/script.sh --note "Morning schedule"
+phlegyas-trust /path/to/script.sh --with /path/to/sourced.sh --note "why" > /tmp/trusted.json
+sudo install -o root -g wheel -m 644 /tmp/trusted.json \
+  "/Library/Application Support/Phlegyas/trusted-scripts.json"
 
-# List all trusted scripts
 phlegyas-trust --list
-
-# Revoke trust
-phlegyas-trust --revoke /path/to/script.sh
-
-# Verify all hashes still match
 phlegyas-trust --verify
+phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install as above
 ```
-
-### How It Works
-- Human trusts a script once → SHA-256 hash stored in `~/.claude/trusted-scripts.json`
-- On execution, content hash is verified → match = auto-approve, mismatch = Tier 3 AI eval
-- Tier 1 dangerous patterns still run first (trust store cannot bypass destructive op detection)
-- Changes logged to `~/.claude/trusted-scripts.log` + best-effort Pieces OS checkpoint
-
-### Adding Trusted Scripts
-Edit `~/.claude/trusted-scripts.json` directly or use `phlegyas-trust` CLI. The store is a simple JSON allowlist with 0600 file permissions.
 
 ## User-Configurable Safe Patterns (H2)
 
