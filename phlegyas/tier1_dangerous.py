@@ -8,6 +8,8 @@ No AI evaluation needed - these are always blocked.
 import re
 from typing import Any
 
+from phlegyas.shell_text import inert_skeleton
+
 # --- Protected-branch building blocks -------------------------------------
 # `git` plus any global options before the subcommand (-C <dir>, -c k=v,
 # --no-pager, --git-dir=...), so `git -C repo push origin main` is still seen
@@ -33,7 +35,8 @@ class DangerousPatternDetector:
     )
 
     DESTRUCTIVE_PATTERNS = [
-        re.compile(r"rm\s+-rf", re.IGNORECASE),
+        # Recursive + force rm is checked by _find_recursive_force_rm(), which
+        # understands every flag spelling (-rf, -fr, -r -f, --recursive --force).
         re.compile(r"DROP\s+(TABLE|DATABASE)", re.IGNORECASE),
         re.compile(r"DELETE\s+FROM.*WHERE", re.IGNORECASE),
         re.compile(r"TRUNCATE\s+TABLE", re.IGNORECASE),
@@ -135,6 +138,11 @@ class DangerousPatternDetector:
         # cap (0.15) to always require human approval.
     ]
 
+    # `rm` as a word, or the last path component (`/bin/rm`, `\\rm`); not
+    # `--rm`, `farm`, `rm.txt`. Group 1 is the rest of that simple command.
+    _RM_RE = re.compile(r"(?:(?<=/)|(?<![\w.-]))rm(?=\s)([^;&|\n`)]*)", re.IGNORECASE)
+    RM_REASON = "Blocked: Destructive operation detected - recursive force rm"
+
     NETWORK_PATTERNS = [
         re.compile(r"curl.*-X\s+DELETE", re.IGNORECASE),
         re.compile(r"wget.*--delete-after", re.IGNORECASE),
@@ -194,13 +202,22 @@ class DangerousPatternDetector:
         if command is None:
             return False, None
 
+        # Blank text that only feeds a file or a message (heredoc bodies,
+        # commit messages, PR bodies) so a *mention* of a destructive command
+        # is not treated as running it. Returns the command unchanged when
+        # anything in it could execute that text.
+        command = inert_skeleton(command)
+
         # Strip wrapper prefixes so patterns match the underlying command
         stripped = self._strip_command_prefix(command)
 
-        # Check obfuscation patterns (on original command, before stripping)
+        # Check obfuscation patterns (before prefix stripping)
         for pattern in self.OBFUSCATION_PATTERNS:
             if pattern.search(command):
                 return True, f"Blocked: Command obfuscation detected - {pattern.pattern}"
+
+        if self._find_recursive_force_rm(command):
+            return True, self.RM_REASON
 
         # Check destructive operations
         for pattern in self.DESTRUCTIVE_PATTERNS:
@@ -236,6 +253,29 @@ class DangerousPatternDetector:
                 return True, f"Blocked: Potentially dangerous network operation - {pattern.pattern}"
 
         return False, None
+
+    def _find_recursive_force_rm(self, command: str) -> bool:
+        """True if any rm in the command has both a recursive and a force flag.
+
+        Flags may be grouped or split and may follow operands (GNU rm permutes
+        arguments); a bare `--` ends option parsing.
+        """
+        for match in self._RM_RE.finditer(command):
+            recursive = force = False
+            for token in match.group(1).split():
+                token = token.strip("\"'")
+                if token == "--":
+                    break
+                if token.startswith("--"):
+                    recursive |= token.startswith("--recursive")
+                    force |= token.startswith("--force")
+                elif token.startswith("-") and token[1:].isalpha():
+                    letters = token[1:].lower()
+                    recursive |= "r" in letters
+                    force |= "f" in letters
+            if recursive and force:
+                return True
+        return False
 
     def _is_sensitive_file(self, file_path: str) -> bool:
         """Check if file path is sensitive (not .gitignored)."""

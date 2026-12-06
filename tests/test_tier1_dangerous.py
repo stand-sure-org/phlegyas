@@ -899,3 +899,194 @@ class TestDangerousInfraCommands:
         )
         assert is_dangerous is True
         assert "infrastructure" in reason.lower()
+
+
+# --- Mention vs. execute: heredoc / quoted-message false positives ----------
+#
+# Tier 1 used to match `rm\s+-rf` anywhere in the command text, so a heredoc
+# written to a file or a commit message that merely *mentions* a destructive
+# command was denied. Text that feeds a non-executing sink (a file, a commit
+# message, a PR body) is now ignored -- but only when nothing in the command
+# could execute it. Anything ambiguous falls back to matching the full text.
+
+_COMMIT_HEREDOC = (
+    "git commit -m \"$(cat <<'EOF'\n"
+    "fix: stop Tier 1 matching rm -rf in heredocs\n"
+    "\n"
+    "Co-Authored-By: Someone <noreply@example.com>\n"
+    "EOF\n"
+    ')"'
+)
+
+_PR_BODY_HEREDOC = (
+    'gh pr create --title "Tier 1 fix" --body "$(cat <<\'EOF\'\n'
+    "## Summary\n"
+    "- a body that says rm -rf no longer blocks\n"
+    "- nor one that says git push --force or DROP TABLE users\n"
+    "EOF\n"
+    ')"'
+)
+
+
+def _blocked(command: str) -> bool:
+    is_dangerous, _ = DangerousPatternDetector().is_dangerous("Bash", {"command": command})
+    return is_dangerous
+
+
+class TestMentionIsNotExecution:
+    """Destructive text that only feeds a file or a message must not block."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # The reported SeeSaw shape: heredoc into a file, then commit.
+            "cat <<'EOF' > notes.md\nNever run rm -rf / casually.\nEOF\n"
+            'git add notes.md && git commit -m "docs: add notes"',
+            _COMMIT_HEREDOC,
+            _PR_BODY_HEREDOC,
+            "tee notes.md <<'EOF'\nrm -rf build\nEOF",
+            "cat > plan.md <<EOF\nthen DROP TABLE users\nEOF",
+            "cat <<-EOF > notes.md\n\trm -rf build\n\tEOF",
+            "git commit -F - <<'EOF'\nfix: rm -rf heredoc\nEOF",
+            # Writing a script is not running it.
+            "cat <<'EOF' > cleanup.sh\nrm -rf build\nEOF",
+            # Body lines that only resemble the delimiter do not end the heredoc.
+            "cat <<'EOF' > notes.md\nEOFX rm -rf\n  EOF\nrm -rf here too\nEOF",
+        ],
+    )
+    def test_heredoc_into_sink_is_not_blocked(self, command):
+        assert _blocked(command) is False
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'git commit -m "docs: explain why rm -rf is blocked"',
+            'git commit -m "rm -rf cleanup notes"',
+            "git commit -m 'docs: never git push --force to shared branches'",
+            'git commit -m "docs: production rollout notes"',
+            'git commit -m "fix bash hook; rm -rf old dirs"',
+            'git commit -m "say \\"hi\\" then rm -rf ~"',
+            'git commit -am "x" -m "DROP TABLE mention"',
+            'git tag -a v1 -m "rm -rf release"',
+            'gh pr create --title "rm -rf fix" --body "mentions rm -rf"',
+            'gh issue comment 3 --body "rm -rf"',
+            'echo "rm -rf is blocked" > notes.txt',
+            "printf '%s\\n' 'rm -rf is blocked' >> notes.txt",
+        ],
+    )
+    def test_quoted_message_is_not_blocked(self, command):
+        assert _blocked(command) is False
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git rm -r --cached build",
+            "docker run --rm -it alpine sh",
+            "rm -r build",
+            "rm -f file.txt",
+            "rm notes-rf.txt",
+            "grep -rn farm-rf .",
+        ],
+    )
+    def test_non_recursive_force_rm_is_not_blocked(self, command):
+        assert _blocked(command) is False
+
+
+class TestRecursiveForceRmFlagForms:
+    """Every spelling of recursive + force delete is blocked."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "rm -rf /",
+            "rm -fr /",
+            "rm -Rf /",
+            "rm -rF /",
+            "rm -r -f /",
+            "rm -f -r /",
+            "rm --recursive --force /",
+            "rm -r --force /",
+            "rm --recursive -f /",
+            "rm -v -rf build",
+            "rm build -rf",
+            "rm -rfv build",
+            "/bin/rm -rf build",
+            "\\rm -rf build",
+            "sudo -u root rm -rf /",
+            "ls && rm -fr ~",
+            "true; rm -rf ~",
+            "echo $(rm -rf ~)",
+            "if true; then rm -rf ~; fi",
+            "git rm -rf src",
+        ],
+    )
+    def test_recursive_force_rm_is_blocked(self, command):
+        assert _blocked(command) is True
+
+    def test_double_dash_ends_options(self):
+        """After `--`, `-rf` is a filename, not a flag."""
+        assert _blocked("rm -- -rf") is False
+
+
+class TestExecutedTextStillBlocked:
+    """Text that reaches an interpreter, a remote shell or another command."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'bash -c "rm -rf ~"',
+            "sh <<EOF\nrm -rf ~\nEOF",
+            "bash <<'EOF'\nrm -rf ~\nEOF",
+            'eval "rm -rf ~"',
+            "ssh host 'rm -rf /'",
+            "ssh host rm -rf /",
+            "find . | xargs rm -rf",
+            "python -c \"import shutil; shutil.rmtree('x')\"",
+            "docker exec box rm -rf /",
+            "kubectl exec pod -- rm -rf /",
+            "psql <<EOF\nDROP TABLE x;\nEOF",
+            "cat <<EOF | sh\nrm -rf ~\nEOF",
+            "cat <<'EOF' > x.sh\nrm -rf ~\nEOF\nbash x.sh",
+            "x=$(cat <<'EOF'\nrm -rf ~\nEOF\n); eval \"$x\"",
+            "cat <<EOF > x.sh\nrm -rf ~\nEOF\nchmod +x x.sh && ./x.sh",
+            "cat <<'EOF' > x.sql\nDROP TABLE users;\nEOF\npsql -f x.sql",
+            "bash -c \"$(cat <<'EOF'\nrm -rf ~\nEOF\n)\"",
+            'echo "rm -rf ~" | sh',
+            "echo 'rm -rf ~' > x.sh; source x.sh",
+            'echo "rm -rf ~" > x.sh && . x.sh',
+            "git commit -F - <<'EOF' | sh\nrm -rf ~\nEOF",
+        ],
+    )
+    def test_executed_text_is_blocked(self, command):
+        assert _blocked(command) is True
+
+
+class TestStrippingFailsClosed:
+    """A real command next to stripped text, or text we cannot parse, blocks."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat <<'EOF' > f\nhi\nEOF\nrm -rf ~",
+            'git commit -m "msg"; rm -rf /',
+            'git commit -m "msg" && rm -fr ~',
+            'git commit -m "say \\"hi\\""; rm -rf ~',
+            # Unterminated heredoc: cannot tell where the body ends.
+            "cat <<EOF > f\nrm -rf ~",
+            # Unbalanced quote: cannot tell where the message ends.
+            'git commit -m "oops; rm -rf ~',
+            "git commit -m 'msg'; git push --force",
+            'gh pr create --body "x" && git push -f',
+            # Command substitution inside a message runs before git sees it.
+            'git commit -m "$(rm -rf ~)"',
+            'git commit -m "`rm -rf ~`"',
+            _COMMIT_HEREDOC + "; rm -rf ~",
+            # Files that something else will execute.
+            "cat <<'EOF' > .git/hooks/pre-commit\nrm -rf ~\nEOF\ngit commit -m x",
+            "cat <<'EOF' >> ~/.zshrc\nrm -rf ~\nEOF",
+            # A heredoc for a non-sink command keeps its body.
+            "gh api -X POST repos/o/r/hooks --input - <<'EOF'\nrm -rf ~\nEOF",
+        ],
+    )
+    def test_real_command_beside_stripped_text_is_blocked(self, command):
+        assert _blocked(command) is True
