@@ -15,6 +15,8 @@ Behaviour matches the old ``~/.claude/hooks/phlegyas-guardrail-v2.py`` except:
 - Blocking mode is decided by the resolved policy, and a failure to load the
   blocking machinery blocks (the old hook fell back to advisory).
 - The advisory notification carries the S1 risk label, not a hardcoded one.
+- Tier 2.5 (the root-owned script trust store) is checked after Tier 2; the
+  old hook never consulted it.
 
 Only stdlib is imported at module level. Tier 1 runs on every tool call, so the
 signing stack and the SDKs load only on the paths that need them.
@@ -138,6 +140,18 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
         is_safe = False
 
     if is_safe:
+        return PROCEED
+
+    # Tier 2.5: scripts a human pinned by hash in the root-owned trust store.
+    # Also an allowlist: any failure here just means Tier 3.
+    try:
+        from phlegyas import tier2_5_trust
+
+        is_trusted, _why = tier2_5_trust.load_trust_store().is_trusted(tool_name, input_data)
+    except Exception:  # noqa: BLE001
+        is_trusted = False
+
+    if is_trusted:
         return PROCEED
 
     # Tier 3: ambiguous.

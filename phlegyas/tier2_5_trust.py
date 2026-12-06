@@ -1,314 +1,315 @@
 """
-Tier 2.5: Script Trust Store (TOFU - Trust On First Use)
+Tier 2.5: script trust store.
 
-Provides content-hash-based trust for shell scripts that fall through Tier 2
-but shouldn't require AI evaluation on every run. A human explicitly trusts a
-script once; subsequent executions are approved automatically as long as the
-file content hasn't changed.
+A human trusts a script once; afterwards a command that runs it is approved
+without Tier 3, as long as the script, and every dependency pinned with it,
+still hashes to the recorded SHA-256.
 
-Store format (~/.claude/trusted-scripts.json):
-{
-    "/abs/path/to/script.sh": {
-        "content_hash": "sha256:<hex>",
-        "approved_by": "human",
-        "approved_at": "ISO8601",
-        "note": "optional description"
+Store format (``/Library/Application Support/Phlegyas/trusted-scripts.json``)::
+
+    {
+        "/abs/path/to/script.sh": {
+            "content_hash": "sha256:<hex>",
+            "approved_by": "human",
+            "approved_at": "ISO8601",
+            "note": "optional description",
+            "dependencies": {"/abs/path/sourced.sh": "sha256:<hex>"}   # optional
+        }
     }
-}
 
-Security notes:
-- Trust store is a HUMAN-CURATED allowlist, NOT a security boundary.
-- Tier 1 dangerous-pattern checks run BEFORE Tier 2.5 and cannot be bypassed.
-- File permissions (0600) limit read access on multi-user systems.
-- Content hashing protects against accidental script modification slipping
-  through unnoticed; it is NOT a cryptographic guarantee.
+Security rules:
+
+- **The store is root-protected**, like ``policy.json`` (DESIGN §3.1). The file
+  and its directory must be owned by root and not group/world-writable, and
+  the file must not be a symlink. Anything else means an empty store. The
+  guard runs as the user, so the file is installed 0644. This module never
+  writes the store: ``phlegyas-trust`` prints the new contents, and the human
+  installs them with sudo.
+- **Only a single plain invocation matches**: an absolute or ``~/`` path to
+  the script (optionally after ``/bin/bash`` or ``/bin/sh``) followed by
+  arguments. Any chaining, pipe, redirect, background, subshell, command
+  substitution or newline means no match, and normal evaluation applies.
+  Rejection is conservative: an operator inside quotes also falls through.
+- **Hashes are checked on every call.** Non-regular files (FIFOs, devices)
+  and files over ``MAX_HASHED_BYTES`` are never trusted, and reading them
+  never blocks.
+- Tier 1 runs first and is not bypassed. A trusted script is approved in
+  blocking mode and under ``enforce`` too; that is the point of trusting it.
+
+Residual risk: the script and its dependencies are usually user-writable. The
+hash catches an edit made before the check, not one raced in between the
+check and the shell running the file, and not code the script loads that was
+not pinned (for example a binary it executes).
 """
+
+from __future__ import annotations
 
 import hashlib
 import json
 import logging
 import os
-import re
+import shlex
 import stat
-from collections.abc import Callable
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from phlegyas import policy as _policy
+
 logger = logging.getLogger(__name__)
 
-# Callback type for trust store mutations: (action, path, entry_or_none)
-OnChangeCallback = Callable[[str, str, dict[str, str] | None], None]
+DEFAULT_TRUST_STORE_PATH = Path("/Library/Application Support/Phlegyas/trusted-scripts.json")
+TRUST_STORE_PATH = DEFAULT_TRUST_STORE_PATH  # read at call time; tests repoint it
+REQUIRED_UID = _policy.REQUIRED_UID
 
-# Default store location - matches the ~/.claude/ convention used by Claude Code
-DEFAULT_STORE_PATH = Path.home() / ".claude" / "trusted-scripts.json"
+MAX_HASHED_BYTES = 1024 * 1024  # scripts and their dependencies
+MAX_STORE_BYTES = 1024 * 1024
 
-# Patterns that indicate a shell script execution
-# Order matters: more-specific patterns checked first
-_BASH_SH_PREFIX = re.compile(
-    r"^(?:bash|sh)\s+(?:-c\s+)?([^\s;|&]+\.sh)\b",
-    re.IGNORECASE,
-)
-_DIRECT_EXECUTION = re.compile(
-    r"^(\./[^\s;|&]+\.sh|/[^\s;|&]+\.sh)\b",
-    re.IGNORECASE,
-)
+# Anywhere in the raw command: these run code or start a new command even
+# inside double quotes, and shlex would hide a newline as whitespace.
+_REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`")
+_OPERATOR_CHARS = set("();<>|&")
+# Characters that make the shell expand the script word into something else.
+_EXPANDING = set("*?[]{}$\\~")
+_SHELLS = ("/bin/bash", "/bin/sh")
+_HASH_PREFIX = "sha256:"
+
+
+class _NotRegular(Exception):
+    pass
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _hash_file(path: str) -> str:
+    """SHA-256 of a regular file. Never blocks on FIFOs; caps the size."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise _NotRegular(path)
+        if st.st_size > MAX_HASHED_BYTES:
+            raise _TooLarge(path)
+        digest = hashlib.sha256()
+        remaining = MAX_HASHED_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if remaining <= 0:
+            raise _TooLarge(path)
+        return _HASH_PREFIX + digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _valid_hash(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and value.startswith(_HASH_PREFIX)
+        and len(value) == len(_HASH_PREFIX) + 64
+    )
+
+
+def _valid_entry(path: object, entry: object) -> bool:
+    if not isinstance(path, str) or not path.startswith("/") or not isinstance(entry, dict):
+        return False
+    if not _valid_hash(entry.get("content_hash")):
+        return False
+    deps = entry.get("dependencies", {})
+    return isinstance(deps, dict) and all(
+        isinstance(p, str) and p.startswith("/") and _valid_hash(h) for p, h in deps.items()
+    )
+
+
+def invoked_script(command: object) -> str | None:
+    """The absolute script path a command runs, if it is one plain invocation."""
+    if not isinstance(command, str) or any(s in command for s in _REJECT_ANYWHERE):
+        return None
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes
+        return None
+    if not tokens or any(t and set(t) <= _OPERATOR_CHARS for t in tokens):
+        return None
+
+    raw = command.strip()
+    target = tokens[0]
+    if target in _SHELLS:
+        if len(tokens) < 2 or tokens[1].startswith("-"):
+            return None
+        target = tokens[1]
+    elif raw.startswith("~/"):
+        # Unquoted leading tilde: the shell expands it, so we do too.
+        target = os.path.expanduser("~") + target[1:]
+
+    if not target.startswith("/") or _EXPANDING & set(target):
+        return None
+    return os.path.realpath(target)
 
 
 class ScriptTrustStore:
-    """
-    Manages a persistent allowlist of trusted shell scripts keyed by absolute path.
+    """Allowlist of scripts pinned by content hash (see module docstring)."""
 
-    Each entry stores a SHA-256 content hash computed at trust-time.  Before
-    approving a script execution, the current file hash is compared against the
-    stored hash; any mismatch causes the decision to fall through to Tier 3.
-    """
-
-    def __init__(
-        self,
-        store_path: Path | None = None,
-        on_change: OnChangeCallback | None = None,
-    ) -> None:
-        self._path = Path(store_path) if store_path is not None else DEFAULT_STORE_PATH
-        self._data: dict[str, dict[str, str]] = {}
-        self._on_change = on_change
-        self._load()
+    def __init__(self, store_path: Path | str | None = None, *, required_uid: int | None = None):
+        self._data: dict[str, dict[str, Any]] = {}
+        self.notes: tuple[str, ...] = ()
+        if store_path is not None:
+            self._load(Path(store_path), required_uid)
 
     # ------------------------------------------------------------------
-    # Public API
+    # Matching
     # ------------------------------------------------------------------
 
     def is_trusted(self, tool_name: str, input_data: dict[str, Any]) -> tuple[bool, str | None]:
+        """(True, "trusted_script") or (False, reason-or-None).
+
+        Reasons: ``file_missing:<p>``, ``hash_mismatch:<p>``,
+        ``not_regular:<p>``, ``too_large:<p>``. None means not a trusted
+        plain invocation at all.
         """
-        Check whether a Bash command executes a trusted, unmodified script.
-
-        Args:
-            tool_name: The tool being evaluated (only "Bash" is relevant here).
-            input_data: Tool input parameters; "command" key is used for Bash.
-
-        Returns:
-            Tuple of (is_trusted, category_or_reason).
-            - (True, "trusted_script") if the script is trusted and hash matches.
-            - (False, "hash_mismatch:<path>") if content changed since trusting.
-            - (False, "file_missing:<path>") if the trusted file no longer exists.
-            - (False, None) if the command is not a script execution or not in store.
-        """
-        if tool_name != "Bash":
+        if tool_name != "Bash" or not self._data:
             return False, None
-
-        command = input_data.get("command", "")
-        script_path = self._extract_script_path(command)
-
-        if script_path is None:
+        script = invoked_script(input_data.get("command"))
+        if script is None:
             return False, None
-
-        # Resolve relative paths relative to cwd for lookup
-        resolved = (
-            str(Path(script_path).resolve()) if not script_path.startswith("/") else script_path
-        )
-
-        # Try both the raw path and the resolved path
-        entry = self._data.get(script_path) or self._data.get(resolved)
+        entry = self._data.get(script)
         if entry is None:
             return False, None
 
-        # Check file existence
-        lookup_path = script_path if script_path in self._data else resolved
-        if not Path(lookup_path).exists():
-            logger.warning(f"Trusted script no longer exists: {lookup_path}")
-            return False, f"file_missing:{lookup_path}"
-
-        # Verify content hash
-        current_hash = self._compute_hash(lookup_path)
-        stored_hash = entry["content_hash"]
-
-        if current_hash != stored_hash:
-            logger.warning(
-                f"Hash mismatch for trusted script {lookup_path}: "
-                f"stored={stored_hash[:20]}... current={current_hash[:20]}..."
-            )
-            return False, f"hash_mismatch:{lookup_path}"
-
-        logger.info(f"Approved (Tier 2.5): trusted script {lookup_path}")
+        pinned = {script: entry["content_hash"], **entry.get("dependencies", {})}
+        for path, expected in pinned.items():
+            problem = self._check(path, expected)
+            if problem:
+                logger.warning("Tier 2.5: %s", problem)
+                return False, problem
         return True, "trusted_script"
 
-    def trust(self, path: str, note: str = "") -> dict[str, str]:
+    @staticmethod
+    def _check(path: str, expected: str) -> str | None:
+        try:
+            actual = _hash_file(path)
+        except FileNotFoundError:
+            return f"file_missing:{path}"
+        except _NotRegular:
+            return f"not_regular:{path}"
+        except _TooLarge:
+            return f"too_large:{path}"
+        except OSError as exc:
+            return f"unreadable:{path}:{exc.strerror}"
+        return None if actual == expected else f"hash_mismatch:{path}"
+
+    # ------------------------------------------------------------------
+    # Editing (in memory only)
+    # ------------------------------------------------------------------
+
+    def trust(self, path: str, note: str = "", dependencies: Iterable[str] = ()) -> dict[str, Any]:
+        """Pin a script (and its dependencies) in memory. Never writes to disk.
+
+        Raises FileNotFoundError for a missing file, ValueError for a
+        non-regular or oversized one.
         """
-        Add a script to the trust store.
-
-        Computes the SHA-256 hash of the current file contents and records it
-        along with metadata.  Persists the updated store to disk immediately.
-
-        Args:
-            path: Absolute or relative path to the script file.
-            note: Optional human-readable description of why the script is trusted.
-
-        Returns:
-            The newly created trust entry dict.
-
-        Raises:
-            FileNotFoundError: If the script file does not exist.
-        """
-        resolved = str(Path(path).resolve())
-
-        if not Path(resolved).exists():
-            raise FileNotFoundError(f"Script not found: {resolved}")
-
-        content_hash = self._compute_hash(resolved)
-        entry: dict[str, str] = {
-            "content_hash": content_hash,
+        resolved = os.path.realpath(path)
+        entry: dict[str, Any] = {
+            "content_hash": self._hash_for_trust(resolved),
             "approved_by": "human",
             "approved_at": datetime.now(UTC).isoformat(),
             "note": note,
         }
+        deps = {os.path.realpath(d): None for d in dependencies}
+        if deps:
+            entry["dependencies"] = {d: self._hash_for_trust(d) for d in deps}
         self._data[resolved] = entry
-        self._save()
-
-        logger.info(f"Trusted script added: {resolved} ({content_hash[:20]}...)")
-        if self._on_change:
-            self._on_change("trust", resolved, entry)
         return entry
 
+    @staticmethod
+    def _hash_for_trust(path: str) -> str:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"Not found: {path}")
+        try:
+            return _hash_file(path)
+        except _NotRegular as exc:
+            raise ValueError(f"Not a regular file: {path}") from exc
+        except _TooLarge as exc:
+            raise ValueError(f"Larger than {MAX_HASHED_BYTES} bytes: {path}") from exc
+
     def revoke(self, path: str) -> bool:
-        """
-        Remove a script from the trust store.
-
-        Args:
-            path: Path to the script (will be resolved to absolute form).
-
-        Returns:
-            True if the entry existed and was removed, False if not found.
-        """
-        resolved = str(Path(path).resolve())
-
-        # Try resolved path first, then raw
-        if resolved in self._data:
-            del self._data[resolved]
-            self._save()
-            logger.info(f"Trusted script revoked: {resolved}")
-            if self._on_change:
-                self._on_change("revoke", resolved, None)
-            return True
-
-        if path in self._data:
-            del self._data[path]
-            self._save()
-            logger.info(f"Trusted script revoked: {path}")
-            if self._on_change:
-                self._on_change("revoke", path, None)
-            return True
-
+        for key in (os.path.realpath(path), path):
+            if key in self._data:
+                del self._data[key]
+                return True
         return False
 
-    def list_trusted(self) -> dict[str, dict[str, str]]:
-        """
-        Return a copy of all trust store entries.
-
-        Returns:
-            Dict mapping script paths to their metadata entries.
-        """
-        return dict(self._data)
+    def list_trusted(self) -> dict[str, dict[str, Any]]:
+        return json.loads(json.dumps(self._data))
 
     def verify(self) -> list[dict[str, str]]:
-        """
-        Check all trusted scripts against their stored hashes.
-
-        Returns:
-            List of dicts describing problems found.  Each dict has:
-            - "path": the script path
-            - "issue": "file_missing" or "hash_mismatch"
-            - "stored_hash": the hash recorded at trust time (hash_mismatch only)
-            - "current_hash": the hash computed now (hash_mismatch only)
-
-        Empty list means everything is consistent.
-        """
+        """Every pinned file whose hash no longer matches (empty when clean)."""
         problems: list[dict[str, str]] = []
-
-        for path, entry in self._data.items():
-            if not Path(path).exists():
-                problems.append({"path": path, "issue": "file_missing"})
-                continue
-
-            current_hash = self._compute_hash(path)
-            stored_hash = entry["content_hash"]
-
-            if current_hash != stored_hash:
-                problems.append(
-                    {
-                        "path": path,
-                        "issue": "hash_mismatch",
-                        "stored_hash": stored_hash,
-                        "current_hash": current_hash,
-                    }
-                )
-
+        for script, entry in self._data.items():
+            pinned = {script: entry["content_hash"], **entry.get("dependencies", {})}
+            for path, expected in pinned.items():
+                problem = self._check(path, expected)
+                if problem:
+                    issue = problem.split(":", 1)[0]
+                    item = {"path": path, "issue": issue, "stored_hash": expected}
+                    if issue == "hash_mismatch":
+                        item["current_hash"] = _hash_file(path)
+                    if path != script:
+                        item["dependency_of"] = script
+                    problems.append(item)
         return problems
 
-    # ------------------------------------------------------------------
-    # Script path extraction
-    # ------------------------------------------------------------------
-
-    def _extract_script_path(self, command: str) -> str | None:
-        """
-        Extract the script path from a shell command string.
-
-        Recognises:
-        - ``/absolute/path/to/script.sh``
-        - ``./relative/script.sh``
-        - ``bash /path/to/script.sh``
-        - ``bash ./script.sh``
-        - ``sh /path/to/script.sh``
-        - ``sh -c /path/to/script.sh``
-
-        Returns None for commands that are not shell script executions.
-        """
-        command = command.strip()
-
-        # bash/sh prefix patterns
-        m = _BASH_SH_PREFIX.match(command)
-        if m:
-            return m.group(1)
-
-        # Direct execution: /abs/path.sh or ./rel/path.sh
-        m = _DIRECT_EXECUTION.match(command)
-        if m:
-            return m.group(1)
-
-        return None
+    def to_json(self) -> str:
+        return json.dumps(self._data, indent=2, sort_keys=True) + "\n"
 
     # ------------------------------------------------------------------
-    # I/O helpers
+    # Loading
     # ------------------------------------------------------------------
 
-    def _compute_hash(self, path: str) -> str:
-        """
-        Compute SHA-256 hash of a file's contents.
-
-        Returns:
-            String in the form "sha256:<hexdigest>".
-        """
-        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        return f"sha256:{digest}"
-
-    def _load(self) -> None:
-        """Load trust store from disk, initialising empty if not present."""
-        if not self._path.exists():
-            self._data = {}
+    def _load(self, path: Path, required_uid: int | None) -> None:
+        try:
+            if not os.path.lexists(path):
+                return
+            if required_uid is not None:
+                problem = _policy.check_owner_and_mode(
+                    path, required_uid, "file"
+                ) or _policy.check_owner_and_mode(path.parent, required_uid, "directory")
+                if problem:
+                    self.notes = (f"trust_store_unprotected: {problem}",)
+                    logger.warning("Trust store ignored: %s", problem)
+                    return
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_STORE_BYTES:
+                    self.notes = (f"trust_store_invalid: {path} is not a small regular file",)
+                    return
+                raw = json.loads(os.read(fd, MAX_STORE_BYTES + 1).decode("utf-8"))
+            finally:
+                os.close(fd)
+        except (OSError, ValueError) as exc:
+            self.notes = (f"trust_store_invalid: {path}: {exc}",)
+            logger.warning("Trust store ignored: %s", exc)
             return
 
-        try:
-            self._data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning(f"Could not read trust store at {self._path}: {exc}")
-            self._data = {}
+        if not isinstance(raw, dict):
+            self.notes = (f"trust_store_invalid: {path}: not a JSON object",)
+            return
+        for script, entry in raw.items():
+            if _valid_entry(script, entry):
+                self._data[script] = entry
+            else:
+                logger.warning("Trust store entry dropped: %r", script)
 
-    def _save(self) -> None:
-        """Persist trust store to disk with 0600 permissions."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        serialised = json.dumps(self._data, indent=2, ensure_ascii=False)
-        self._path.write_text(serialised, encoding="utf-8")
-        # Restrict permissions to owner read/write only (best-effort on non-POSIX)
-        try:
-            os.chmod(self._path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
+
+def load_trust_store() -> ScriptTrustStore:
+    """The installed, root-protected store (empty if absent or unprotected)."""
+    return ScriptTrustStore(TRUST_STORE_PATH, required_uid=REQUIRED_UID)

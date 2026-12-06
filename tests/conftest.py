@@ -51,6 +51,10 @@ def isolated_queue_dir(tmp_path, monkeypatch):
     from phlegyas import signing
 
     monkeypatch.setattr(signing, "TRUST_DIR", tmp_path / "no-trust")
+    # ...nor an installed script trust store.
+    from phlegyas import tier2_5_trust
+
+    monkeypatch.setattr(tier2_5_trust, "TRUST_STORE_PATH", tmp_path / "no-store" / "trusted.json")
 
     monkeypatch.setattr(FileQueueWriter, "DEFAULT_QUEUE_DIR", queue_dir)
     monkeypatch.setattr(hook_blocking, "DEFAULT_QUEUE_DIR", queue_dir)

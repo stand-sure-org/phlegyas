@@ -48,6 +48,12 @@ Put `policy.json` in `/Library/Application Support/Phlegyas/`. The file must be 
 directory 0755, both owned by root. Anything else is treated as absent, and compiled-in defaults
 are used. See DESIGN §3 for the schema.
 
+### Optional: trusted scripts (root)
+
+Scripts in `trusted-scripts.json` in the same directory skip Tier 3 when run as a single plain
+command. `phlegyas-trust` prints the store; install it the same way (root, 0644). See CLAUDE.md,
+"Script Trust Store". Pin every file a trusted script sources or runs with `--with`.
+
 ## 3. Install managed settings (root)
 
 1. Merge `managed-settings.example.json` into
