@@ -220,8 +220,8 @@ class TestFileQueueWriter:
         writer = FileQueueWriter(queue_dir=tmp_path)
         pending = self._make_pending()
 
-        # Simulate a write error by making open() fail
-        with patch("builtins.open", side_effect=PermissionError("Permission denied")):
+        # Simulate a write error by making the temp-file open fail
+        with patch("phlegyas.file_queue.os.open", side_effect=PermissionError("Permission denied")):
             result = writer.write_pending(pending, "test summary")
             assert result is None
 

@@ -1,0 +1,439 @@
+{
+  "description": "Signed decision contract (DESIGN section 5). Verify-only: public keys, payloads and signatures; no private keys. Regenerate with protocol/vectors/generate_signing.py.",
+  "op_hash": [
+    {
+      "operation": {
+        "tool_name": "Bash",
+        "input": {
+          "command": "git push origin feature/x",
+          "timeout": 120000
+        }
+      },
+      "operation_c14n": "{\"input\":{\"command\":\"git push origin feature/x\",\"timeout\":120000},\"tool_name\":\"Bash\"}",
+      "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458"
+    },
+    {
+      "operation": {
+        "tool_name": "Write",
+        "input": {
+          "file_path": "/tmp/nötes.md",
+          "content": "a/b 日\n"
+        }
+      },
+      "operation_c14n": "{\"input\":{\"content\":\"a/b 日\\n\",\"file_path\":\"/tmp/nötes.md\"},\"tool_name\":\"Write\"}",
+      "op_hash": "sha256:1a0301d57f5c5579b1bbc844109604fe936f62a85aa96adf5902e4ee014d398f"
+    },
+    {
+      "operation": {
+        "tool_name": "mcp__x__y",
+        "input": {
+          "z": [
+            1,
+            2.5,
+            null,
+            true
+          ],
+          "a": {
+            "€": "",
+            "1": 0
+          }
+        }
+      },
+      "operation_c14n": "{\"input\":{\"a\":{\"1\":0,\"€\":\"\"},\"z\":[1,2.5,null,true]},\"tool_name\":\"mcp__x__y\"}",
+      "op_hash": "sha256:83850341614eeb93df00bf2e4a510b8517d837abaa3973790ae38e0a2e050c89"
+    }
+  ],
+  "payloads": [
+    {
+      "name": "minimal (absent optional fields are '-')",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "deny",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        }
+      },
+      "payload": "phlegyas-decision-v1\n6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69\nsha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458\ndeny\n2026-12-06T14:03:22Z\nhuman\np256:438e509329e9073b535b00dde7e4653c\n-\n-\n-"
+    },
+    {
+      "name": "all fields",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "supervisor",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "reason": "Looks fine ✓",
+        "evidence": {
+          "channel": "telegram",
+          "message_id": "42",
+          "remote_user": "u1"
+        },
+        "grant_id": "g-0001"
+      },
+      "payload": "phlegyas-decision-v1\n6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69\nsha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458\napprove\n2026-12-06T14:03:22Z\nsupervisor\np256:438e509329e9073b535b00dde7e4653c\ng-0001\nsha256:570bf267cfc52ab01b6367fe1d62cd9f26d358c0318b154b4f8940e97941c1b2\nsha256:0a3349728250a06e1484c32261f2ca43dc48d5905ec02aa8466863d4d7a4999c"
+    },
+    {
+      "name": "empty reason is hashed, not absent",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "reason": ""
+      },
+      "payload": "phlegyas-decision-v1\n6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69\nsha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458\napprove\n2026-12-06T14:03:22Z\nhuman\np256:438e509329e9073b535b00dde7e4653c\n-\nsha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n-"
+    }
+  ],
+  "format_rejects": [
+    {
+      "name": "newline in request_id",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69\nx",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "space in kid",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:abc def"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "field longer than 128",
+      "record": {
+        "v": 1,
+        "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "absent marker as grant_id",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "grant_id": "-",
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "fractional seconds",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22.5Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "offset instead of Z",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22+00:00",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "unknown decision",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "maybe",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "unknown signer kind",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "root",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "uppercase op_hash hex",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798EB46C572F1CEF7A5FC32395509442C8A6C48B3F6060D6503DA08C6AF56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "wrong version",
+      "record": {
+        "v": 2,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "missing signer",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "evidence not an object",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "evidence": [
+          "x"
+        ],
+        "sig": "AAAA"
+      }
+    },
+    {
+      "name": "reason not a string",
+      "record": {
+        "v": 1,
+        "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+        "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+        "decision": "approve",
+        "decided_at": "2026-12-06T14:03:22Z",
+        "signer": {
+          "kind": "human",
+          "kid": "p256:438e509329e9073b535b00dde7e4653c"
+        },
+        "reason": 5,
+        "sig": "AAAA"
+      }
+    }
+  ],
+  "verify": {
+    "anchors": {
+      "human": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERmXsztXhBD6GbACfLCh3f+UNSYac\nlykIr/ILTY7la3HRmtuCclHlsqWUI2lIb/lC1/aECHXPllv7OhCXmearjA==\n-----END PUBLIC KEY-----\n",
+      "human_remote": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9dsI7gLoJT840cqwEmrRyafSBDSO\nfn6KrwAIfzehwVSj8y5uB99YBo59S9CZ2cVkcNROKXkrbNccJyJdEF9oXA==\n-----END PUBLIC KEY-----\n"
+    },
+    "cases": [
+      {
+        "name": "valid human approve",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "reason": "ok",
+          "sig": "MEQCICACWkvE+/ZIUO3Jzy6aus9q6Ma68jAr5RDftLaGIr7cAiA/w2H4+hwnlz3n6cEf7P3OIawZse/zEkZyXi+0cxPX8Q=="
+        },
+        "valid": true
+      },
+      {
+        "name": "valid human_remote deny",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "deny",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human_remote",
+            "kid": "p256:729f87ddf72ea6c4987b6e5049076fa4"
+          },
+          "sig": "MEQCIAPU2jwZmuSUgmhhuMXmY2q7lEf5bNrM1RWMZyAMKIBfAiA6pVgrEqgTbExqQsx9BX5oopXemK7WXIiT2JbIZy//2w=="
+        },
+        "valid": true
+      },
+      {
+        "name": "high-S signature",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "reason": "ok",
+          "sig": "MEUCICACWkvE+/ZIUO3Jzy6aus9q6Ma68jAr5RDftLaGIr7cAiEAwDyeBgXj2GnCGBY+4BMCMZs64Pu3JIw+gVubDolPTWA="
+        },
+        "valid": false
+      },
+      {
+        "name": "non-strict DER",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "reason": "ok",
+          "sig": "MIFEAiAgAlpLxPv2SFDtyc8umrrPaujGuvIwK+UQ37S2hiK+3AIgP8Nh+PocJ5c95+nBH+z9ziGsGbHv8xJGcl4vtHMT1/E="
+        },
+        "valid": false
+      },
+      {
+        "name": "reason changed after signing",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "reason": "ok, and something else",
+          "sig": "MEQCICACWkvE+/ZIUO3Jzy6aus9q6Ma68jAr5RDftLaGIr7cAiA/w2H4+hwnlz3n6cEf7P3OIawZse/zEkZyXi+0cxPX8Q=="
+        },
+        "valid": false
+      },
+      {
+        "name": "human kind signed with the relay key",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "sig": "MEQCIAWJv3ZtL83/t+GGB8yJ6ilMPKpAYgj5qbFSmg5yW3brAiAbj0KdNCHn4cWP91AIpi+7BadRdloLXHq6ZDZhWUkQ2Q=="
+        },
+        "valid": false
+      },
+      {
+        "name": "kid does not match the anchor",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "human",
+            "kid": "p256:00000000000000000000000000000000"
+          },
+          "sig": "MEUCIQDypqWEOq66LTqueEfGfGaqdud/yxZEWfH68x+7E3KwsAIgBRTbj5PUrxfcLMra9UFdqxkPZoW3IAXVBtZR+desMaA="
+        },
+        "valid": false
+      },
+      {
+        "name": "supervisor without a grant (pre-P3)",
+        "record": {
+          "v": 1,
+          "request_id": "6f1c2b9e-4d3a-4c5b-9a8e-1f2d3c4b5a69",
+          "op_hash": "sha256:798eb46c572f1cef7a5fc32395509442c8a6c48b3f6060d6503da08c6af56458",
+          "decision": "approve",
+          "decided_at": "2026-12-06T14:03:22Z",
+          "signer": {
+            "kind": "supervisor",
+            "kid": "p256:438e509329e9073b535b00dde7e4653c"
+          },
+          "sig": "MEQCIDRmX7CEzPugPYcFscvmPtLoDB9AhgVWT5+IZ6+WXZ7eAiBSoVMIqHbQy1gVYzqhXzckds+d07ibnubV/7aTBEAiNQ=="
+        },
+        "valid": false
+      }
+    ]
+  }
+}

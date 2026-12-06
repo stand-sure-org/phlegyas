@@ -160,7 +160,14 @@ class TestCreatePendingApproval:
         assert data["tool_name"] == "Bash"
         assert data["status"] == "pending"
         assert data["source"] == "hook"
-        assert data["schema_version"] == 2
+        # v3: the full operation and its hash (DESIGN section 5.1), v2 fields kept
+        assert data["schema_version"] == 3
+        assert data["operation"] == {
+            "tool_name": "Bash",
+            "input": {"command": "npm install lodash"},
+        }
+        assert data["op_hash"].startswith("sha256:")
+        assert "operation_c14n" in data
         assert "request_id" in data
         assert "created_at" in data
         assert "expires_at" in data

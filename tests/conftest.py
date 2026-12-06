@@ -47,6 +47,10 @@ def isolated_queue_dir(tmp_path, monkeypatch):
 
     # Never let an installed /Library policy leak into tests.
     monkeypatch.setattr(policy, "POLICY_PATH", tmp_path / "no-policy" / "policy.json")
+    # ...nor installed trust anchors.
+    from phlegyas import signing
+
+    monkeypatch.setattr(signing, "TRUST_DIR", tmp_path / "no-trust")
 
     monkeypatch.setattr(FileQueueWriter, "DEFAULT_QUEUE_DIR", queue_dir)
     monkeypatch.setattr(hook_blocking, "DEFAULT_QUEUE_DIR", queue_dir)

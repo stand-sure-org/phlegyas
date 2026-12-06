@@ -55,6 +55,7 @@ class FileQueueWriter:
         *,
         supervisor_id: str | None = None,
         source: str | None = None,
+        operation_fields: dict[str, Any] | None = None,
     ) -> Path | None:
         """
         Write pending approval to a JSON file atomically.
@@ -63,15 +64,19 @@ class FileQueueWriter:
 
         When *supervisor_id* or *source* are provided the file is written
         with ``schema_version: 2``; otherwise it stays at version 1 for
-        backward compatibility.
+        backward compatibility. *operation_fields* (``operation``,
+        ``operation_c14n``, ``op_hash``, computed by the caller and kept in
+        its memory) make it a version 3 record (DESIGN section 5.1). The v2
+        fields stay, because existing readers use them.
         """
         try:
             self._ensure_dir()
 
             has_v2_fields = supervisor_id is not None or source is not None
+            version = 3 if operation_fields else 2 if has_v2_fields else 1
 
             data = {
-                "schema_version": 2 if has_v2_fields else 1,
+                "schema_version": version,
                 "request_id": pending.request_id,
                 "tool_name": pending.tool_name,
                 "input_summary": input_summary,
@@ -90,6 +95,9 @@ class FileQueueWriter:
                 "status": "pending",
             }
 
+            if operation_fields:
+                for key in ("operation", "operation_c14n", "op_hash"):
+                    data[key] = operation_fields[key]
             if supervisor_id is not None:
                 data["supervisor_id"] = supervisor_id
             if source is not None:
@@ -100,7 +108,9 @@ class FileQueueWriter:
 
             # Atomic write: chmod tmp before rename to avoid brief
             # window where file has umask-default permissions
-            with open(tmp_path, "w") as f:
+            # Created 0600: v3 records hold the full operation.
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
                 json.dump(data, f, indent=2)
 
             os.chmod(str(tmp_path), 0o600)

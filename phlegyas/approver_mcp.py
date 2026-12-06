@@ -28,6 +28,7 @@ from mcp.types import (
 
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
+from phlegyas.policy import current_policy
 from phlegyas.risk import CategorySource, effective_category
 from phlegyas.sanitize import sanitize_value as _sanitize_value
 from phlegyas.supervisor_policy import SupervisorDelegationPolicy
@@ -1117,6 +1118,33 @@ async def handle_get_approval_stats(arguments: dict[str, Any]) -> list[TextConte
         ]
 
 
+def _unsigned_approval_refused(pending: PendingApproval, by: str) -> list[TextContent] | None:
+    """Under enforce, approvals need a signed decision file (DESIGN section 5.8).
+
+    Returns the refusal response, or None when the approval may proceed.
+    Denials and escalations never come through here.
+    """
+    if current_policy().require_signed_decisions != "enforce":
+        return None
+    message = "Approval requires a signed decision (require_signed_decisions=enforce)."
+    logger.warning(f"REFUSED unsigned approval by {by} for {pending.request_id}")
+    write_audit_log(
+        pending.tool_name,
+        pending.input_data,
+        "refused",
+        "signed_decision_required",
+        f"Unsigned approval attempt by {by}",
+        pending.confidence,
+    )
+    result = {
+        "success": False,
+        "error": "signed_decision_required",
+        "request_id": pending.request_id,
+        "message": message,
+    }
+    return [TextContent(type="text", text=json.dumps(result))]
+
+
 async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]:
     """
     Handle submit_approval tool call.
@@ -1152,6 +1180,11 @@ async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]
             "expired_at": pending.expires_at.isoformat(),
         }
         return [TextContent(type="text", text=json.dumps(result))]
+
+    if decision == "approve":
+        refused = _unsigned_approval_refused(pending, f"human:{approver_id}")
+        if refused is not None:
+            return refused
 
     # Process the decision
     if decision == "approve":
@@ -1371,6 +1404,11 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
             "expired_at": pending.expires_at.isoformat(),
         }
         return [TextContent(type="text", text=json.dumps(result))]
+
+    if decision == "approve":
+        refused = _unsigned_approval_refused(pending, f"supervisor:{supervisor_id}")
+        if refused is not None:
+            return refused
 
     # Run delegation policy validation
     violation = state.supervisor_policy.validate(pending, supervisor_id, workflow_id, decision)

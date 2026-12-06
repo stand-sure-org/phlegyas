@@ -89,7 +89,8 @@ def _unprotected(reason: str) -> Policy:
     return DEFAULT_POLICY.replace(notes=(f"policy_unprotected: {reason}",))
 
 
-def _check_owner_and_mode(path: Path, required_uid: int, what: str) -> str | None:
+def check_owner_and_mode(path: Path, required_uid: int, what: str) -> str | None:
+    """Why `path` cannot be trusted as root-protected, or None if it can."""
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
         return f"{what} {path} is a symlink"
@@ -125,7 +126,7 @@ def load_policy(path: Path = POLICY_PATH, *, required_uid: int = REQUIRED_UID) -
     try:
         if not os.path.lexists(path):
             return _unprotected(f"{path} missing")
-        problem = _check_owner_and_mode(path, required_uid, "file") or _check_owner_and_mode(
+        problem = check_owner_and_mode(path, required_uid, "file") or check_owner_and_mode(
             path.parent, required_uid, "directory"
         )
         if problem:

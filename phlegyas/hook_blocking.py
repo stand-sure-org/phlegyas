@@ -11,13 +11,15 @@ this module — keeping it a thin entrypoint while all testable logic
 lives here.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
 import time
 import urllib.request
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,8 +27,27 @@ from pathlib import Path
 from phlegyas import file_queue
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
-from phlegyas.policy import ResolvedPolicy, current_policy
+from phlegyas.policy import REQUIRED_UID, ResolvedPolicy, current_policy
 from phlegyas.risk import CategorySource, effective_category
+
+# The live hook treats an ImportError from this module as "advisory" (the
+# tool runs). Signing needs `cryptography`; if it is missing, this module must
+# still import and run_blocking_delegation must deny. So the import is guarded
+# and the failure is re-raised at run time, inside the fail-closed wrapper.
+try:
+    from phlegyas import signing
+    from phlegyas.verifier import (
+        AuditFn,
+        DecisionVerifier,
+        WaitingRequest,
+        jsonl_audit,
+    )
+
+    _SIGNING_IMPORT_ERROR: ImportError | None = None
+except ImportError as _exc:  # pragma: no cover - exercised in a subprocess test
+    _SIGNING_IMPORT_ERROR = _exc
+
+APPROVE, DENY, ESCALATE = "approve", "deny", "escalate_to_human"
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +89,18 @@ class BlockingConfig:
     workflow_id: str | None = None
     agent_id: str | None = None
     cygnus_api_url: str = "http://localhost:4000"
+    # Signed decisions (DESIGN section 5). Filled from policy by get_blocking_config.
+    require_signed_decisions: str = "warn"
+    remote_ceiling: str = "moderate_risk"
+    trust_dir: Path | None = None  # None: signing.TRUST_DIR
+    trust_uid: int = REQUIRED_UID
+    audit_path: Path | None = None  # None: next to the queue dir
+
+    def audit_sink(self) -> AuditFn:
+        if _SIGNING_IMPORT_ERROR is not None:
+            raise _SIGNING_IMPORT_ERROR
+        path = self.audit_path or self.queue_dir.parent / "phlegyas-hook-audit.jsonl"
+        return jsonl_audit(path)
 
 
 def get_blocking_config(
@@ -103,6 +136,8 @@ def get_blocking_config(
         workflow_id=env.get("CYGNUS_WORKFLOW_ID"),
         agent_id=env.get("CYGNUS_AGENT_ID"),
         cygnus_api_url=env.get("CYGNUS_API_URL", "http://localhost:4000"),
+        require_signed_decisions=resolved.require_signed_decisions,
+        remote_ceiling=resolved.remote_ceiling,
     )
 
 
@@ -116,17 +151,34 @@ def create_pending_approval(
     input_data: dict,
     config: BlockingConfig,
 ) -> str | None:
-    """
-    Create a pending approval file in the queue directory.
+    """Create a pending approval file; return its request_id or None."""
+    request = create_waiting_request(tool_name, input_data, config)
+    return request.request_id if request is not None else None
 
-    Generates a UUID request_id, writes via FileQueueWriter with
-    source="hook" and optional supervisor_id. Returns the request_id
-    on success or None on failure.
+
+def create_waiting_request(
+    tool_name: str,
+    input_data: dict,
+    config: BlockingConfig,
+) -> WaitingRequest | None:
+    """
+    Create a v3 pending approval file and return the in-memory request.
+
+    The returned WaitingRequest (operation, op_hash, window, category) is
+    what the verifier checks decisions against; nothing is read back from
+    the file. Returns None on any failure, including an operation that
+    cannot be canonicalized (the caller fails closed).
     """
     try:
         request_id = str(uuid.uuid4())
-        now = datetime.now(UTC)
+        now = datetime.now(UTC).replace(microsecond=0)
         ttl = config.supervisor_timeout + config.human_timeout + 60  # buffer
+        operation = signing.operation_of(tool_name, input_data)
+        operation_fields = {
+            "operation": operation,
+            "operation_c14n": signing.operation_c14n(operation),
+            "op_hash": signing.op_hash(operation),
+        }
 
         # Build a minimal object compatible with FileQueueWriter.write_pending()
         # which accesses attributes on the pending object.
@@ -153,6 +205,7 @@ def create_pending_approval(
             input_summary,
             supervisor_id=config.supervisor_id,
             source="hook",
+            operation_fields=operation_fields,
         )
 
         if result is None:
@@ -160,7 +213,15 @@ def create_pending_approval(
             return None
 
         logger.info(f"Created pending approval {request_id} for {tool_name}")
-        return request_id
+        return WaitingRequest(
+            request_id=request_id,
+            operation=operation,
+            op_hash=operation_fields["op_hash"],
+            created_at=pending.created_at,
+            expires_at=pending.expires_at,
+            category=None,
+            category_source=CategorySource.NONE.value,
+        )
 
     except Exception as e:
         logger.error(f"Failed to create pending approval: {e}")
@@ -193,9 +254,20 @@ def poll_for_resolution(
     timeout_seconds: float,
     poll_interval: float,
     queue_dir: Path,
+    *,
+    verifier: DecisionVerifier | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
     """
     Poll the file queue for a resolution on the given request_id.
+
+    With a *verifier*, each poll is one ``verifier.scan()`` (signed
+    decisions, policy mode, wall-clock expiry). Without one, only the status
+    field is read (the pre-S3 behaviour, i.e. mode ``off``).
+
+    Deadlines use the wall clock, not ``time.monotonic()``, which pauses
+    while the Mac sleeps (DESIGN section 5.7).
 
     Returns:
         "approve" — approved (normalizes "approved" too)
@@ -203,31 +275,38 @@ def poll_for_resolution(
         "escalate_to_human" — supervisor explicitly escalated
         None — timed out without resolution
     """
-    deadline = time.monotonic() + timeout_seconds
+    deadline = clock() + timeout_seconds
     queue_file = queue_dir / f"{request_id}.json"
 
-    while time.monotonic() < deadline:
-        try:
-            if queue_file.exists():
-                data = json.loads(queue_file.read_text())
-                status = data.get("status", "pending")
+    while True:
+        if verifier is not None:
+            result = verifier.scan()
+            if result is not None:
+                return result
+        else:
+            result = _legacy_status(queue_file)
+            if result is not None:
+                return result
+        if clock() >= deadline:
+            return None  # Timed out
+        sleep(poll_interval)
 
-                if status in ("approve", "approved"):
-                    return "approve"
-                if status in ("deny", "denied"):
-                    return "deny"
-                if status == "escalate_to_human":
-                    return "escalate_to_human"
-                if status == "expired":
-                    return "deny"
-                # "pending" — keep polling
-        except (json.JSONDecodeError, OSError):
-            # File in mid-write or read error; retry next cycle
-            pass
 
-        time.sleep(poll_interval)
-
-    return None  # Timed out
+def _legacy_status(queue_file: Path) -> str | None:
+    try:
+        if queue_file.exists():
+            data = json.loads(queue_file.read_text())
+            status = data.get("status", "pending")
+            if status in ("approve", "approved"):
+                return APPROVE
+            if status in ("deny", "denied", "expired"):
+                return DENY
+            if status == ESCALATE:
+                return ESCALATE
+    except (json.JSONDecodeError, OSError, AttributeError):
+        # File in mid-write or read error; retry next cycle
+        pass
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -366,52 +445,86 @@ def run_blocking_delegation(
     Phase 2: Escalate to human, poll for human_timeout seconds.
 
     If supervisor_id is absent, skip Phase 1 and go directly to Phase 2.
+    Under ``enforce`` Phase 1 is skipped too: no supervisor decision can
+    verify until P3 grants exist. With no trust anchor installed,
+    ``enforce`` denies at once (nothing could approve).
 
     Returns:
         0 — approved (allow tool)
-        2 — denied (block tool)
+        2 — denied (block tool); also on any internal error
     """
-    # Create pending approval in file queue
-    request_id = create_pending_approval(tool_name, input_data, config)
-    if request_id is None:
+    try:
+        return _run_blocking_delegation(tool_name, input_data, config)
+    except Exception as exc:  # noqa: BLE001 - an exception would let the tool run
+        logger.error("Blocking delegation failed, failing closed: %r", exc)
+        return 2
+
+
+def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingConfig) -> int:
+    if _SIGNING_IMPORT_ERROR is not None:
+        raise _SIGNING_IMPORT_ERROR
+    audit = config.audit_sink()
+    mode = config.require_signed_decisions
+    anchors = signing.TrustAnchors()
+    if mode != "off":
+        trust_dir = config.trust_dir if config.trust_dir is not None else signing.TRUST_DIR
+        anchors = signing.load_trust_anchors(trust_dir, required_uid=config.trust_uid)
+        for note in anchors.notes:
+            if mode == "enforce" or not note.startswith("trust_anchors_absent"):
+                audit("trust_anchor_note", {"note": note})
+    if mode == "enforce" and not anchors.any:
+        audit("enforce_no_anchors", {"tool_name": tool_name})
+        logger.warning("Signed decisions enforced but no trust anchor installed: deny")
+        return 2
+
+    request = create_waiting_request(tool_name, input_data, config)
+    if request is None:
         logger.error("Failed to create pending approval — fail closed")
         return 2  # Fail closed
 
+    verifier = DecisionVerifier(
+        request=request,
+        mode=mode,
+        anchors=anchors,
+        remote_ceiling=config.remote_ceiling,
+        queue_dir=config.queue_dir,
+        audit=audit,
+    )
     input_summary = FileQueueWriter.summarize_input(tool_name, input_data)
 
     has_supervisor = config.supervisor_id is not None and config.workflow_id is not None
 
     # Phase 1: Supervisor delegation
-    if has_supervisor:
-        notify_supervisor(request_id, tool_name, input_summary, config)
+    if has_supervisor and mode != "enforce":
+        notify_supervisor(request.request_id, tool_name, input_summary, config)
 
         result = poll_for_resolution(
-            request_id=request_id,
+            request_id=request.request_id,
             timeout_seconds=config.supervisor_timeout,
             poll_interval=config.poll_interval,
             queue_dir=config.queue_dir,
+            verifier=verifier,
         )
 
-        if result == "approve":
+        if result == APPROVE:
             return 0
-        if result == "deny":
+        if result == DENY:
             return 2
-        if result == "escalate_to_human":
-            pass  # Fall through to Phase 2
-        # None (timeout) — fall through to Phase 2
+        # ESCALATE or None (timeout): fall through to Phase 2
 
     # Phase 2: Human escalation
-    notify_human_escalation(request_id, tool_name, input_summary, config)
+    notify_human_escalation(request.request_id, tool_name, input_summary, config)
 
     result = poll_for_resolution(
-        request_id=request_id,
+        request_id=request.request_id,
         timeout_seconds=config.human_timeout,
         poll_interval=config.poll_interval,
         queue_dir=config.queue_dir,
+        verifier=verifier,
     )
 
-    if result == "approve":
+    if result == APPROVE:
         return 0
 
-    # Deny on timeout or explicit deny (safe default)
+    # Deny on timeout, escalation with no one left, or explicit deny
     return 2
