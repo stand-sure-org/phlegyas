@@ -513,6 +513,7 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
         # ESCALATE or None (timeout): fall through to Phase 2
 
     # Phase 2: Human escalation
+    verifier.escalated = True
     notify_human_escalation(request.request_id, tool_name, input_summary, config)
 
     result = poll_for_resolution(

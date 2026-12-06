@@ -302,3 +302,46 @@ def test_missing_cryptography_fails_closed_not_open(tmp_path):
     )
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "2"
+
+
+@pytest.mark.parametrize("mode", ["off", "warn"])
+def test_large_operation_can_still_be_approved_by_status(tmp_path, mode):
+    """v3 records hold the operation twice; a 100 KB Write must stay approvable."""
+    config = _config(tmp_path, mode=mode, human_timeout=5)
+    big = {"file_path": "notes.md", "content": "xé" * 50_000}
+    result = {}
+
+    def run():
+        result["code"] = run_blocking_delegation("Write", big, config)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    pending = _pending(config.queue_dir)
+    assert len(json.dumps(pending)) > 64 * 1024
+    path = config.queue_dir / f"{pending['request_id']}.json"
+    path.write_text(json.dumps(dict(pending, status="approved")))
+    worker.join(timeout=10)
+    assert result["code"] == 0
+
+
+def test_human_is_still_asked_after_supervisor_escalates(tmp_path, quiet_notifications):
+    config = _config(
+        tmp_path,
+        mode="warn",
+        supervisor_id="sup-1",
+        workflow_id="wf-1",
+        supervisor_timeout=5,
+        human_timeout=5,
+    )
+
+    def escalate_then_approve(pending):
+        path = config.queue_dir / f"{pending['request_id']}.json"
+        path.write_text(json.dumps(dict(pending, status="escalate_to_human")))
+        deadline = time.monotonic() + 3
+        while "human" not in quiet_notifications and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.2)  # a few phase-2 polls see the leftover escalation
+        path.write_text(json.dumps(dict(pending, status="approved")))
+
+    assert _run_with(config, escalate_then_approve) == 0
+    assert quiet_notifications == ["sup", "human"]

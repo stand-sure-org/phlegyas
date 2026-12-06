@@ -263,7 +263,8 @@ def _hostile(queue, kind, name=f"{RID}.human-x.decision.json"):
     elif kind == "binary":
         path.write_bytes(os.urandom(512))
     elif kind == "oversized":
-        path.write_text(json.dumps({"pad": "x" * 70_000}))
+        # Above both caps: 64 KiB for decisions, 8 MiB for the status file.
+        path.write_text(json.dumps({"pad": "x" * (8 * 1024 * 1024 + 1)}))
     elif kind == "symlink":
         path.symlink_to("/dev/zero")
     elif kind == "fifo":

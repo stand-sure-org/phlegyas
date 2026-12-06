@@ -50,7 +50,10 @@ logger = logging.getLogger(__name__)
 
 AuditFn = Callable[[str, dict[str, Any]], None]
 
-MAX_FILE_BYTES = 64 * 1024
+MAX_FILE_BYTES = 64 * 1024  # decision files are small
+# Pending records hold the operation (twice: as JSON and as its c14n text),
+# so a large Write or heredoc is legitimately big. Still bounded.
+MAX_STATUS_BYTES = 8 * 1024 * 1024
 CLOCK_SKEW = timedelta(seconds=5)
 DECISION_SUFFIX = ".decision.json"
 _KIND_RANK = {"human": 2, "human_remote": 1, "supervisor": 0}
@@ -110,6 +113,9 @@ class DecisionVerifier:
     queue_dir: Path
     audit: AuditFn
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    # Set once the human phase starts: a leftover supervisor escalation in
+    # the status field then means "keep waiting", not a resolution.
+    escalated: bool = False
     _reported: set[str] = field(default_factory=set, init=False, repr=False)
 
     # -- public ---------------------------------------------------------------
@@ -153,14 +159,14 @@ class DecisionVerifier:
             return self._consume(best)
         if unsigned_approve:
             return APPROVE
-        if status == ESCALATE:
+        if status == ESCALATE and not self.escalated:
             return ESCALATE
         return None
 
     def _status(self) -> str | None:
         path = self.queue_dir / f"{self.request.request_id}.json"
         try:
-            data = json.loads(read_small_file(path))
+            data = json.loads(read_small_file(path, MAX_STATUS_BYTES))
         except (_Unreadable, ValueError):
             return None
         status = data.get("status") if isinstance(data, dict) else None
