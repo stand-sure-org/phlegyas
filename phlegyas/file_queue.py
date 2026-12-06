@@ -15,11 +15,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from phlegyas.risk import display_category
 from phlegyas.sanitize import sanitize_value as _sanitize_value
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_DIR = Path.home() / ".claude" / "pending-approvals"
+
+
+def _str_or_none(value: Any) -> str | None:
+    return None if value is None else str(value)
 
 
 class FileQueueWriter:
@@ -72,6 +77,12 @@ class FileQueueWriter:
                 "input_summary": input_summary,
                 "reason": pending.reason,
                 "confidence": pending.confidence,
+                "category": _str_or_none(getattr(pending, "category", None)),
+                "category_source": str(getattr(pending, "category_source", None) or "none"),
+                "display_category": display_category(
+                    getattr(pending, "category", None),
+                    getattr(pending, "category_source", None),
+                ),
                 "workflow_id": pending.workflow_id,
                 "agent_id": pending.agent_id,
                 "created_at": pending.created_at.isoformat(),

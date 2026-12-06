@@ -24,6 +24,7 @@ from pathlib import Path
 from phlegyas import file_queue
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
+from phlegyas.risk import CategorySource, effective_category
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,11 @@ def create_pending_approval(
             request_id=request_id,
             tool_name=tool_name,
             reason="Ambiguous operation (blocking hook evaluation)",
-            confidence=0.5,  # midpoint — no full AI pipeline in hook context
+            # The hook runs no AI evaluation: no confidence, no category.
+            # Policy treats this as high_risk; humans see UNCLASSIFIED.
+            confidence=None,
+            category=None,
+            category_source=CategorySource.NONE,
             workflow_id=config.workflow_id,
             agent_id=config.agent_id,
             created_at=now,
@@ -155,11 +160,13 @@ class _MinimalPending:
     request_id: str
     tool_name: str
     reason: str
-    confidence: float
+    confidence: float | None
     workflow_id: str | None
     agent_id: str | None
     created_at: datetime
     expires_at: datetime
+    category: str | None = None
+    category_source: str = CategorySource.NONE
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +314,8 @@ def notify_human_escalation(
                     tool_name=tool_name,
                     input_data={"summary": input_summary},
                     reasoning=f"Supervisor timeout — escalated to human: {input_summary}",
-                    category="moderate_risk",
+                    # Hook requests are unclassified, which counts as high_risk.
+                    category=effective_category(None, CategorySource.NONE),
                     request_id=request_id,
                 )
 
