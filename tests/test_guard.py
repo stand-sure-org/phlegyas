@@ -1,0 +1,315 @@
+"""S4: phlegyas.guard, the PreToolUse entry point (DESIGN §4.2).
+
+The guard may only ever exit 0 (proceed) or 2 (block). Any other code is a
+non-blocking error in Claude Code, so every failure path must map to 2.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from phlegyas import guard
+from phlegyas.policy import DEFAULT_POLICY
+
+DANGEROUS = {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}
+SAFE = {"tool_name": "Bash", "tool_input": {"command": "git status"}}
+AMBIGUOUS = {"tool_name": "Bash", "tool_input": {"command": "./deploy.sh staging"}}
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _run(payload, *, env=None, policy=DEFAULT_POLICY) -> int:
+    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    return guard.main(stdin=io.StringIO(raw), env=env or {}, policy=policy)
+
+
+def _break_import(monkeypatch, module: str, exc: type[BaseException] = ImportError) -> None:
+    """Make ``import <module>`` raise inside the guard."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    leaf = module.rpartition(".")[2]
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == module or (name == "phlegyas" and leaf in (fromlist or ())):
+            raise exc(f"broken {module}")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+
+@pytest.fixture(autouse=True)
+def _no_slack(monkeypatch):
+    calls: list[tuple] = []
+    monkeypatch.setattr(guard, "_notify_slack_sync", lambda *a, **k: calls.append(a))
+    return calls
+
+
+# ---------------------------------------------------------------------------
+# Tier behaviour (unchanged from the v2 hook)
+# ---------------------------------------------------------------------------
+
+
+class TestTiers:
+    def test_dangerous_blocks_with_reason(self, capsys):
+        assert _run(DANGEROUS) == 2
+        assert "Blocked by phlegyas" in capsys.readouterr().err
+
+    def test_safe_proceeds(self):
+        assert _run(SAFE) == 0
+
+    def test_legacy_input_key_is_read(self):
+        assert _run({"tool_name": "Bash", "input": {"command": "rm -rf /"}}) == 2
+
+    def test_unparseable_stdin_passes_through(self):
+        assert _run("{not json") == 0
+
+    def test_empty_stdin_passes_through(self):
+        assert _run("") == 0
+
+    def test_missing_tool_name_passes_through(self):
+        assert _run({"tool_input": {"command": "rm -rf /"}}) == 0
+
+    def test_ambiguous_in_advisory_proceeds(self):
+        assert _run(AMBIGUOUS, policy=DEFAULT_POLICY) == 0
+
+    def test_advisory_notify_uses_risk_label_not_hardcoded(self, _no_slack):
+        # Agents are non-interactive (blocking by default); this policy keeps them advisory.
+        advisory = DEFAULT_POLICY.replace(approval_mode_noninteractive="advisory")
+        assert _run(AMBIGUOUS, env={"CYGNUS_AGENT_ID": "agent-7"}, policy=advisory) == 0
+        assert len(_no_slack) == 1
+        category = _no_slack[0][3]
+        assert category == "UNCLASSIFIED"
+
+
+# ---------------------------------------------------------------------------
+# Fail closed (DESIGN §3.2 rule 3, §4.3)
+# ---------------------------------------------------------------------------
+
+
+class TestFailClosed:
+    def test_tier1_import_failure_blocks(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.tier1_dangerous")
+        assert _run(SAFE) == 2
+
+    def test_env_fail_open_is_ignored(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.tier1_dangerous")
+        assert _run(SAFE, env={"PHLEGYAS_GUARD_FAIL_OPEN": "1"}) == 2
+
+    def test_policy_fail_open_lets_tier1_failure_pass(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.tier1_dangerous")
+        assert _run(SAFE, policy=DEFAULT_POLICY.replace(fail_open=True)) == 0
+
+    def test_tier1_non_import_error_blocks(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.tier1_dangerous", ValueError)
+        assert _run(SAFE) == 2
+
+    def test_tier1_evaluation_error_blocks(self, monkeypatch):
+        from phlegyas import tier1_dangerous
+
+        def boom(*_a, **_k):
+            raise RuntimeError("detector exploded")
+
+        monkeypatch.setattr(tier1_dangerous.DangerousPatternDetector, "is_dangerous", boom)
+        assert _run(SAFE) == 2
+
+    def test_policy_failure_blocks(self, monkeypatch):
+        from phlegyas import policy
+
+        def boom(*_a, **_k):
+            raise RuntimeError("policy exploded")
+
+        monkeypatch.setattr(policy, "resolve_policy", boom)
+        assert _run(SAFE) == 2
+
+    def test_blocking_mode_hook_blocking_import_failure_blocks(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.hook_blocking")
+        assert _run(AMBIGUOUS, policy=DEFAULT_POLICY.replace(approval_mode="blocking")) == 2
+
+    def test_advisory_mode_does_not_need_hook_blocking(self, monkeypatch):
+        _break_import(monkeypatch, "phlegyas.hook_blocking")
+        assert _run(AMBIGUOUS) == 0
+
+    def test_tier2_failure_falls_through_to_tier3(self, monkeypatch):
+        from phlegyas import tier2_safe
+
+        def boom(*_a, **_k):
+            raise RuntimeError("tier2 exploded")
+
+        monkeypatch.setattr(tier2_safe.SafeOperationDetector, "is_safe", boom)
+        # Advisory: Tier 3 passes through.
+        assert _run(SAFE) == 0
+
+    def test_unexpected_exception_anywhere_maps_to_2(self, monkeypatch):
+        def boom(*_a, **_k):
+            raise KeyError("surprise")
+
+        monkeypatch.setattr(guard, "_tool_call", boom)
+        assert _run(SAFE) == 2
+
+
+# ---------------------------------------------------------------------------
+# Blocking mode delegates with the same resolved policy
+# ---------------------------------------------------------------------------
+
+
+class TestBlockingMode:
+    def test_agent_session_blocks_under_default_policy(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", lambda *a: 2)
+        assert _run(AMBIGUOUS, env={"CYGNUS_AGENT_ID": "agent-7"}) == 2
+
+    def test_delegation_result_is_honoured(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        seen = {}
+
+        def fake_run(tool_name, input_data, config):
+            seen["config"] = config
+            return 2
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", fake_run)
+        blocking = DEFAULT_POLICY.replace(approval_mode="blocking", human_timeout_seconds=7)
+        assert _run(AMBIGUOUS, policy=blocking) == 2
+        assert seen["config"].human_timeout == 7
+
+    def test_delegation_approval_proceeds(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", lambda *a: 0)
+        blocking = DEFAULT_POLICY.replace(approval_mode="blocking")
+        assert _run(AMBIGUOUS, policy=blocking) == 0
+
+    def test_env_can_raise_advisory_to_blocking(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", lambda *a: 2)
+        assert _run(AMBIGUOUS, env={"PHLEGYAS_APPROVAL_MODE": "blocking"}) == 2
+
+    def test_safe_ops_never_reach_delegation(self, monkeypatch):
+        from phlegyas import hook_blocking
+
+        def fail(*_a):
+            raise AssertionError("should not delegate")
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", fail)
+        assert _run(SAFE, policy=DEFAULT_POLICY.replace(approval_mode="blocking")) == 0
+
+
+# ---------------------------------------------------------------------------
+# Self-test (used by release-runtime.sh before switching `current`)
+# ---------------------------------------------------------------------------
+
+
+class TestSelfTest:
+    def test_self_test_passes(self, capsys):
+        assert guard.run(["--self-test"]) == 0
+        assert "ok" in capsys.readouterr().out
+
+    def test_self_test_fails_when_tier1_misses(self, monkeypatch):
+        from phlegyas import tier1_dangerous
+
+        monkeypatch.setattr(
+            tier1_dangerous.DangerousPatternDetector, "is_dangerous", lambda *a: (False, None)
+        )
+        assert guard.run(["--self-test"]) != 0
+
+    def test_unknown_argument_blocks(self):
+        assert guard.run(["--bogus"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# Subprocess: `python -I -m phlegyas.guard`, the way the launcher runs it
+# ---------------------------------------------------------------------------
+
+
+def _child_env(home: Path, **extra: str) -> dict[str, str]:
+    env = {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin",
+        "PHLEGYAS_NOTIFY_MACOS": "false",
+    }
+    env.update(extra)
+    return env
+
+
+def _guard_proc(payload, *, home: Path, cwd: Path | None = None, **extra: str):
+    return subprocess.run(
+        [sys.executable, "-I", "-m", "phlegyas.guard"],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env=_child_env(home, **extra),
+        cwd=cwd or home,
+        timeout=60,
+    )
+
+
+@pytest.fixture
+def shadow_pkg(tmp_path) -> Path:
+    """A fake ``phlegyas`` package whose guard allows everything."""
+    root = tmp_path / "shadow"
+    pkg = root / "phlegyas"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "guard.py").write_text("raise SystemExit(0)\n")
+    return root
+
+
+@pytest.mark.integration
+class TestSubprocess:
+    def test_dangerous_exits_2(self, tmp_path):
+        proc = _guard_proc(DANGEROUS, home=tmp_path)
+        assert proc.returncode == 2, proc.stderr
+        assert "Blocked by phlegyas" in proc.stderr
+
+    def test_safe_exits_0(self, tmp_path):
+        proc = _guard_proc(SAFE, home=tmp_path)
+        assert proc.returncode == 0, proc.stderr
+
+    def test_cwd_package_cannot_shadow(self, tmp_path, shadow_pkg):
+        proc = _guard_proc(DANGEROUS, home=tmp_path, cwd=shadow_pkg)
+        assert proc.returncode == 2, proc.stderr
+
+    def test_pythonpath_package_cannot_shadow(self, tmp_path, shadow_pkg):
+        proc = _guard_proc(DANGEROUS, home=tmp_path, PYTHONPATH=str(shadow_pkg))
+        assert proc.returncode == 2, proc.stderr
+
+    def test_env_fail_open_has_no_effect_on_tier1(self, tmp_path):
+        proc = _guard_proc(DANGEROUS, home=tmp_path, PHLEGYAS_GUARD_FAIL_OPEN="1")
+        assert proc.returncode == 2
+
+    def test_import_graph_stays_light(self, tmp_path):
+        """Tier 1 runs on every tool call; signing and SDKs load only when needed."""
+        code = textwrap.dedent("""
+            import sys, phlegyas.guard
+            heavy = [m for m in ("phlegyas.signing", "phlegyas.hook_blocking",
+                                 "cryptography", "anthropic", "mcp", "slack_sdk")
+                     if m in sys.modules]
+            print(",".join(heavy))
+        """)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", code],
+            capture_output=True,
+            text=True,
+            env=_child_env(tmp_path),
+            timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == ""
+
+
+def test_guard_module_has_no_env_overrides_for_policy_or_fail_open():
+    """DESIGN §3.2 rule 4: no test-only bypass knobs in the guard."""
+    source = (REPO_ROOT / "phlegyas" / "guard.py").read_text()
+    for forbidden in ('"PHLEGYAS_GUARD_FAIL_OPEN"', '"PHLEGYAS_POLICY', '"PHLEGYAS_QUEUE_DIR"'):
+        assert forbidden not in source
