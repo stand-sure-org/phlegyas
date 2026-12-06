@@ -2,7 +2,12 @@
 
 The guard is the `PreToolUse` hook that runs Tier 1, Tier 2 and (in blocking mode) the signed
 approval chain on every tool call. It runs from a **pinned runtime** rather than from a repo
-checkout, and it is registered in **managed settings** so agents can't edit or bypass it.
+checkout, and it is registered in **managed settings** so agents can't edit the hook entry or
+switch it off.
+
+The runtime itself is user-writable, so a same-user agent that deliberately patches it is **not**
+stopped. The pinned runtime defends against drift, checkouts and a missing volume. See DESIGN §1,
+"What it does not guarantee".
 
 | File | Purpose |
 |---|---|
@@ -71,7 +76,10 @@ Before installing:
 
 - List every hook in `~/.claude/settings.json`, in project `.claude/settings*.json` files and in
   installed plugins (`~/.claude/plugins/cache/*/*/*/hooks/hooks.json`).
-- Move the ones you still want into managed settings.
+- Move the ones you still want into managed settings, **except** hooks that rewrite the tool
+  input (`updatedInput`). Such a hook runs in parallel with the guard and can change what
+  actually runs after the guard judged it; that is exactly what `allowManagedHooksOnly` prevents.
+  Replace those some other way, such as a wrapper command outside hooks.
 - Pay particular attention to other **guard** hooks, such as hooks that stop pushes to main or
   intercept git. They stop running silently.
 
@@ -93,4 +101,5 @@ Settings hot-reload, but restart running sessions so none of them keeps an older
 - `-I` ignores `PYTHONPATH`, the user site and the cwd.
 - The guard exits only 0 or 2. `onFailure: "block"` covers crashes and timeouts.
 - `timeout` is in **seconds**: 240 is `human_timeout + supervisor_timeout + 60` under the default
-  policy.
+  policy. **If you raise the policy timeouts, raise this to match.** Otherwise Claude Code kills
+  the guard mid-wait, and `onFailure: "block"` turns that into a denial.
