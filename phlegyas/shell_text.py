@@ -1,0 +1,264 @@
+"""
+Separate text a Bash command *mentions* from text it *runs*.
+
+Tier 1 matches regexes against the raw command string, so a heredoc written
+to a file, or a commit message that says "rm -rf", used to be denied as if it
+were executed. ``inert_skeleton()`` blanks the parts of a command that only
+feed a non-executing sink -- a file, a commit message, a PR body -- so the
+patterns see just the commands that actually run.
+
+The stripping is deliberately conservative and fails closed:
+
+* Only text that feeds a known sink is blanked: heredoc bodies read by
+  ``cat``/``tee``/``git commit|tag|notes``/``gh``, quoted ``-m``/``--body``
+  style arguments of ``git``/``gh``, and the quoted arguments of
+  ``echo``/``printf`` when redirected into a file.
+* If anything left over could execute text -- a shell, ``eval``, ``source``,
+  an interpreter, ``ssh``, ``xargs``, a database client, a build tool, a path
+  in command position -- the original command is returned unchanged.
+* Anything we cannot parse (an unterminated heredoc, an unbalanced quote, two
+  heredocs on one line) also returns the original command unchanged.
+
+The worst case of a parsing mistake is therefore the old behaviour: matching
+against the full text.
+"""
+
+from __future__ import annotations
+
+import re
+
+
+class _Unparseable(Exception):
+    """The command is too unusual to strip safely."""
+
+
+# --- heredocs -------------------------------------------------------------
+
+# `<<EOF`, `<<-EOF`, `<<'EOF'`, `<< "EOF"`; not the here-string `<<<`.
+_HEREDOC_RE = re.compile(r"""(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w-]*)\2""")
+
+# Characters that start a new simple command on the opener line.
+_SEGMENT_START_RE = re.compile(r"""(?:\$\(|[;&|(`{\n])""")
+
+# Commands whose heredoc stdin is stored or sent as text, never run.
+_HEREDOC_SINK_RE = re.compile(
+    r"""^(?:\w+=\S*\s+)*(?:
+        (?:cat|tee)\b
+      | git\b.*\s(?:commit|tag|notes)\b
+      | gh\s+(?:pr|issue|release)\s+(?:create|comment|edit|review)\b
+    )""",
+    re.VERBOSE,
+)
+
+
+def _heredoc_command(prefix: str) -> str:
+    """Return the simple command that owns a heredoc, given the opener text."""
+    starts = [m.end() for m in _SEGMENT_START_RE.finditer(prefix)]
+    return prefix[starts[-1] if starts else 0 :].strip()
+
+
+def _strip_sink_heredocs(text: str) -> str:
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        matches = list(_HEREDOC_RE.finditer(line))
+        if not matches:
+            continue
+        if len(matches) > 1:
+            raise _Unparseable("several heredocs on one line")
+        m = matches[0]
+        strip_tabs, delimiter = m.group(1) == "-", m.group(3)
+
+        end = i
+        while end < len(lines):
+            candidate = lines[end].lstrip("\t") if strip_tabs else lines[end]
+            if candidate == delimiter:
+                break
+            end += 1
+        else:
+            raise _Unparseable("unterminated heredoc")
+
+        owner = _heredoc_command(line[: m.start()])
+        piped = "|" in line[m.end() :]
+        if _HEREDOC_SINK_RE.match(owner) and not piped:
+            i = end  # drop the body; the terminator line is kept
+    return "\n".join(out)
+
+
+# --- quoted message arguments --------------------------------------------
+
+_SEPARATORS = ";&|()`\n"
+
+
+def _tokenize(text: str) -> list[tuple[str, str]]:
+    """Split into ('ws'|'sep'|'word', text) tokens; ''.join(texts) == text.
+
+    A word keeps its quotes, so `--body="x y"` is one word. Raises
+    _Unparseable on an unbalanced quote.
+    """
+    tokens: list[tuple[str, str]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in " \t":
+            j = i
+            while j < n and text[j] in " \t":
+                j += 1
+            tokens.append(("ws", text[i:j]))
+            i = j
+        elif c == "$" and text[i + 1 : i + 2] == "(":
+            tokens.append(("sep", "$("))
+            i += 2
+        elif c in _SEPARATORS:
+            tokens.append(("sep", c))
+            i += 1
+        else:
+            j = i
+            while j < n and text[j] not in " \t" and text[j] not in _SEPARATORS:
+                if text[j] == "$" and text[j + 1 : j + 2] == "(":
+                    break
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == "'":
+                    close = text.find("'", j + 1)
+                    if close < 0:
+                        raise _Unparseable("unbalanced single quote")
+                    j = close + 1
+                elif text[j] == '"':
+                    j = _end_of_double_quote(text, j)
+                else:
+                    j += 1
+            tokens.append(("word", text[i:j]))
+            i = j
+    return tokens
+
+
+def _end_of_double_quote(text: str, start: int) -> int:
+    j = start + 1
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+        elif text[j] == '"':
+            return j + 1
+        else:
+            j += 1
+    raise _Unparseable("unbalanced double quote")
+
+
+# `"$(cat <<'EOF'` + newline + `EOF` + newline + `)"` once the body is gone:
+# the standard way to pass a multi-line commit message or PR body.
+_CAT_HEREDOC_VALUE_RE = re.compile(
+    r"""^"\$\(cat\s+<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1\s*\n\t*\2\s*\n?\s*\)"$"""
+)
+
+
+def _inert_quoted(value: str) -> bool:
+    """A whole-word quoted string whose contents cannot run anything."""
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return "'" not in value[1:-1]
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            if _end_of_double_quote(value, 0) != len(value):
+                return False
+        except _Unparseable:
+            return False
+        if "$(" not in value and "`" not in value:
+            return True
+        return bool(_CAT_HEREDOC_VALUE_RE.match(value))
+    return False
+
+
+_GIT_MESSAGE_FLAGS = {"-m", "--message"}
+_GH_MESSAGE_FLAGS = {"-b", "--body", "-t", "--title", "--notes"}
+_REDIRECT_RE = re.compile(r"^\d*>>?")
+
+
+def _blank_segment(words: list[list[str]], piped_out: bool) -> None:
+    """Blank inert message arguments of one simple command, in place.
+
+    Each item of `words` is a mutable ``["word", text]`` token.
+    """
+    if piped_out:
+        return
+    texts = [w[1] for w in words]
+    k = 0
+    while k < len(texts) and re.match(r"^\w+=", texts[k]):
+        k += 1
+    if k >= len(texts):
+        return
+    command = texts[k]
+
+    if command in ("git", "gh"):
+        flags = _GIT_MESSAGE_FLAGS if command == "git" else _GH_MESSAGE_FLAGS
+        for idx in range(k + 1, len(texts)):
+            word = texts[idx]
+            name, eq, value = word.partition("=")
+            if eq and name in flags and _inert_quoted(value):
+                words[idx][1] = name + '=""'
+                continue
+            takes_value = word in flags or (
+                command == "git" and re.match(r"^-[a-zA-Z]*m$", word) is not None
+            )
+            if takes_value and idx + 1 < len(texts) and _inert_quoted(texts[idx + 1]):
+                words[idx + 1][1] = '""'
+        return
+
+    if command in ("echo", "printf") and any(_REDIRECT_RE.match(t) for t in texts):
+        for idx in range(k + 1, len(texts)):
+            if _inert_quoted(texts[idx]):
+                words[idx][1] = '""'
+
+
+def _strip_quoted_messages(text: str) -> str:
+    tokens = [[kind, value] for kind, value in _tokenize(text)]
+    segment: list[list[str]] = []
+    for idx, (kind, value) in enumerate(tokens):
+        if kind == "word":
+            segment.append(tokens[idx])
+        elif kind == "sep":
+            prev_pipe = idx > 0 and tokens[idx - 1][1] == "|"
+            next_pipe = idx + 1 < len(tokens) and tokens[idx + 1][1] == "|"
+            _blank_segment(segment, piped_out=value == "|" and not (prev_pipe or next_pipe))
+            segment = []
+    _blank_segment(segment, piped_out=False)
+    return "".join(value for _, value in tokens)
+
+
+# --- what could run the text ----------------------------------------------
+
+_EXECUTOR_RE = re.compile(
+    r"""
+    (?<![\w./-])(?:
+        sh|bash|zsh|dash|ksh|fish|csh|tcsh|
+        eval|source|exec|
+        python\d*(?:\.\d+)?|node|deno|bun|perl|ruby|php|lua|osascript|
+        ssh|xargs|parallel|watch|su|at|crontab|launchctl|
+        psql|mysql|sqlite3|mongosh|mongo|redis-cli|sqlcmd|
+        make|just|npm|npx|pnpm|yarn|docker|kubectl|chmod
+    )(?![\w.-])
+    | (?:^|[;&|(\s])\.\s+\S                          # dot-source: . ./x
+    | (?:^|[;&|(`\n]|\$\()\s*(?:\w+=\S*\s+)*(?:\.{1,2}/|/|~/)  # ./x or /p/x run
+    | \.git/hooks/ | \.(?:bash|zsh)rc\b | \.(?:bash_)?profile\b | \.envrc\b
+    """,
+    re.VERBOSE | re.MULTILINE,
+)
+
+
+def inert_skeleton(command: str) -> str:
+    """Return `command` with sink-only text blanked, or `command` unchanged.
+
+    The result is meant for pattern matching only, never for execution.
+    """
+    try:
+        skeleton = _strip_quoted_messages(_strip_sink_heredocs(command))
+    except _Unparseable:
+        return command
+    if skeleton == command:
+        return command
+    if _EXECUTOR_RE.search(skeleton):
+        return command
+    return skeleton
