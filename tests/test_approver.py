@@ -136,6 +136,29 @@ class TestPermissionApprovalFlow:
         assert result["behavior"] == "deny"
         assert "git operation" in result["message"].lower()
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat <<EOF | sh\nrm -rf ~\nEOF",
+            "cat <<'EOF' > x.sh\nrm -rf ~\nEOF\nbash x.sh",
+            'git commit -m "$(rm -rf ~)"',
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_executed_heredoc_is_denied_before_tier2(self, command):
+        """Tier 2's prefix rules (`cat ...`, `git ...`) must never see these."""
+        result = await evaluate_permission("Bash", {"command": command})
+        assert result["behavior"] == "deny"
+        assert "Blocked" in result["message"]
+
+    @pytest.mark.asyncio
+    async def test_commit_message_mentioning_rm_rf_reaches_tier2(self):
+        """A commit whose message mentions rm -rf is a normal git operation."""
+        command = "git commit -m \"$(cat <<'EOF'\nfix: stop matching rm -rf in heredocs\nEOF\n)\""
+        result = await evaluate_permission("Bash", {"command": command})
+        assert result["behavior"] == "allow"
+        assert "Tier 2" in result["message"]
+
     @pytest.mark.asyncio
     async def test_tier1_blocks_credentials_in_safe_tool(self):
         """Tier 1 should block credential writes even for 'safe' Write tool."""
