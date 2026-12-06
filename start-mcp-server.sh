@@ -1,11 +1,27 @@
 #!/bin/bash
-# Start the MCP permission approver server with venv activated
+# Start the phlegyas MCP server (approver_mcp) from this checkout's .venv.
+#
+# Secrets (ANTHROPIC_API_KEY) come from fnox when available, via this repo's
+# fnox.toml; otherwise approver_mcp falls back to load_dotenv() and .env.
+#
+# The PreToolUse guard does NOT use this script; it runs from the pinned
+# runtime configured in managed settings (see deploy/README.md).
 
-# Get the directory where this script is located
+set -euo pipefail
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVER="$SCRIPT_DIR/.venv/bin/phlegyas"
+FNOX="/opt/homebrew/bin/fnox"
 
-# Activate the virtual environment
-source "$SCRIPT_DIR/venv/bin/activate"
+if [ ! -x "$SERVER" ]; then
+    echo "phlegyas: $SERVER not found; run: python3 -m venv .venv && .venv/bin/pip install -e ." >&2
+    exit 1
+fi
 
-# Run the MCP server
-exec python "$SCRIPT_DIR/src/approver_mcp.py"
+# fnox resolves fnox.toml from the working directory; .env is found here too.
+cd "$SCRIPT_DIR"
+
+if [ -x "$FNOX" ]; then
+    exec "$FNOX" exec -- "$SERVER"
+fi
+exec "$SERVER"

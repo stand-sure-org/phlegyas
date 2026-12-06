@@ -21,3 +21,4 @@ htmlcov/
 .specify/
 .last-thought-timestamp
 build/
+.DS_Store
