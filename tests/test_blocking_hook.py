@@ -25,6 +25,17 @@ import pytest
 
 @pytest.mark.unit
 class TestIsBlockingMode:
+    @pytest.fixture(autouse=True)
+    def _interactive_session(self, monkeypatch):
+        """Run as an interactive session whatever session runs the tests."""
+        for var in (
+            "CYGNUS_AGENT_ID",
+            "CYGNUS_WORKFLOW_ID",
+            "PHLEGYAS_NONINTERACTIVE",
+            "CLAUDE_CODE_ENTRYPOINT",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
     def test_returns_true_when_env_is_blocking(self, monkeypatch):
         monkeypatch.setenv("PHLEGYAS_APPROVAL_MODE", "blocking")
         from phlegyas.hook_blocking import is_blocking_mode
@@ -96,7 +107,10 @@ class TestGetBlockingConfig:
         assert config.supervisor_timeout == 30
         assert config.human_timeout == 60
         assert config.poll_interval == 0.5
-        assert config.queue_dir == Path("/tmp/test-queue")
+        # S2: the guard never takes its queue dir from env.
+        from phlegyas import hook_blocking
+
+        assert config.queue_dir == hook_blocking.DEFAULT_QUEUE_DIR
         assert config.supervisor_id == "sup-001"
         assert config.workflow_id == "wf-001"
         assert config.agent_id == "agent-001"

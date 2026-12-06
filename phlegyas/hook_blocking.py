@@ -17,6 +17,7 @@ import os
 import time
 import urllib.request
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from pathlib import Path
 from phlegyas import file_queue
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
+from phlegyas.policy import ResolvedPolicy, current_policy
 from phlegyas.risk import CategorySource, effective_category
 
 logger = logging.getLogger(__name__)
@@ -37,9 +39,16 @@ DEFAULT_QUEUE_DIR = file_queue.DEFAULT_QUEUE_DIR
 # ---------------------------------------------------------------------------
 
 
-def is_blocking_mode() -> bool:
-    """Return True when PHLEGYAS_APPROVAL_MODE is exactly 'blocking'."""
-    return os.getenv("PHLEGYAS_APPROVAL_MODE", "advisory").lower() == "blocking"
+def is_blocking_mode(resolved: ResolvedPolicy | None = None) -> bool:
+    """Return True when the resolved policy says this session blocks on Tier 3.
+
+    Policy comes from the protected policy.json; env (e.g.
+    PHLEGYAS_APPROVAL_MODE=blocking, or being a non-interactive agent) can
+    only make a session stricter. See phlegyas.policy.
+    """
+    if resolved is None:
+        resolved = current_policy()
+    return resolved.blocking
 
 
 # ---------------------------------------------------------------------------
@@ -61,34 +70,39 @@ class BlockingConfig:
     cygnus_api_url: str = "http://localhost:4000"
 
 
-def get_blocking_config() -> BlockingConfig:
-    """Build a BlockingConfig from environment variables with defaults."""
-    queue_dir_str = os.getenv("PHLEGYAS_QUEUE_DIR")
-    queue_dir = Path(queue_dir_str) if queue_dir_str else DEFAULT_QUEUE_DIR
+def get_blocking_config(
+    resolved: ResolvedPolicy | None = None,
+    env: Mapping[str, str] | None = None,
+) -> BlockingConfig:
+    """Build a BlockingConfig from the resolved policy plus non-security env.
 
-    def _safe_int(var: str, default: int) -> int:
-        try:
-            return int(os.getenv(var, str(default)))
-        except ValueError:
-            logger.warning("Invalid %s, using default %d", var, default)
-            return default
+    Queue dir and timeouts come from policy (env may only shorten timeouts,
+    already applied by resolve_policy). Identity and endpoint values still
+    come from env: they are routing information, not security switches.
+    """
+    if env is None:
+        env = os.environ
+    if resolved is None:
+        resolved = current_policy(env)
 
     def _safe_float(var: str, default: float) -> float:
         try:
-            return float(os.getenv(var, str(default)))
+            value = float(env.get(var, str(default)))
         except ValueError:
             logger.warning("Invalid %s, using default %s", var, default)
             return default
+        # Polling cadence is not a security switch, but keep it sane.
+        return value if 0.05 <= value <= 10.0 else default
 
     return BlockingConfig(
-        supervisor_timeout=_safe_int("PHLEGYAS_SUPERVISOR_TIMEOUT_SECONDS", 60),
-        human_timeout=_safe_int("PHLEGYAS_HUMAN_TIMEOUT_SECONDS", 120),
+        supervisor_timeout=resolved.supervisor_timeout_seconds,
+        human_timeout=resolved.human_timeout_seconds,
         poll_interval=_safe_float("PHLEGYAS_POLL_INTERVAL_SECONDS", 2.0),
-        queue_dir=queue_dir,
-        supervisor_id=os.getenv("CYGNUS_SUPERVISOR_ID"),
-        workflow_id=os.getenv("CYGNUS_WORKFLOW_ID"),
-        agent_id=os.getenv("CYGNUS_AGENT_ID"),
-        cygnus_api_url=os.getenv("CYGNUS_API_URL", "http://localhost:4000"),
+        queue_dir=resolved.queue_dir if resolved.queue_dir is not None else DEFAULT_QUEUE_DIR,
+        supervisor_id=env.get("CYGNUS_SUPERVISOR_ID"),
+        workflow_id=env.get("CYGNUS_WORKFLOW_ID"),
+        agent_id=env.get("CYGNUS_AGENT_ID"),
+        cygnus_api_url=env.get("CYGNUS_API_URL", "http://localhost:4000"),
     )
 
 

@@ -42,8 +42,11 @@ def isolated_queue_dir(tmp_path, monkeypatch):
     the guard stops trusting that env var.
     """
     queue_dir = tmp_path / "pending-approvals"
-    from phlegyas import hook_blocking
+    from phlegyas import hook_blocking, policy
     from phlegyas.file_queue import FileQueueWriter
+
+    # Never let an installed /Library policy leak into tests.
+    monkeypatch.setattr(policy, "POLICY_PATH", tmp_path / "no-policy" / "policy.json")
 
     monkeypatch.setattr(FileQueueWriter, "DEFAULT_QUEUE_DIR", queue_dir)
     monkeypatch.setattr(hook_blocking, "DEFAULT_QUEUE_DIR", queue_dir)
