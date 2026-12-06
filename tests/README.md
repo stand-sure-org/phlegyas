@@ -160,6 +160,7 @@ The `conftest.py` file provides shared fixtures:
 import pytest
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 
+
 class TestDangerousPatternDetector:
     """Test suite for DangerousPatternDetector."""
 
@@ -170,10 +171,7 @@ class TestDangerousPatternDetector:
 
     def test_should_block_dangerous_command(self, detector):
         """Should block rm -rf commands."""
-        is_dangerous, reason = detector.is_dangerous(
-            "Bash",
-            {"command": "rm -rf /"}
-        )
+        is_dangerous, reason = detector.is_dangerous("Bash", {"command": "rm -rf /"})
         assert is_dangerous is True
         assert "Destructive operation" in reason
 ```
@@ -183,21 +181,15 @@ class TestDangerousPatternDetector:
 import pytest
 from phlegyas.tier3_ai import AIEvaluator
 
+
 class TestAIEvaluator:
     @pytest.mark.asyncio
     async def test_should_evaluate_operation(self, evaluator, mock_anthropic_response, mocker):
         """Should evaluate operation and return decision."""
         mock_response = mock_anthropic_response(
-            decision="approve",
-            category="benign",
-            reasoning="Safe operation",
-            confidence=0.9
+            decision="approve", category="benign", reasoning="Safe operation", confidence=0.9
         )
-        mocker.patch.object(
-            evaluator.client.messages,
-            "create",
-            return_value=mock_response
-        )
+        mocker.patch.object(evaluator.client.messages, "create", return_value=mock_response)
 
         decision, evaluation = await evaluator.evaluate("Bash", {"command": "ls"})
         assert decision == "approve"
@@ -223,22 +215,21 @@ def test_example(self, detector):
 ### Use Descriptive Test Names
 ```python
 # ✅ Good - describes what and why
-def test_should_block_rm_rf_command(self):
-    ...
+def test_should_block_rm_rf_command(self): ...
+
 
 # ❌ Bad - not descriptive
-def test_rm_rf(self):
-    ...
+def test_rm_rf(self): ...
 ```
 
 ### Test One Thing Per Test
 ```python
 # ✅ Good - tests one scenario
-def test_should_block_production_keyword(self):
-    ...
+def test_should_block_production_keyword(self): ...
 
-def test_should_block_prod_db(self):
-    ...
+
+def test_should_block_prod_db(self): ...
+
 
 # ❌ Bad - tests multiple scenarios
 def test_production_patterns(self):

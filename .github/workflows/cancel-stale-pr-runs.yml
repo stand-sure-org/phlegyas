@@ -9,4 +9,4 @@ permissions:
 
 jobs:
   cancel-stale:
-    uses: innago-property-management/Oui-DELIVER/.github/workflows/cancel-stale-pr-runs.yml@main
+    uses: stand-sure-org/Oui-DELIVER/.github/workflows/cancel-stale-pr-runs.yml@main

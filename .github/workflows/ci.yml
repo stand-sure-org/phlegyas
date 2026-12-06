@@ -1,3 +1,6 @@
+# Checks that the shared Oui-DELIVER workflows don't cover: the test suite on the other
+# supported Pythons, and ruff. build-publish.yml runs the suite on 3.12; merge-checks.yml
+# covers SAST, secrets, vulnerabilities and licences.
 name: CI
 
 on:
@@ -18,69 +21,50 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        # 3.12 runs in build-publish.yml's build job.
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          persist-credentials: false
+      - name: Install uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           python-version: ${{ matrix.python-version }}
+          enable-cache: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --group dev
       - name: Run tests
-        env:
-          ANTHROPIC_API_KEY: "sk-ant-test-key-ci-only"
-          ENABLE_AUDIT_LOG: "false"
-        run: |
-          pytest tests/ -v --tb=short --junitxml=test-results.xml -W ignore::pytest.PytestUnraisableExceptionWarning
-      - name: Test Summary
+        run: uv run --frozen pytest --junitxml=test-results.xml
+      - name: Test summary
         if: always()
         run: |
-          echo "## Test Results (Python ${{ matrix.python-version }})" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          python -c "
+          [ -f test-results.xml ] || exit 0
+          uv run --frozen python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import xml.etree.ElementTree as ET
-          tree = ET.parse('test-results.xml')
-          root = tree.getroot()
-          ts = root.find('.//testsuite') or root
-          tests = ts.get('tests', '0')
-          failures = ts.get('failures', '0')
-          errors = ts.get('errors', '0')
-          time = ts.get('time', '0')
-          print(f'| Metric | Value |')
-          print(f'|--------|-------|')
-          print(f'| Tests | {tests} |')
-          print(f'| Failures | {failures} |')
-          print(f'| Errors | {errors} |')
-          print(f'| Time | {float(time):.1f}s |')
-          " >> $GITHUB_STEP_SUMMARY
+          root = ET.parse("test-results.xml").getroot()
+          ts = root if root.tag == "testsuite" else root.find("testsuite")
+          print("## Test results (Python ${{ matrix.python-version }})\n")
+          print("| Tests | Failures | Errors | Skipped | Time |")
+          print("|---|---|---|---|---|")
+          print(f"| {ts.get('tests')} | {ts.get('failures')} | {ts.get('errors')} | {ts.get('skipped')} | {float(ts.get('time', 0)):.1f}s |")
+          PY
 
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff
+          enable-cache: true
       - name: Ruff check
-        run: ruff check phlegyas/ tests/
+        run: uv run --frozen --group dev ruff check phlegyas/ tests/
       - name: Ruff format check
-        run: ruff format --check phlegyas/ tests/
-
-  merge-checks:
-    uses: innago-property-management/Oui-DELIVER/.github/workflows/merge-checks-python.yml@main
-    with:
-      python_version: "3.12"
-      requirements_file: "requirements-ci.txt"
-      allowed_licenses: "MIT|Apache|BSD|ISC|PSF|Python|Unlicense|CC0|0BSD|WTFPL|MPL|UNKNOWN"
-    secrets:
-      githubToken: ${{ secrets.GITHUB_TOKEN }}
+        run: uv run --frozen --group dev ruff format --check phlegyas/ tests/
