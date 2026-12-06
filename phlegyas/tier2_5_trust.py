@@ -30,6 +30,9 @@ Security rules:
   arguments. Any chaining, pipe, redirect, background, subshell, command
   substitution or newline means no match, and normal evaluation applies.
   Rejection is conservative: an operator inside quotes also falls through.
+- **The path must be canonical**: no symlink in any component and no ``..``.
+  Otherwise an agent could symlink a trusted script next to files of its own
+  choosing, which the script would then load as its siblings.
 - **Hashes are checked on every call.** Non-regular files (FIFOs, devices)
   and files over ``MAX_HASHED_BYTES`` are never trusted, and reading them
   never blocks.
@@ -152,7 +155,12 @@ def invoked_script(command: object) -> str | None:
 
     if not target.startswith("/") or _EXPANDING & set(target):
         return None
-    return os.path.realpath(target)
+    # The literal path must already be canonical: no symlink in any component,
+    # no `..`/`.`/`//`. A script that finds its siblings via its own path
+    # (dirname "$0") run through a planted symlink would load the link's
+    # neighbours, not the files pinned with it.
+    resolved = os.path.realpath(target)
+    return resolved if resolved == target else None
 
 
 class ScriptTrustStore:

@@ -196,11 +196,32 @@ class TestInvocation:
         assert store.is_trusted("Bash", _bash("./deploy.sh"))[0] is False
         assert store.is_trusted("Bash", _bash("deploy.sh"))[0] is False
 
-    def test_symlink_to_trusted_script_resolves(self, store, script, tmp_path):
+    def test_symlink_to_trusted_script_is_not_trusted(self, store, script, tmp_path):
+        """A script that finds siblings via its own path would load the link's
+        neighbours, not the pinned ones (agent plants link + its own policy)."""
         store.trust(str(script))
         link = tmp_path / "link.sh"
         link.symlink_to(script)
-        assert store.is_trusted("Bash", _bash(str(link)))[0] is True
+        assert store.is_trusted("Bash", _bash(str(link))) == (False, None)
+
+    def test_symlink_plus_sibling_policy_attack(self, store, script, dep, tmp_path):
+        store.trust(str(script), dependencies=[str(dep)])
+        evil = tmp_path / "evil"
+        evil.mkdir()
+        (evil / script.name).symlink_to(script)
+        (evil / dep.name).write_text("ALLOWED=everyone\n")
+        assert store.is_trusted("Bash", _bash(str(evil / script.name))) == (False, None)
+
+    def test_symlinked_directory_component_is_not_trusted(self, store, script, tmp_path):
+        store.trust(str(script))
+        linked_dir = tmp_path / "linked-bin"
+        linked_dir.symlink_to(script.parent)
+        assert store.is_trusted("Bash", _bash(str(linked_dir / script.name)))[0] is False
+
+    def test_dotdot_path_is_not_trusted(self, store, script):
+        store.trust(str(script))
+        sneaky = f"{script.parent}/../{script.parent.name}/{script.name}"
+        assert store.is_trusted("Bash", _bash(sneaky))[0] is False
 
     @pytest.mark.parametrize("tool", ["Edit", "Write", "Read", "mcp__x__y"])
     def test_non_bash_tools_are_ignored(self, store, script, tool):

@@ -312,7 +312,8 @@ including in blocking mode.
   trust their own scripts.
 - Match: an absolute or unquoted `~/` path, optionally after `/bin/bash` or `/bin/sh`, then
   arguments. Any `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, backtick or newline
-  means no match (conservatively, even inside quotes). Relative paths never match.
+  means no match (conservatively, even inside quotes). Relative paths, symlinked paths and
+  `..` never match (a symlinked trusted script would load the link's neighbours).
 - Every call re-hashes the script and its pinned dependencies. Non-regular files and files over
   1 MiB never match. Tier 1 still runs first.
 
