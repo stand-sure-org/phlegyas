@@ -56,6 +56,39 @@ Scripts in `trusted-scripts.json` in the same directory skip Tier 3 when run as 
 command. `phlegyas-trust` prints the store; install it the same way (root, 0644). See CLAUDE.md,
 "Script Trust Store". Pin every file a trusted script sources or runs with `--with`.
 
+### Optional: tool aliases (in `policy.json`)
+
+Some agent runtimes give the model their own shell or file tools, such as openclaw's
+`mcp__openclaw__exec` (`command`) and `mcp__openclaw__read` (`path`). The tiers only inspect a
+command when the tool is `Bash`, so **without an alias these calls get no Tier 1 check at all**,
+and in blocking mode none of them can be auto-approved either.
+
+An alias tells the guard to judge the payload as `Bash` (`{"command": …}`) or `Read`
+(`{"file_path": …}`). Tier 1 then blocks dangerous commands, Tier 2 approves safe ones, and
+trusted scripts match. Tier 1 still sees the original call too.
+
+```json
+"tool_aliases": [
+  {"tool": "mcp__openclaw__exec", "as": "Bash", "field": "command",
+   "allowed_extra_fields": ["title", "awaitResults", "timeoutSeconds", "yieldMs", "pty", "ask"]},
+  {"tool": "mcp__openclaw__read", "as": "Read", "field": "path",
+   "allowed_extra_fields": ["optional", "offset", "limit"]}
+]
+```
+
+- **Root-owned only.** An alias lets Tier 2 *approve* a tool, so it lives in `policy.json`, never
+  in agent-writable `safe-patterns.json` or env.
+- **`allowed_extra_fields`** lists keys that don't change what runs or where. A call with any
+  other key (openclaw's `workdir`, `env`, `background`, `durable`, `host`, `node`, `elevated`)
+  still gets Tier 1, but is never auto-approved. Why the example's extras are safe, per openclaw's
+  `docs/tools/exec.md`: `ask` can only make openclaw's own approval *stricter*; `yieldMs` (default
+  10 s) and `awaitResults` only decide when the call returns, and a yielded command stays owned by
+  the request. Unlike `background` and `durable`, neither detaches it.
+- Only `mcp__…` tools can be aliased. Built-ins (`Bash`, `NotebookEdit`, `ToolSearch` and so on)
+  cannot be re-mapped.
+- A missing or non-string `field` means the call is not aliased. A malformed `tool_aliases`
+  entry invalidates the whole policy file, so the compiled-in defaults apply.
+
 ## 3. Install managed settings (root)
 
 1. Merge `managed-settings.example.json` into

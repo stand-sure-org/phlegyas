@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Agent Skills** in `skills/`: `phlegyas-setup`, `phlegyas-upgrade`, `phlegyas-trust` and `phlegyas-triage`, for setting up and managing phlegyas with a coding agent. In each one the agent prepares and verifies, and a human runs every `sudo`, deploy and install step. `tests/test_skills.py` checks their frontmatter, the repo paths they reference and those rules.
+- **Tool aliases** (`tool_aliases` in the root-owned `policy.json`): judge an MCP shell or file tool's payload as `Bash` or `Read`, so Tiers 1, 2 and 2.5 apply to it. For example, openclaw's `mcp__openclaw__exec` and `mcp__openclaw__read`. Input keys outside an alias's `allowed_extra_fields` still get Tier 1 but are never auto-approved. A malformed alias invalidates the policy file. See "Optional: tool aliases" in `deploy/README.md`.
 
 ### Fixed
 
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Those same rules missed a shell named by path, such as `| /bin/sh` or `| /opt/homebrew/bin/bash`. They now catch it.
+- MCP tools that run shell commands, such as openclaw's `exec`, got no Tier 1 check, because Tier 1 only reads `command` when the tool is `Bash`. In advisory mode, `rm -rf` sent through such a tool was allowed. Declare a tool alias (see Added) to cover them.
 
 ## [0.5.0] - 2026-12-07
 
