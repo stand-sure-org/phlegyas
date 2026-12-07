@@ -478,6 +478,9 @@ class SafeOperationDetector:
         "Grep",
         "WebFetch",
         "WebSearch",
+        # Claude Code harness: loads deferred tool schemas, runs nothing. Unattended
+        # (blocking-mode) sessions need it before they can call any deferred tool.
+        "ToolSearch",
         "mcp__firecrawl__firecrawl_search",
         "mcp__firecrawl__firecrawl_map",
         "mcp__jetbrains__get_file_text_by_path",

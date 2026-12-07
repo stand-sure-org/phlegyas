@@ -37,6 +37,12 @@ class TestSafeOperationDetector:
         assert is_safe is True
         assert "read-only tool" in category
 
+    def test_should_approve_toolsearch_tool(self, detector):
+        """ToolSearch only loads tool schemas; it runs nothing."""
+        is_safe, category = detector.is_safe("ToolSearch", {"query": "select:Bash,Read"})
+        assert is_safe is True
+        assert "read-only tool" in category
+
     def test_should_approve_webfetch_tool(self, detector):
         """Should auto-approve WebFetch tool."""
         is_safe, category = detector.is_safe("WebFetch", {"url": "https://example.com"})
