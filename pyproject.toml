@@ -4,7 +4,7 @@ name = "phlegyas"
 # `uv version <tag-derived version>`, which refuses dynamic versions. The git tag is the
 # real source of truth for published builds; this value is the last release, and
 # scripts/release-runtime.sh reads it to name the guard runtime.
-version = "0.4.0"
+version = "0.5.0"
 description = "Three-tier intelligent permission gate for AI agents — the ferryman at the gate"
 authors = [
     {name = "Christopher J. Anderson"}
