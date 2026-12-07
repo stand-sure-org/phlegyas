@@ -189,6 +189,17 @@ class TestBlockingMode:
         blocking = DEFAULT_POLICY.replace(approval_mode="blocking")
         assert _run(AMBIGUOUS, policy=blocking) == 0
 
+    def test_toolsearch_proceeds_in_unattended_blocking_session(self, monkeypatch):
+        """Cron agents need ToolSearch to load any deferred tool; it must not wait for a human."""
+        from phlegyas import hook_blocking
+
+        def never(*a):
+            raise AssertionError("ToolSearch must not reach blocking delegation")
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", never)
+        payload = {"tool_name": "ToolSearch", "tool_input": {"query": "select:Bash,Read"}}
+        assert _run(payload, env={"CYGNUS_AGENT_ID": "cron"}) == 0
+
     def test_env_can_raise_advisory_to_blocking(self, monkeypatch):
         from phlegyas import hook_blocking
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Unattended sessions (cron, `claude -p`) could not load any deferred tool. Under the default policy, non-interactive sessions run in blocking mode, and `ToolSearch` was not a Tier 2 read-only tool. So it waited for a human approval that never came and was denied, which blocked every tool behind it. `ToolSearch` only loads tool schemas and runs nothing, so it is now auto-approved.
+
 ## [0.5.0] - 2026-12-07
 
 Adds a guard for agy (Antigravity CLI), which until now had no phlegyas protection, and tightens Tier 2 around environment secrets. **Behaviour change:** bare `env`, `printenv` and `export -p` are no longer auto-approved; see Security.
