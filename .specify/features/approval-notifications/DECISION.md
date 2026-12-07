@@ -1,11 +1,10 @@
 # DECISION.md: Approval Notifications & Signed Decisions
 
-**Version:** 1.1 (App spec)
+**Version:** 1.2 (User answers, 2026-12-07)
 **Date:** 2026-12-07
-**Changes:** Added D7 (distribution: Developer ID + notarization, Homebrew cask and GitHub release,
-not the Mac App Store) with its reasoning. Status updated: the substrate shipped in 0.4.0, and the
-app is now being specified. Noted that D1's "home-notify" for Hue conflicts with DESIGN Q3
-(CLIP v2 from Swift); flagged for the user to confirm.
+**Changes:** Added D8 (Tier 3 risk labels on the hook path), D9 (notifications through
+home-notify, generalized) and D10 (Apple identity: Team ID and bundle id). D9 settles the Hue
+conflict noted in 1.1. 1.1 added D7 (Developer ID + notarization, not the Mac App Store).
 **Status:** Substrate shipped in phlegyas 0.4.0 (2026-12-07). App spec in DESIGN v2.0, SPEC.md
 and PLAN v2.0.
 
@@ -76,6 +75,42 @@ agent outside the app, not the app itself.
 Developer ID gives the properties that matter: a stable Team ID that the keychain and Gatekeeper
 check, a hardened runtime and Apple notarization. Homebrew cask fits how the user already installs
 tools. The GitHub release carries the notarized artifact and its checksum.
+
+### D8: hook-path requests get a Tier 3 risk label (answers DESIGN §11 Q1)
+
+Decided 2026-12-07: run the Tier 3 AI evaluation on the hook path so hook requests get a real
+risk label instead of UNCLASSIFIED (effective `high_risk`). This is what lets a supervisor or a
+phone approve lower-risk requests within their ceilings.
+
+Constraints that follow from it (to be designed in DESIGN §5/§10):
+- Run it only when a request becomes pending (blocking mode), not on every tool call, so the
+  common path stays fast and offline.
+- The label only decides *who may approve*; it never approves anything. Every approval is still a
+  signed decision.
+- Treat the label as attacker-influenced: the operation text is agent-controlled and may try to
+  talk the model down. Keep the C3 prompt-injection hardening, take the higher of the rule-based
+  and AI labels, and default to `high_risk` on any error, timeout or missing API key.
+- The guard needs an API key at that point; it must come from the protected environment (fnox),
+  never from the agent's environment.
+
+### D9: notifications go through home-notify, generalized (answers DESIGN §11 Q12)
+
+Decided 2026-12-07: the Hue nudge goes through home-notify (the user's own notification service),
+not CLIP v2 from Swift. Generalize it: the app sends a small, fixed notification event (request
+id, risk, count; never operation text or secrets) to a pluggable notifier, and home-notify is the
+first implementation. Hue, and later other channels behind home-notify, need no Swift changes.
+This replaces DESIGN Q3's CLIP v2 decision of 2026-12-04.
+
+### D10: Apple identity (answers DESIGN §11 Q3, in part)
+
+- Team ID `WYDW5YU7D6`. A Developer ID Application certificate is issued (valid to 2028-01-01) and
+  installed with its private key in the login keychain.
+- App ID: `com.standsure.phlegyas.*` (wildcard). The app's bundle id will sit under it (for
+  example `com.standsure.phlegyas.menubar`).
+- Open: whether the capabilities the app needs (keychain access group, time-sensitive
+  notifications) work under a wildcard App ID with a Developer ID profile, or need an explicit
+  App ID. Spike A0 answers this.
+- Open: where the signing and notarization secrets live for CI.
 
 ## Business value
 

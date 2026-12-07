@@ -1,8 +1,8 @@
 # DESIGN.md: Approval Notifications & Signed Decisions
 
-**Version:** 2.0 (App spec)
+**Version:** 2.1 (User answers)
 **Date:** 2026-12-07
-**Changes:** The substrate (v1.2 §2–§6) shipped in phlegyas 0.4.0. Those sections are condensed
+**Changes:** 2.1: §11 Q1, Q3 and Q12 answered (DECISION D8–D10): Tier 3 labels hook-path requests; notifications go through home-notify, generalized; Team ID and App ID recorded. Sections that assume CLIP v2 or UNCLASSIFIED hook requests are superseded by those decisions until the next revision. 2.0: The substrate (v1.2 §2–§6) shipped in phlegyas 0.4.0. Those sections are condensed
 into an as-built contract (§2) that points at the code and corrects the pending-record fields to
 what `file_queue.py` actually writes. New: the macOS app design: boundary and process model (§3),
 the app-to-guard contract traps (§4), keys and Touch ID (§5), supervisor delegation (§6), the
@@ -516,7 +516,7 @@ Each release gets a CHANGELOG entry and a runtime rebuild (`scripts/release-runt
 
 ## 11. Open questions for the user
 
-1. **Hook-path requests are all UNCLASSIFIED (effective `high_risk`).** With today's
+1. **Decided 2026-12-07 (DECISION D8): (c), Tier 3 on the hook path.** Was: **Hook-path requests are all UNCLASSIFIED (effective `high_risk`).** With today's
    `remote_ceiling = moderate_risk` and "unclassified is not delegable", **neither Telegram nor
    any supervisor can approve a hook request**. Only Touch ID at the Mac can. Options:
    (a) accept that: phone and supervisors only deny or escalate for now;
@@ -527,7 +527,7 @@ Each release gets a CHANGELOG entry and a runtime rebuild (`scripts/release-runt
 2. **Where does the Swift code live?** `apps/macos/` in this repo, or a separate
    `stand-sure-org/phlegyas-app` repo? This repo is public and on PyPI; the sdist already
    excludes everything except the package.
-3. **Apple Developer Program:** which Team ID, and is a Developer ID Application certificate
+3. **Partly decided 2026-12-07 (DECISION D10):** Team ID `WYDW5YU7D6`, certificate issued, App ID `com.standsure.phlegyas.*`. Still open: CI secrets location. Was: **Apple Developer Program:** which Team ID, and is a Developer ID Application certificate
    already issued? Where do the signing and notarization secrets live (a GitHub environment, or an
    Oui-DELIVER shared macOS workflow)? What bundle id (for example `org.standsure.phlegyas`)?
 4. **Delegation depth:** is one level (supervisor → human) enough for now, or do Cygnus
@@ -546,5 +546,5 @@ Each release gets a CHANGELOG entry and a runtime rebuild (`scripts/release-runt
 10. **Minimum macOS version:** 14 (Sonoma) or 15?
 11. **ntfy content:** send the 100-char sanitized summary, or only "Phlegyas: 1 pending (high
     risk)"? ntfy.sh topics are effectively public.
-12. **Hue route:** DESIGN Q3 (2026-12-04) settled on CLIP v2 directly from Swift, but the
+12. **Decided 2026-12-07 (DECISION D9): home-notify, generalized.** Was: **Hue route:** DESIGN Q3 (2026-12-04) settled on CLIP v2 directly from Swift, but the
     2026-12-07 brief said "Hue nudge via home-notify". Which holds? This design assumes CLIP v2.
