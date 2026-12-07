@@ -5,7 +5,7 @@ Thanks for your interest in contributing to phlegyas!
 ## Development Setup
 
 ```bash
-git clone https://github.com/innago-property-management/phlegyas.git
+git clone https://github.com/stand-sure-org/phlegyas.git
 cd phlegyas
 python3 -m venv .venv
 source .venv/bin/activate

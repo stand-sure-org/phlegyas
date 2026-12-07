@@ -8,7 +8,7 @@
   <sub>19th century stained glass, Museo Poldi Pezzoli, Milan. Photo: <a href="https://commons.wikimedia.org/wiki/File:Milano_-_Vetrata_ottocentesca_del_Museo_Poldi_Pezzoli_-_Caronte_-_Foto_Giovanni_Dall%27Orto_-_14-sept-2003.jpg">Giovanni Dall'Orto</a> (Attribution license)</sub>
 </div>
 
-[![CI](https://github.com/innago-property-management/phlegyas/actions/workflows/ci.yml/badge.svg)](https://github.com/innago-property-management/phlegyas/actions/workflows/ci.yml)
+[![CI](https://github.com/stand-sure-org/phlegyas/actions/workflows/ci.yml/badge.svg)](https://github.com/stand-sure-org/phlegyas/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/phlegyas.svg)](https://pypi.org/project/phlegyas/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -374,6 +374,6 @@ See [CLAUDE.md](CLAUDE.md#troubleshooting) for detailed troubleshooting, includi
 
 | Tool | Purpose |
 |------|---------|
-| [**AgentGit**](https://github.com/innago-property-management/stand-sure-ai) | Identity -- bot commits and pushes via GitHub App |
+| [**AgentGit**](https://github.com/stand-sure-org/AgentGit) | Identity -- bot commits and pushes via GitHub App |
 | **Phlegyas** (this repo) | Authorization -- permission gate for tool use |
 | **Ratatoskr** *(coming soon)* | Capability -- agent tooling and coordination |
