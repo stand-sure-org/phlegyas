@@ -17,7 +17,9 @@ two.
 - AC1.1 A v3 pending record that appears in the queue dir shows in the menu within 2 s (FSEvents),
   or within 30 s if events were dropped (rescan).
 - AC1.2 Each entry shows the tool, the head of the operation, the agent and workflow (labelled as
-  agent-supplied), the display category (`UNCLASSIFIED` on the hook path) and a countdown.
+  agent-supplied), the display category (`UNCLASSIFIED` on the hook path) and a countdown to the
+  end of the human wait. It follows the phase rule in DESIGN §8.2, so the countdown never runs
+  past the guard's own deadline.
 - AC1.3 An entry disappears when the request is consumed, expires, or (after 0.6.0) has an outcome
   file or a dead waiter.
 - AC1.4 Records that aren't schema 3, symlinks, non-regular files and files over 8 MiB are ignored.

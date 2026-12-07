@@ -107,8 +107,10 @@ rejected.
 - An unsigned deny (`status` deny/denied/expired) is honoured in every mode. An unsigned approve is
   honoured under `off`, honoured and audited under `warn`, ignored under `enforce`.
 - A filename that failed verification once is never re-read (`_reported`).
-- Under `enforce`: with no anchor the hook denies at once, and **Phase 1 (supervisor) is skipped
-  entirely**, so the human wait is roughly `created_at + human_timeout`, not `expires_at`.
+- Phase 1 (supervisor) runs only when `supervisor_id` and `workflow_id` are both set and the mode
+  is not `enforce`. Otherwise the human wait starts at once and ends at roughly
+  `created_at + human_timeout`, not `expires_at`. Under `enforce` with no anchor the hook denies
+  at once.
 - Audit: `~/.claude/phlegyas-hook-audit.jsonl` (queue dir's parent), JSONL.
 - The managed hook `timeout` is 240 s. Claude Code kills the guard after that and `onFailure:
   block` turns it into a deny.
@@ -180,7 +182,7 @@ shared vector.
 | T5 | kid | Hash the **SPKI DER** (CryptoKit `derRepresentation`, or the fixed 26-byte P-256 SPKI prefix + the 65-byte X9.63 point), not the raw point. |
 | T6 | Atomic write | Write to `.<request_id>.<kind>-<ulid>.tmp` (no `.decision.json` suffix), `fsync`, mode 0600, then `link()` to the final name (fails if it exists), then unlink the tmp. A half-written final name is rejected once and never re-read (§2.4). |
 | T7 | Evidence without JCS | Swift must not canonicalize. So `evidence` is restricted to a **flat object of ASCII keys and string values that match the field charset**. For that shape, JCS is: keys sorted by byte, `{"k":"v",...}`, no escapes. A vector pins it, and 0.6.0 makes the verifier reject other shapes (§10). |
-| T8 | Window | `decided_at` must be ≤ `expires_at + 5 s` and the file must land before the guard's deadline. The app refuses to sign after its own deadline estimate (§8.4). |
+| T8 | Window | `decided_at` must be ≤ `expires_at + 5 s` and the file must land before the guard's deadline. The human wait ends long before `expires_at`: at about `created_at + human_timeout` unless Phase 1 exists (§8.2 phase rule). The app refuses to sign after its own deadline estimate (§8.4). |
 | T9 | Charset | `request_id`, `kid` and `grant_id` must match the field charset. The app refuses to sign for a record whose `request_id` isn't a uuid. |
 | T10 | Queue dir | Take it from `policy.json` (expand `~` against the user's home), else `~/.claude/pending-approvals`. Never from env. |
 
@@ -204,9 +206,10 @@ ID build (it needs `keychain-access-groups` and an embedded Developer ID provisi
 ### 5.2 Touch ID, every time
 
 - Each approval creates a **fresh `LAContext`** with
-  `touchIDAuthenticationAllowableReuseDuration = 0`, passed as `kSecUseAuthenticationContext` to
-  `SecKeyCreateSignature(.ecdsaSignatureMessageX962SHA256)`. The context is invalidated after the
-  call.
+  `touchIDAuthenticationAllowableReuseDuration = 0`. It goes in as `kSecUseAuthenticationContext`
+  in the `SecItemCopyMatching` query that fetches the key reference. That reference is then
+  passed to `SecKeyCreateSignature(.ecdsaSignatureMessageX962SHA256)`, which takes no attribute
+  dictionary of its own. The context is invalidated after the call.
 - `localizedReason` names the operation: `approve Bash: git push origin feat/x (UNCLASSIFIED,
   agent w-3)`, using head…tail if it's long. The system sheet then reads "Phlegyas is trying to
   approve …".
@@ -398,9 +401,12 @@ accepted denial-of-service vector.
 
 - When a request enters the **human phase**, every channel is notified at once: menu, banner, Hue,
   ntfy and Telegram. There is no "try the Mac first, then the phone" delay; 120 s is too short.
-- Phase detection: under `enforce` (from `policy.json`) every request is in the human phase from
-  the start. Otherwise the app shows the request in the menu as "with supervisor" and notifies
-  externally only when the phase marker appears (0.6.0) or Phase 1's estimated end passes.
+- **Phase rule** (matches `_run_blocking_delegation`): Phase 1 exists only if the record has a
+  `supervisor_id`, its `workflow_id` is non-null, **and** the mode is not `enforce`. Otherwise the
+  request is in the human phase from the start. This includes the common case: a Claude Code
+  session with no Cygnus supervisor. In Phase 1 the app shows the request in the menu as "with
+  supervisor", and notifies externally only when the phase marker appears (0.6.0) or Phase 1's
+  estimated end passes.
 - **Dedupe:** keyed by `request_id`. Channel sends are recorded in
   `~/Library/Application Support/Phlegyas/state.json` (request id → sent message ids), so a
   restart or FSEvents replay doesn't send twice. The nonces are not stored; a restart invalidates
@@ -422,8 +428,9 @@ accepted denial-of-service vector.
 ### 8.4 Timeouts
 
 - The app's deadline per request is `min(expires_at, deadline_at)`. `deadline_at` is a 0.6.0
-  field; until then the app estimates `created_at + human_timeout` under `enforce`, and
-  `created_at + supervisor_timeout + human_timeout` otherwise, using the policy timeouts.
+  field. Until then the app estimates it from the policy timeouts, using the §8.2 phase rule: with
+  no Phase 1, `created_at + human_timeout`; with Phase 1, `created_at + supervisor_timeout +
+  human_timeout`, an upper bound, since an early escalation ends the human wait sooner.
 - The app refuses to sign within 3 s of the deadline (the 2 s poll plus margin) and says
   "too late".
 - "On my way" (a signed one-time `extend`) needs verifier support **and** headroom under the
@@ -444,8 +451,9 @@ accepted denial-of-service vector.
   **Developer ID provisioning profile**. `com.apple.developer.usernotifications.time-sensitive`
   is optional (spike). Nothing else. Reading `~/.claude` and `/Library/Application Support` needs
   no TCC grant.
-- **Info.plist:** `LSUIElement = YES`, `NSFaceIDUsageDescription` (which is also the Touch ID
-  usage string), and `LSMinimumSystemVersion` (§11 Q10; `SMAppService` needs macOS 13).
+- **Info.plist:** `LSUIElement = YES` and `LSMinimumSystemVersion` (§11 Q10; `SMAppService`
+  needs macOS 13). Touch ID on macOS isn't expected to need a usage-description key
+  (`NSFaceIDUsageDescription` is for iOS Face ID); A0 confirms this.
 - Keychain access survives updates only while the Team ID, bundle id and access group stay the
   same. Changing any of them means re-enrolling.
 
@@ -538,3 +546,5 @@ Each release gets a CHANGELOG entry and a runtime rebuild (`scripts/release-runt
 10. **Minimum macOS version:** 14 (Sonoma) or 15?
 11. **ntfy content:** send the 100-char sanitized summary, or only "Phlegyas: 1 pending (high
     risk)"? ntfy.sh topics are effectively public.
+12. **Hue route:** DESIGN Q3 (2026-12-04) settled on CLIP v2 directly from Swift, but the
+    2026-12-07 brief said "Hue nudge via home-notify". Which holds? This design assumes CLIP v2.

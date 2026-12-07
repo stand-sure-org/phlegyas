@@ -4,7 +4,8 @@
 **Date:** 2026-12-07
 **Changes:** Added D7 (distribution: Developer ID + notarization, Homebrew cask and GitHub release,
 not the Mac App Store) with its reasoning. Status updated: the substrate shipped in 0.4.0, and the
-app is now being specified. Noted that D1's "home-notify" for Hue was superseded by DESIGN Q3.
+app is now being specified. Noted that D1's "home-notify" for Hue conflicts with DESIGN Q3
+(CLIP v2 from Swift); flagged for the user to confirm.
 **Status:** Substrate shipped in phlegyas 0.4.0 (2026-12-07). App spec in DESIGN v2.0, SPEC.md
 and PLAN v2.0.
 
@@ -53,8 +54,9 @@ deferred.
 | D7 | **Distribution (2026-12-07): Developer ID signed and notarized, shipped as a Homebrew cask and a GitHub release. Not the Mac App Store.** See below. |
 
 Note on D1: the Hue nudge was first listed as going through home-notify. DESIGN Q3 (settled
-2026-12-04, after the Delphi round) moved it to Hue CLIP v2 called directly from Swift, because
-home-notify sits behind the MCP bridge and a daemon can't depend on it. DESIGN follows Q3.
+2026-12-04, after the Delphi round) moved it to Hue CLIP v2 called directly from Swift. DESIGN
+follows Q3. The 2026-12-07 brief again said "Hue nudge via home-notify", so this needs the user's
+confirmation (DESIGN §11).
 
 ### D7: why not the Mac App Store
 
