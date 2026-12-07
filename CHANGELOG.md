@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+The first release published from stand-sure-org. It adds a pinned, fail-closed PreToolUse guard, a root-owned policy file and signed approval decisions, and it changes several defaults. Read **Breaking changes** and **Upgrading from 0.3.0** before installing over 0.3.0.
+
+### Breaking changes
+
+- **Environment variables can only tighten security settings.** Security switches now come from the root-owned `/Library/Application Support/Phlegyas/policy.json`. The file is used only if it and its directory are owned by root, are not group- or world-writable, and are not symlinks. Otherwise compiled-in defaults apply.
+  - `PHLEGYAS_APPROVAL_MODE` can raise `advisory` to `blocking`, and `PHLEGYAS_REQUIRE_SIGNED_DECISIONS` can raise `off` to `warn` to `enforce`. The timeout variables can only shorten.
+  - The queue directory, fail-open and the remote ceiling are never read from the environment. The guard ignores `PHLEGYAS_QUEUE_DIR` and `PHLEGYAS_GUARD_FAIL_OPEN`.
+- **Non-interactive sessions block by default.** SDK, Cygnus and `PHLEGYAS_NONINTERACTIVE` sessions use `approval_mode_noninteractive`, which defaults to `blocking`. Ambiguous (Tier 3) operations wait for a supervisor or a human instead of passing through.
+- **The script trust store moved** from `~/.claude/trusted-scripts.json` to `/Library/Application Support/Phlegyas/trusted-scripts.json`, with the same root-ownership rules as the policy. The old file is no longer read.
+- **Trusted scripts match only a single plain invocation:** an absolute or unquoted `~/` path, optionally after `/bin/bash` or `/bin/sh`, then arguments. Before, any command that merely started with a trusted path was approved whole, including chains and pipes. Relative paths, symlinked paths and `..` never match.
+- **Unclassified operations count as high risk.** Tier 3 fallbacks are labelled `high_risk` with confidence 0.0 (they were `moderate_risk`), and hook pending records no longer claim confidence 0.5. `supervisor_approve` can no longer approve unclassified hook requests.
+- **Dependencies moved to new major versions:** `mcp>=2.3,<3` and `anthropic>=2.17,<3`. The floors are also raised to `pydantic>=2.12`, `python-dotenv>=1.2` and, for the `slack` extra, `slack-sdk>=3.49`. `cryptography>=46` is a new direct dependency.
+- **Security rule changes:**
+  - Stricter: Tier 2 never auto-approves anything that names a credential file (see Security).
+  - Looser: `git reset --hard`, and `kubectl delete pvc`/`pv`/`statefulset`, moved from instant deny to Tier 3 with a low confidence cap. They always go to a human instead of being refused outright.
+
+### Upgrading from 0.3.0
+
+1. **Install a policy** at `/Library/Application Support/Phlegyas/policy.json`, owned by root, mode 0644 (see `deploy/README.md`). Without one, compiled-in defaults apply and a `policy_unprotected` note is logged.
+2. **Move trusted scripts:** re-pin them with `phlegyas-trust` and install the output at the new root-owned path with `sudo install`.
+3. **Move any loosening environment settings** into the policy file. The environment can no longer loosen them.
+4. **To use the guard,** build the pinned runtime with `scripts/release-runtime.sh <ref>` and register it through managed settings (see `deploy/README.md`).
+5. **If you run headless agents,** expect Tier 3 operations to wait for approval. To keep the 0.3.0 behaviour, set `approval_mode_noninteractive` to `advisory` in the policy.
+
+### Added
+
+- **PreToolUse guard** (`python -I -m phlegyas.guard`): runs Tiers 1, 2, 2.5 and 3 from a pinned runtime and exits only 0 or 2. Every failure blocks, including an import failure on the blocking path. `--self-test` is for release smoke tests.
+- **Pinned runtime and release script:** `scripts/release-runtime.sh` builds from a commit (`git archive`) into a fresh non-editable venv. It smoke-tests the build, then switches `current` atomically. Re-running it with an older ref rolls back.
+- **`deploy/`:** a managed-settings stanza (`onFailure: block`, `allowManagedHooksOnly`, 240 s timeout), the fail-closed launcher, and the release runbook.
+- **Protected policy file** (`phlegyas/policy.py`) with these settings: `approval_mode`, `approval_mode_noninteractive`, `fail_open`, `require_signed_decisions`, `remote_ceiling`, and supervisor and human timeouts.
+- **Signed approval decisions,** in three modes: `off`, `warn` (the default: unsigned approvals still count, and each is logged) and `enforce`.
+  - Under `enforce`, flipping a status in a queue file approves nothing; only a decision signed with ECDSA P-256 over the operation's hash does.
+  - Supporting pieces: RFC 8785 canonicalisation, a per-request verifier with one-time use and expiry, and shared test vectors in `protocol/vectors/`.
+- **Pending record v3,** which carries the operation, its canonical form and its hash. The v2 fields are kept.
+- **Blocking approval hook** that delegates to a supervisor, then to a human (`phlegyas/hook_blocking.py`).
+- **`phlegyas-approve`,** a CLI for approving or denying pending requests from a terminal without the MCP server.
+- **Risk labels** (`phlegyas/risk.py`): where the category came from (`ai`, `rule`, `fallback` or `none`), and an `UNCLASSIFIED` display label.
+- **Tier 2 safe patterns:**
+  - read-only `kubectl` commands
+  - `mkdir`, `touch` and shell builtins
+  - macOS commands: `say`, `open`, `pbcopy`/`pbpaste`
+  - `vt`, `lsof`, `pgrep` and `openclaw`
+- **Tier 1 hardening:**
+  - strips `env`, `sudo`, `nohup` and `timeout` wrappers before matching
+  - catches `find -delete`, `rmtree` from an interpreter, `xargs rm`, and `eval` or base64 piped to a shell
+  - catches destructive `terraform`, `kubectl`, `aws s3` and `helm` commands
+- **Confidence caps** that send `kubectl scale statefulset`, and Write or Edit calls on `.github/workflows/`, to human review.
+
 ### Security
 
 - **Tier 2 no longer auto-approves access to credential files.** A Read, Grep, Glob, Edit, Write or shell command that names a credential location now falls through to Tier 3 instead of being approved as read-only. Covered: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/{gh,fnox,sops}`, `~/.kube/config`, `~/.docker/config.json`, keychains, `.env*` (not `.example`/`.sample`/`.template`/`.dist`), `.netrc`/`.npmrc`/`.pypirc`/`.git-credentials`/`.pgpass`, private keys, and `*auth*`/`*token*`/`*secret*`/`*credential*` config files. Previously any Read was approved whatever its path, and the sensitive-file list only gated writes.
@@ -19,10 +69,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Static version in `pyproject.toml`** (was dynamic from `phlegyas/__init__.py`); `__version__` now comes from package metadata, and `scripts/release-runtime.sh` reads `pyproject.toml` (falling back to the old `__init__.py` literal for older commits)
 - **Packaging metadata:** PEP 639 licence expression, project URLs point at stand-sure-org, and the sdist is limited to the package, tests and docs
 - Dependencies locked in `uv.lock`; dev tools also declared as a PEP 735 `dev` group (the `.[dev]` extra remains for pip)
+- The MCP server is ported to the MCP Python SDK 2.x. Tool names and inputs are unchanged.
+
+### Fixed
+
+- **Destructive text in data:** Tier 1 no longer denies commands that only mention destructive text. Examples are a heredoc written to a file, or a commit message or PR body that quotes a dangerous command. It still fails closed when the text could run.
+- **Branch names:** Tier 1 no longer denies commands that merely mention the default branch names, such as fetching them or running `main.py`. It now targets writes to those branches, in every refspec form: pushes, branch deletion, `update-ref`, and checkout onto them.
+- **Approval flow:**
+  - Large pending records, such as a big Write or heredoc, can be approved again.
+  - After a supervisor escalates, the human is asked instead of the request being denied.
+- **Hardening:** shell-injection, SSRF and UUID-validation fixes in the CLI and notifier.
 
 ### Removed
 
-- `requirements-ci.txt` (only fed the old pip-based merge-checks)
+- `requirements-ci.txt` (it only fed the old pip-based merge-checks)
 
 ## [0.3.0] - 2026-03-27
 
@@ -88,6 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.4.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.4.0
 [0.3.0]: https://github.com/innago-property-management/phlegyas/releases/tag/0.3.0
 [0.2.0]: https://github.com/innago-property-management/phlegyas/releases/tag/0.2.0
 [0.1.1]: https://github.com/innago-property-management/phlegyas/releases/tag/0.1.1
