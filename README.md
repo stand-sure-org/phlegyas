@@ -352,6 +352,6 @@ See [CLAUDE.md](CLAUDE.md#troubleshooting) for detailed troubleshooting, includi
 
 | Tool | Purpose |
 |------|---------|
-| **AgentGit** *(coming soon)* | Identity -- bot commits and pushes via GitHub App |
+| [**AgentGit**](https://github.com/stand-sure-org/AgentGit) | Identity -- bot commits and pushes via GitHub App |
 | **Phlegyas** (this repo) | Authorization -- permission gate for tool use |
 | **Ratatoskr** *(coming soon)* | Capability -- agent tooling and coordination |
