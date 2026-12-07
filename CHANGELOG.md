@@ -55,7 +55,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
   - strips `env`, `sudo`, `nohup` and `timeout` wrappers before matching
   - catches `find -delete`, `rmtree` from an interpreter, `xargs rm`, and `eval` or base64 piped to a shell
   - catches destructive `terraform`, `kubectl`, `aws s3` and `helm` commands
-- **Confidence caps** that send `kubectl scale statefulset`, and Write or Edit calls on `.github/workflows/`, to human review.
+- **Confidence caps** that send `kubectl scale statefulset`, and any call that names `.github/workflows/`, to human review.
 
 ### Security
 
