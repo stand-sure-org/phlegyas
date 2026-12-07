@@ -617,6 +617,13 @@ tests/
   test_file_queue.py           # File queue + macOS notifier tests
   test_supervisor_approve.py   # Supervisor delegation tool tests
   test_supervisor_policy.py    # Supervisor policy unit tests
+  test_skills.py               # Agent Skills: frontmatter, referenced paths, ground rules
+
+skills/                      # Agent Skills (SKILL.md each); the agent prepares, a human runs sudo/deploy steps
+  phlegyas-setup/              # First install: runtime, policy, managed settings, trust store, agy hook
+  phlegyas-upgrade/            # New release or rollback: CHANGELOG notes, rebuild runtime, self-tests
+  phlegyas-trust/              # Pin, verify, re-pin and revoke Tier 2.5 trusted scripts
+  phlegyas-triage/             # Why was this blocked / prompted: find the tier and rule, recommend one fix
 
 audit.jsonl              # Audit log (JSONL format, gitignored)
 .env                     # Environment variables (gitignored)

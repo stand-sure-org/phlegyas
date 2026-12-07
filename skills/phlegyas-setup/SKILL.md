@@ -1,0 +1,139 @@
+---
+name: phlegyas-setup
+description: First-time install of the phlegyas permission guard on macOS. Covers choosing PyPI or a git checkout, building the pinned runtime, the root-owned policy.json, managed settings for Claude Code, the optional script trust store and agy hook, and checking that a known-dangerous call is blocked. Use when someone says "install phlegyas", "set up the guard", "add phlegyas to Claude Code" or "protect agy with phlegyas".
+---
+
+# Set up phlegyas
+
+## Ground rules
+
+- **Human-only steps.** The agent prepares, explains and verifies. A human runs every `sudo` command and every deploy or install step (`scripts/release-runtime.sh`, `deploy/install-agy-hook.sh`, installing the policy, managed settings or trust store), plus merges and tag pushes. Give each one as a `! <command>` line for the human to type into the Claude Code prompt; if `sudo` cannot prompt for a password there, they run it in a terminal. Every step below marked `!` is done by a human. An agent should never run them.
+- **Never work around a Tier 1 block**: no splitting strings, encoding, renaming, aliases, wrapper scripts or other indirection. Never edit hook settings, `policy.json` or the trust store to weaken the guard.
+- **Never print secret values** (`ANTHROPIC_API_KEY`, Slack tokens). Refer to them by name only.
+
+Source of truth: `deploy/README.md`. If this skill and that file disagree, follow `deploy/README.md` and say so.
+
+## 0. Decide what to install
+
+| Piece | Needs | Gives |
+|---|---|---|
+| PreToolUse guard (recommended) | a **git checkout** (the runtime is built with `git archive`) | Tier 1, 2, 2.5 and, in blocking mode, signed approvals on every tool call |
+| MCP server, optional | `pip install phlegyas` or `uv tool install phlegyas`, or the checkout | `--permission-prompt-tool`, `validate_operation`, Tier 3 AI, Slack |
+| `phlegyas-trust` | comes with either; the runtime has one at `$R/phlegyas-trust` | manages the Tier 2.5 trust store |
+
+Requirements: macOS, Python 3.11 or later, git, `jq` (agy only), and a human with `sudo`.
+
+Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`.
+
+## 1. Get the source and build the pinned runtime
+
+The agent may clone and fetch tags (tags are bare versions, such as `0.5.0`):
+
+```sh
+git clone https://github.com/stand-sure-org/phlegyas.git && cd phlegyas && git fetch --tags origin
+git tag --list | sort -V | tail -3
+```
+
+The human builds the runtime from a tag, never from the working tree:
+
+```
+! scripts/release-runtime.sh 0.5.0
+```
+
+It installs into `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`, smoke-tests it (self-tests, a dangerous sample exits 2, a safe sample exits 0), then switches `current`. `PHLEGYAS_BASE_PYTHON` picks the interpreter.
+
+Agent verifies:
+
+```sh
+readlink "$HOME/Library/Application Support/phlegyas/runtime/current"
+"$R/python" -I -m phlegyas.guard --self-test        # phlegyas guard self-test: ok
+"$R/python" -I -m phlegyas.agy_guard --self-test    # phlegyas agy self-test: ok
+```
+
+The guard takes no `--help`: any argument other than `--self-test` makes it block (exit 2), by design.
+
+## 2. Install the policy (root)
+
+There is no example file in the repo. The schema is in `phlegyas/policy.py`; `"version": 1` is required, or the file is ignored. The agent writes a draft, for example `/tmp/policy.json`, with the defaults made explicit:
+
+```json
+{
+  "version": 1,
+  "approval_mode": "advisory",
+  "approval_mode_noninteractive": "blocking",
+  "require_signed_decisions": "warn",
+  "fail_open": false,
+  "remote_ceiling": "moderate_risk",
+  "supervisor_timeout_seconds": 60,
+  "human_timeout_seconds": 120
+}
+```
+
+Explain each value; let the human choose. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The human reads the file the agent wrote right before installing it:
+
+```
+! cat /tmp/policy.json
+! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
+! sudo install -o root -g wheel -m 644 /tmp/policy.json "/Library/Application Support/Phlegyas/policy.json"
+```
+
+Agent verifies (expect `True ()`; anything in the notes explains why the file was ignored):
+
+```sh
+"$R/python" -I -c 'from phlegyas.policy import load_policy; p = load_policy(); print(p.protected, p.notes)'
+```
+
+## 3. Optional: trusted scripts
+
+Use the `phlegyas-trust` skill. The store lives next to the policy, with the same root-only rules.
+
+## 4. Install managed settings (root)
+
+`allowManagedHooksOnly: true` turns off **every** user, project, local, agent-frontmatter and non-forced plugin hook, for **every** event. Before drafting anything:
+
+1. List the hooks in `~/.claude/settings.json`, project `.claude/settings*.json` and `~/.claude/plugins/cache/*/*/*/hooks/hooks.json`. Show the human the list.
+2. Mark the ones to move into managed settings. Never move a hook that rewrites tool input (`updatedInput`). Flag other guard hooks (push-to-main, git interceptors): they stop silently.
+3. Draft the merged file from `deploy/managed-settings.example.json` (plus the existing managed file, if any) at `/tmp/managed-settings.json`, and validate it. A broken managed file stops Claude Code from starting.
+
+```sh
+python3 -m json.tool < /tmp/managed-settings.json > /dev/null && echo valid
+```
+
+The human reads it, then installs it:
+
+```
+! cat /tmp/managed-settings.json
+! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/ClaudeCode"
+! sudo install -o root -g wheel -m 644 /tmp/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"
+```
+
+An MDM profile in the `com.anthropic.claudecode` domain makes this file ignored. The human then removes any old user-settings `PreToolUse` entry that ran the guard from a repo venv, and restarts every Claude Code session.
+
+## 5. Optional: agy (Antigravity CLI)
+
+Needs a runtime that includes `phlegyas.agy_guard` (0.5.0 or later). Show the human the dry run first, then the install:
+
+```
+! deploy/install-agy-hook.sh --dry-run
+! deploy/install-agy-hook.sh
+```
+
+It merges `deploy/agy-hooks.json` into `~/.gemini/config/hooks.json` with a backup. Restart agy sessions. That file is user-writable, so it is weaker than managed settings; say so.
+
+## 6. Optional: MCP server
+
+See "Option B" in `README.md` and `start-mcp-server.sh`. The API key comes from the environment or fnox; never paste it into chat or print it.
+
+## 7. Verify end to end
+
+- Self-tests in step 1 pass, and the policy check in step 2 prints `True ()`.
+- In a restarted session, the human opens `/hooks` and sees the managed `PreToolUse` entry.
+- A known-dangerous sample is blocked. Write the payload with the Write tool, never on a Bash command line. For example, write `/tmp/phlegyas-dangerous.json` containing `{"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}`, then:
+
+```sh
+env -i HOME="$HOME" PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false "$R/python" -I -m phlegyas.guard < /tmp/phlegyas-dangerous.json; echo "exit $?"
+```
+
+Expect `Blocked by phlegyas: ...` and `exit 2`. Never test by running a dangerous command for real.
+
+Report back what was installed, what was skipped, and which hooks `allowManagedHooksOnly` turned off.
