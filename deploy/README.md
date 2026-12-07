@@ -25,6 +25,11 @@ Every step below is done by a human. An agent should never run them.
 scripts/release-runtime.sh <git-ref>        # e.g. a release tag, or main
 ```
 
+- It only builds a commit that is **already on `main` upstream**. It fetches `main` from
+  `https://github.com/stand-sure-org/phlegyas.git` into a private ref (not `origin`, which any
+  local process can repoint) and refuses a commit that isn't an ancestor of it. A local-only
+  commit or tag, meaning unreviewed code, is refused, and so is a failed fetch. Forks set
+  `PHLEGYAS_RELEASE_REMOTE` and `PHLEGYAS_RELEASE_BRANCH`.
 - It builds from the **commit**, using `git archive`, never from the working tree. It does a
   non-editable install into a fresh venv at
   `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`.

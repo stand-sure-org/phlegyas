@@ -31,6 +31,20 @@ MARKER=".phlegyas-release-ok"
 
 SHA=$(git -C "$REPO" rev-parse --verify --quiet "${REF}^{commit}") || die "unknown ref: $REF"
 SHORT=$(git -C "$REPO" rev-parse --short=8 "$SHA")
+
+# Only reviewed code becomes the guard: the commit must already be on the
+# release branch of the release remote. Any process running as this user can
+# commit or tag locally, or repoint `origin`, so the branch is fetched from a
+# fixed URL into a private ref, never read from `origin/*`. Fails closed.
+RELEASE_REMOTE=${PHLEGYAS_RELEASE_REMOTE:-https://github.com/stand-sure-org/phlegyas.git}
+RELEASE_BRANCH=${PHLEGYAS_RELEASE_BRANCH:-main}
+RELEASE_REF=refs/phlegyas-release/verified
+git -C "$REPO" fetch --quiet --no-tags "$RELEASE_REMOTE" \
+    "+refs/heads/$RELEASE_BRANCH:$RELEASE_REF" \
+    || die "cannot fetch $RELEASE_BRANCH from $RELEASE_REMOTE to verify $SHORT; refusing to build"
+git -C "$REPO" merge-base --is-ancestor "$SHA" "$RELEASE_REF" \
+    || die "$SHORT is not on $RELEASE_BRANCH at $RELEASE_REMOTE (unreviewed or local-only); refusing to build"
+echo "verified: $SHORT is on $RELEASE_BRANCH at $RELEASE_REMOTE"
 # The version is the static [project] version in pyproject.toml. Commits before the
 # move to Oui-DELIVER kept it as a literal __version__ in phlegyas/__init__.py instead.
 VERSION=$(git -C "$REPO" show "$SHA:pyproject.toml" \
