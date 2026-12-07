@@ -14,6 +14,8 @@ stopped. The pinned runtime defends against drift, checkouts and a missing volum
 | `../scripts/release-runtime.sh` | Builds the runtime from a git commit, smoke-tests it, switches `current` |
 | `managed-settings.example.json` | The managed-settings stanza: fail-closed launcher, `onFailure: "block"`, `allowManagedHooksOnly` |
 | `phlegyas-guard.sh` | The same launcher as a file, for registering the hook in user settings instead |
+| `agy-hooks.json` | The hook entry for agy (Antigravity CLI); see "agy (Antigravity CLI)" below |
+| `install-agy-hook.sh` | Merges that entry into agy's global `hooks.json`, with a backup |
 
 Every step below is done by a human. An agent should never run them.
 
@@ -109,3 +111,46 @@ Settings hot-reload, but restart running sessions so none of them keeps an older
 - `timeout` is in **seconds**: 240 is `human_timeout + supervisor_timeout + 60` under the default
   policy. **If you raise the policy timeouts, raise this to match.** Otherwise Claude Code kills
   the guard mid-wait, and `onFailure: "block"` turns that into a denial.
+
+## agy (Antigravity CLI)
+
+agy has its own hook system and does not read Claude Code's settings. Gemini CLI's `BeforeTool`
+hooks in `~/.gemini/settings.json` are not agy's either. `phlegyas.agy_guard` adapts phlegyas to
+agy's `PreToolUse` contract, and runs from the same pinned runtime as the guard.
+
+**What it decides.** It only ever tightens agy's own permissions:
+
+| phlegyas finding | agy decision | Effect |
+|---|---|---|
+| Tier 1 match | `deny` | Refused, with the reason shown |
+| Names a credential file or secret variable | `force_ask` | Always prompts, even for allowlisted commands like `cat`. Headless `agy -p` refuses it |
+| Anything else | `ask` | agy's own allowlist and prompts decide, as before |
+| Unreadable input or an internal error | `deny` | Fails closed |
+
+It never answers `allow`. Tier 2 would approve edits to any non-sensitive absolute path, curl GETs
+and package installs, and an `allow` would override agy's own prompts, including those for files
+outside the workspace.
+
+**Tools checked.** `read_file`, `run_command`, `write_file` and `edit_file` (agy 1.5.22). Listing,
+grep and find arrive as `run_command`. Other tools (MCP, browser, web) are not matched and behave
+as before.
+
+**Install** (after a runtime release that includes `phlegyas.agy_guard`):
+
+```sh
+deploy/install-agy-hook.sh --dry-run          # show the merged file
+deploy/install-agy-hook.sh                    # install
+deploy/install-agy-hook.sh --remove-gemini-cli-hook   # also drop the dead Gemini CLI hook
+```
+
+The script adds a named hook `phlegyas` to `~/.gemini/config/hooks.json`, agy's global hooks file.
+It keeps the other named hooks, writes a timestamped backup and preserves the file mode. Running it
+again replaces the `phlegyas` entry. agy loads hooks at session start, so restart running sessions.
+
+**Limits.**
+- `~/.gemini/config/hooks.json` is user-writable. Unlike Claude Code's managed settings, an agent
+  running as you can remove the entry.
+- Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
+  `agy -p` is not detected as non-interactive.
+- If the runtime is missing, the hook prints a `deny`. If the hook crashes or times out, agy
+  refuses the tool call (verified: a hook that exits non-zero blocks it).

@@ -1,0 +1,266 @@
+"""
+phlegyas.agy_guard: the PreToolUse adapter for agy (Antigravity CLI).
+
+Payload shapes are the ones agy 1.5.22 actually sent to a logging probe hook
+(2026-12-07). The adapter only ever tightens agy's own permissions:
+
+- Tier 1 match            -> "deny"
+- names a credential      -> "force_ask" (agy prompts even if allowlisted)
+- anything else           -> "ask"       (defer to agy's allowlist)
+- any error / bad input   -> "deny"      (fail closed)
+
+It never answers "allow".
+"""
+
+import io
+import json
+
+import pytest
+
+from phlegyas import agy_guard
+from phlegyas.policy import DEFAULT_POLICY
+
+
+def payload(name, args, **extra):
+    data = {
+        "toolCall": {"id": "toolu_01", "name": name, "args": args},
+        "hookEventName": "PreToolUse",
+        "cwd": "/Users/me/project",
+        "workspacePaths": ["/Users/me/project"],
+        "conversationId": "c0ffee00-0000-0000-0000-000000000000",
+        "lastUserInput": "do the thing",
+        "stepIdx": 3,
+    }
+    data.update(extra)
+    return json.dumps(data)
+
+
+def run(raw, policy=DEFAULT_POLICY):
+    out = io.StringIO()
+    code = agy_guard.main(stdin=io.StringIO(raw), stdout=out, env={}, policy=policy)
+    assert code == 0, "agy reads stdout; the process must exit 0"
+    text = out.getvalue()
+    assert text.endswith("\n")
+    decision = json.loads(text)
+    assert decision["decision"] in {"deny", "ask", "force_ask"}
+    return decision
+
+
+def bash(cmd):
+    return payload(
+        "run_command", {"CommandLine": cmd, "WaitMsBeforeAsync": 5000, "toolSummary": "x"}
+    )
+
+
+# --- deny: Tier 1 ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        bash("rm -rf /"),
+        bash("git push --force origin main"),
+        bash("DROP TABLE users"),
+        bash("python3 -c \"import shutil; shutil.rmtree('.')\""),
+        payload(
+            "write_file",
+            {
+                "Path": "/Users/me/project/.env",
+                "Content": "AWS_SECRET_ACCESS_KEY=AKIAABCDEFGHIJKLMNOP",
+            },
+        ),
+    ],
+)
+def test_tier1_match_is_denied(raw):
+    decision = run(raw)
+    assert decision["decision"] == "deny"
+    assert "phlegyas" in decision["reason"]
+
+
+# --- force_ask: credentials -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        payload("read_file", {"Path": "/Users/me/.aws/credentials"}),
+        payload("read_file", {"Path": "/Users/me/.msgraph-mcp-auth.json"}),
+        payload("read_file", {"Path": "/Users/me/project/.env"}),
+        bash("cat ~/.ssh/id_ed25519"),
+        bash("grep token ~/.config/gh/hosts.yml"),
+        payload("edit_file", {"Path": "/Users/me/.ssh/config", "Target": "a", "Replacement": "b"}),
+        payload("write_file", {"Path": "/tmp/github-token.json", "Content": "{}"}),
+    ],
+)
+def test_credential_access_forces_a_prompt(raw):
+    decision = run(raw)
+    assert decision["decision"] == "force_ask"
+    assert "credential" in decision["reason"]
+
+
+# --- ask: defer to agy ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        payload("read_file", {"Path": "/Users/me/project/README.md"}),
+        bash("ls sub"),
+        bash("echo hi"),
+        bash("pytest -q"),
+        payload("write_file", {"Path": "/Users/me/project/sub/out.txt", "Content": "x"}),
+        payload(
+            "edit_file", {"Path": "/Users/me/project/src/app.py", "Target": "a", "Replacement": "b"}
+        ),
+        payload("edit_file", {"Path": "/Users/me/.zshrc", "Target": "a", "Replacement": "b"}),
+    ],
+)
+def test_ordinary_calls_defer_to_agy(raw):
+    """Never "allow": agy's own prompts (e.g. outside-workspace edits) stay in force."""
+    assert run(raw)["decision"] == "ask"
+
+
+def test_unknown_tool_defers_to_agy():
+    assert run(payload("browser_click", {"Selector": "#go"}))["decision"] == "ask"
+
+
+def test_never_allows_even_tier2_safe_operations():
+    for raw in (
+        bash("git status"),
+        bash("npm install lodash"),
+        payload("read_file", {"Path": "a.py"}),
+    ):
+        assert run(raw)["decision"] != "allow"
+
+
+# --- deny: fail closed ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "not json",
+        "[]",
+        json.dumps({"hookEventName": "PreToolUse"}),
+        json.dumps({"toolCall": "run_command"}),
+        json.dumps({"toolCall": {"name": "run_command", "args": "ls"}}),
+        json.dumps({"toolCall": {"name": 7, "args": {}}}),
+    ],
+)
+def test_malformed_input_fails_closed(raw):
+    assert run(raw)["decision"] == "deny"
+
+
+def test_tier1_failure_fails_closed(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("detector exploded")
+
+    monkeypatch.setattr(agy_guard, "_tier1", boom)
+    decision = run(bash("ls"))
+    assert decision["decision"] == "deny"
+    assert "failing closed" in decision["reason"]
+
+
+def test_tier1_failure_with_fail_open_policy_defers(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("detector exploded")
+
+    monkeypatch.setattr(agy_guard, "_tier1", boom)
+    assert run(bash("ls"), policy=DEFAULT_POLICY.replace(fail_open=True))["decision"] == "ask"
+
+
+def test_credential_check_failure_forces_a_prompt(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("secret check exploded")
+
+    monkeypatch.setattr(agy_guard, "_names_secret", boom)
+    assert run(bash("ls"))["decision"] == "force_ask"
+
+
+def test_unexpected_exception_anywhere_still_prints_deny(monkeypatch):
+    def boom(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(agy_guard, "decide", boom)
+    assert run(bash("ls"))["decision"] == "deny"
+
+
+# --- hygiene --------------------------------------------------------------
+
+
+def test_reason_never_echoes_tool_arguments():
+    secret = "sk-ant-THIS-MUST-NOT-APPEAR"
+    for raw in (
+        bash(f"rm -rf / # {secret}"),
+        bash(f"cat ~/.aws/credentials # {secret}"),
+        bash(f"echo {secret}"),
+    ):
+        assert secret not in json.dumps(run(raw))
+
+
+def test_mapping_matches_captured_argument_names():
+    assert agy_guard.to_phlegyas("read_file", {"Path": "/a"}) == ("Read", {"file_path": "/a"})
+    assert agy_guard.to_phlegyas("run_command", {"CommandLine": "ls"}) == (
+        "Bash",
+        {"command": "ls"},
+    )
+    assert agy_guard.to_phlegyas("write_file", {"Path": "/a", "Content": "c"}) == (
+        "Write",
+        {"file_path": "/a", "content": "c"},
+    )
+    assert agy_guard.to_phlegyas(
+        "edit_file", {"Path": "/a", "Target": "t", "Replacement": "r"}
+    ) == (
+        "Edit",
+        {"file_path": "/a", "old_string": "t", "new_string": "r"},
+    )
+    assert agy_guard.to_phlegyas("browser_click", {}) is None
+
+
+def test_self_test_passes():
+    assert agy_guard.run(["--self-test"]) == 0
+
+
+def test_unexpected_arguments_print_deny(capsys):
+    assert agy_guard.run(["--bogus"]) == 0
+    assert json.loads(capsys.readouterr().out)["decision"] == "deny"
+
+
+# --- deploy/agy-hooks.json ------------------------------------------------
+
+import subprocess  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+DEPLOY = Path(__file__).resolve().parent.parent / "deploy"
+
+
+def _hook_entry():
+    spec = json.loads((DEPLOY / "agy-hooks.json").read_text())
+    group = spec["phlegyas"]["PreToolUse"][0]
+    return group["matcher"], group["hooks"][0]
+
+
+def test_deploy_matcher_covers_every_mapped_tool():
+    matcher, _ = _hook_entry()
+    assert set(matcher.split("|")) == set(agy_guard._TOOL_MAP)
+
+
+def test_deploy_command_runs_the_isolated_module():
+    _, hook = _hook_entry()
+    assert "-I -m phlegyas.agy_guard" in hook["command"]
+    assert 1 <= hook["timeout"] <= 30
+
+
+def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
+    _, hook = _hook_entry()
+    result = subprocess.run(
+        ["/bin/sh", "-c", hook["command"]],
+        input=bash("ls"),
+        capture_output=True,
+        text=True,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        timeout=10,
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["decision"] == "deny"

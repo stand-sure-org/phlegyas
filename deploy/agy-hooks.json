@@ -1,0 +1,16 @@
+{
+  "phlegyas": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "R=\"$HOME/Library/Application Support/phlegyas/runtime/current/bin/python\"; if [ -x \"$R\" ]; then exec \"$R\" -I -m phlegyas.agy_guard; fi; echo '{\"decision\":\"deny\",\"reason\":\"phlegyas: guard runtime missing; failing closed\"}'",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

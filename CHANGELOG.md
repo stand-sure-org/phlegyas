@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **agy (Antigravity CLI) adapter** (`python -I -m phlegyas.agy_guard`): a `PreToolUse` hook for agy's `read_file`, `run_command`, `write_file` and `edit_file`.
+  - **Decisions:** a Tier 1 match is denied; a call that names a credential file or secret variable gets `force_ask`; everything else is `ask`, which leaves agy's own permissions in charge.
+  - **Never allows:** it never answers `allow`, so agy's prompts are never bypassed.
+  - **Fails closed:** unreadable input and internal errors give `deny`.
+  - **Install:** `deploy/agy-hooks.json` holds the hook entry. `deploy/install-agy-hook.sh` merges it into `~/.gemini/config/hooks.json` with a backup, and can remove the unused Gemini CLI `BeforeTool` hook.
+  - **Release check:** `scripts/release-runtime.sh` now also smoke-tests the adapter when the release includes it.
+
 ## [0.4.0] - 2026-12-07
 
 The first release published from stand-sure-org. It adds a pinned, fail-closed PreToolUse guard, a root-owned policy file and signed approval decisions, and it changes several defaults. Read **Breaking changes** and **Upgrading from 0.3.0** before installing over 0.3.0.
