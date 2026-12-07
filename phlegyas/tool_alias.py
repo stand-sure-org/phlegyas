@@ -25,9 +25,9 @@ from typing import Any
 # Target tool -> the key its payload goes under.
 TARGETS = {"Bash": "command", "Read": "file_path"}
 
-_BUILTIN_TOOLS = frozenset(
-    {"Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch"}
-)
+# Only MCP tools may be aliased: re-mapping a built-in (Bash, NotebookEdit,
+# ToolSearch, ...) could only confuse the tiers.
+_ALIASABLE_PREFIX = "mcp__"
 _ALIAS_KEYS = frozenset({"tool", "as", "field", "allowed_extra_fields"})
 
 
@@ -72,9 +72,14 @@ def parse_aliases(raw: Any) -> tuple[ToolAlias, ...] | None:
             return None
         tool, as_tool, fld = entry.get("tool"), entry.get("as"), entry.get("field")
         extras = entry.get("allowed_extra_fields", [])
-        if not isinstance(tool, str) or not tool or tool in _BUILTIN_TOOLS or tool in seen:
+        if not isinstance(tool, str) or not tool.startswith(_ALIASABLE_PREFIX) or tool in seen:
             return None
-        if as_tool not in TARGETS or not isinstance(fld, str) or not fld:
+        if tool == _ALIASABLE_PREFIX:
+            return None
+        # Type-check before the dict lookup: an unhashable value must not raise.
+        if not isinstance(as_tool, str) or as_tool not in TARGETS:
+            return None
+        if not isinstance(fld, str) or not fld:
             return None
         if not isinstance(extras, list) or not all(isinstance(x, str) and x for x in extras):
             return None

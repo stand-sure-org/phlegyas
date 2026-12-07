@@ -31,7 +31,9 @@ EXEC = ToolAlias(
     tool="mcp__openclaw__exec",
     as_tool="Bash",
     field="command",
-    allowed_extra_fields=frozenset({"title", "awaitResults", "timeoutSeconds", "yieldMs"}),
+    allowed_extra_fields=frozenset(
+        {"title", "awaitResults", "timeoutSeconds", "yieldMs", "pty", "ask"}
+    ),
 )
 READ = ToolAlias(
     tool="mcp__openclaw__read",
@@ -46,7 +48,14 @@ POLICY_ALIASES = [
         "tool": "mcp__openclaw__exec",
         "as": "Bash",
         "field": "command",
-        "allowed_extra_fields": ["title", "awaitResults", "timeoutSeconds", "yieldMs"],
+        "allowed_extra_fields": [
+            "title",
+            "awaitResults",
+            "timeoutSeconds",
+            "yieldMs",
+            "pty",
+            "ask",
+        ],
     },
     {
         "tool": "mcp__openclaw__read",
@@ -127,6 +136,12 @@ class TestPolicyAliases:
             "not a list",
             [{"tool": "mcp__x__run", "as": "Write", "field": "command"}],  # unsupported target
             [{"tool": "Bash", "as": "Bash", "field": "command"}],  # built-in tool
+            [{"tool": "NotebookEdit", "as": "Read", "field": "notebook_path"}],  # not MCP
+            [{"tool": "mcp__", "as": "Bash", "field": "command"}],  # bare prefix
+            [{"tool": "mcp__x__run", "as": ["Bash"], "field": "command"}],  # unhashable
+            [{"tool": "mcp__x__run", "as": {"Bash": 1}, "field": "command"}],  # unhashable
+            [{"tool": ["mcp__x__run"], "as": "Bash", "field": "command"}],
+            [{"tool": "mcp__x__run", "as": "Bash", "field": ["command"]}],
             [{"tool": "", "as": "Bash", "field": "command"}],
             [{"tool": "mcp__x__run", "as": "Bash", "field": ""}],
             [{"tool": "mcp__x__run", "as": "Bash"}],  # missing field
@@ -233,3 +248,40 @@ class TestGuardWithAliases:
         payload = {"command": "./deploy.sh staging", "title": "deploy"}
         assert _run("mcp__openclaw__exec", payload, policy=ALIASED_BLOCKING) == 0
         assert seen["call"] == ("mcp__openclaw__exec", payload)
+
+
+@pytest.fixture
+def pinned(monkeypatch):
+    """A trust store with one pinned script, matched only as a plain Bash call."""
+    from phlegyas import tier2_5_trust
+
+    class Store:
+        def is_trusted(self, tool_name, input_data):
+            ok = tool_name == "Bash" and input_data == {"command": "/opt/pack/sweep-report.sh"}
+            return ok, "pinned" if ok else None
+
+    monkeypatch.setattr(tier2_5_trust, "load_trust_store", lambda: Store())
+
+
+class TestGuardAliasEdges:
+    def test_pinned_script_via_alias_proceeds_in_blocking_mode(self, pinned, no_delegation):
+        payload = {"command": "/opt/pack/sweep-report.sh", "awaitResults": True}
+        assert _run("mcp__openclaw__exec", payload, policy=ALIASED_BLOCKING) == 0
+        assert no_delegation == []
+
+    @pytest.mark.parametrize("extra", [{"env": {"PATH": "/tmp/evil"}}, {"workdir": "/tmp"}])
+    def test_pinned_script_with_unlisted_key_is_not_trusted(self, pinned, no_delegation, extra):
+        payload = {"command": "/opt/pack/sweep-report.sh", **extra}
+        assert _run("mcp__openclaw__exec", payload, policy=ALIASED_BLOCKING) == 2
+        assert no_delegation == ["mcp__openclaw__exec"]
+
+    @pytest.mark.parametrize("payload", [{}, {"path": ["/Users/me/.ssh/id_rsa"]}, {"path": 7}])
+    def test_read_without_string_path_reaches_delegation(self, no_delegation, payload):
+        assert _run("mcp__openclaw__read", payload, policy=ALIASED_BLOCKING) == 2
+        assert no_delegation == ["mcp__openclaw__read"]
+
+    def test_unhashable_alias_in_policy_file_does_not_raise(self, tmp_path):
+        bad = [{"tool": "mcp__x__run", "as": ["Bash"], "field": "command"}]
+        p = _write_policy(tmp_path, {"version": 1, "tool_aliases": bad})
+        pol = load_policy(p, required_uid=ME)
+        assert pol.protected is False

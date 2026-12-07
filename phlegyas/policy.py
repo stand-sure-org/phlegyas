@@ -149,7 +149,11 @@ def load_policy(path: Path = POLICY_PATH, *, required_uid: int = REQUIRED_UID) -
     for key, ok in _VALIDATORS.items():
         if key not in raw:
             continue
-        if not ok(raw[key]):
+        try:
+            valid = ok(raw[key])
+        except Exception:  # noqa: BLE001 - load_policy never raises
+            valid = False
+        if not valid:
             return _unprotected(f"invalid {path}: bad value for {key!r}")
         values[key] = raw[key]
 

@@ -80,7 +80,12 @@ trusted scripts match. Tier 1 still sees the original call too.
   in agent-writable `safe-patterns.json` or env.
 - **`allowed_extra_fields`** lists keys that don't change what runs or where. A call with any
   other key (openclaw's `workdir`, `env`, `background`, `durable`, `host`, `node`, `elevated`)
-  still gets Tier 1, but is never auto-approved.
+  still gets Tier 1, but is never auto-approved. Why the example's extras are safe, per openclaw's
+  `docs/tools/exec.md`: `ask` can only make openclaw's own approval *stricter*; `yieldMs` (default
+  10 s) and `awaitResults` only decide when the call returns, and a yielded command stays owned by
+  the request. Unlike `background` and `durable`, neither detaches it.
+- Only `mcp__…` tools can be aliased. Built-ins (`Bash`, `NotebookEdit`, `ToolSearch` and so on)
+  cannot be re-mapped.
 - A missing or non-string `field` means the call is not aliased. A malformed `tool_aliases`
   entry invalidates the whole policy file, so the compiled-in defaults apply.
 
