@@ -601,6 +601,7 @@ phlegyas/
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   guard.py                 # PreToolUse hook entry point (python -I -m phlegyas.guard); exits only 0 or 2
+  agy_guard.py             # agy (Antigravity CLI) PreToolUse adapter; deny / force_ask / ask, never allow
 
 tests/
   conftest.py                  # Shared fixtures and test data

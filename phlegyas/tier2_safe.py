@@ -215,8 +215,15 @@ def _secret_var_name(name: str) -> bool:
     return any(pair in _SECRET_VAR_PAIRS for pair in zip(parts, parts[1:], strict=False))
 
 
+# A shell command (one segment between ; & | or newline) that prints every
+# variable: bare env / printenv (any path, e.g. /usr/bin/env) or export -p.
+_ENV_DUMP = re.compile(r"(?:^|[;&|\n])\s*(?:(?:\S*/)?(?:env|printenv)|export\s+-p)\s*(?=$|[;&|\n])")
+
+
 def command_exposes_secret_env(command: str) -> bool:
-    """True if a shell command expands or prints a secret-looking variable."""
+    """True if a shell command dumps the environment or expands/prints a secret-looking variable."""
+    if _ENV_DUMP.search(command or ""):
+        return True
     names = _VAR_REF.findall(command or "")
     for args in _PRINTENV_ARGS.findall(command or ""):
         names.extend(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", args))

@@ -69,3 +69,22 @@ def test_secret_variable_is_not_auto_approved(detector, command):
 def test_ordinary_variable_is_still_approved(detector, command):
     is_safe, category = detector.is_safe("Bash", {"command": command})
     assert is_safe is True, f"{command!r} -> {category}"
+
+
+@pytest.mark.parametrize(
+    "command", ["env", "/usr/bin/env", "printenv", "export -p", "ls; env", "env | grep -i aws"]
+)
+def test_env_dump_is_reported_as_exposing_secrets(command):
+    from phlegyas.tier2_safe import command_exposes_secret_env
+
+    assert command_exposes_secret_env(command) is True
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["env FOO=1 make", "printenv HOME", "export FOO=bar", "echo environment", "envsubst < a"],
+)
+def test_env_with_arguments_is_not_a_dump(command):
+    from phlegyas.tier2_safe import command_exposes_secret_env
+
+    assert command_exposes_secret_env(command) is False

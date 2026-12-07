@@ -59,6 +59,11 @@ smoke_test() {
 assert phlegyas.__file__.startswith(sys.prefix), phlegyas.__file__' \
         || die "smoke: phlegyas is not installed inside the release"
     "$py" -I -m phlegyas.guard --self-test || die "smoke: --self-test failed"
+    # Older refs (rollbacks) predate the agy adapter; only test it when present.
+    if "$py" -I -c 'import importlib.util, sys
+sys.exit(0 if importlib.util.find_spec("phlegyas.agy_guard") else 1)'; then
+        "$py" -I -m phlegyas.agy_guard --self-test || die "smoke: agy --self-test failed"
+    fi
     rc=0
     printf '%s' '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
         | (cd "$WORK" && env -i HOME="$HOME" PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false \
