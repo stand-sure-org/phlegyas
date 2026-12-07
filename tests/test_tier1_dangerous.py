@@ -1026,6 +1026,58 @@ class TestMentionIsNotExecution:
         assert _blocked(command) is False
 
 
+class TestSearchPatternIsNotExecution:
+    """A quoted search pattern is data: grepping logs *for* a dangerous word is not running it.
+
+    Reported 2026-12-07: an openclaw agent investigating phlegyas blocks was itself
+    blocked for `logcli … |= "production" | jq …` and `grep "production" …`.
+    """
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'grep -rn "production" ~/dogs/brodie/artifacts',
+            "grep -c 'rm -rf' session.log",
+            "egrep -i 'prod-db|production' notes.md",
+            "fgrep 'git push --force' history.txt",
+            "rg -i 'production' phlegyas/",
+            "ag 'rm -rf' scripts/",
+            "jq -r 'select(.env == \"production\") | .name' deploys.json",
+            "logcli query '{session_id=~\".+\"} |= `production`' --since=3h --output jsonl",
+            "logcli query '{job=\"x\"} |= `rm -rf`' --since=1h | jq -r '.line' | sort | uniq -c",
+            "grep -rn 'production' . | head -20 | cut -c1-120 | wc -l",
+            "grep 'DROP TABLE' migrations/*.sql | sort | uniq",
+        ],
+    )
+    def test_quoted_search_pattern_is_not_blocked(self, command):
+        assert _blocked(command) is False
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # The pattern's text is run: piped to a shell, xargs or an exec-capable filter.
+            "grep 'rm -rf /' notes.md | sh",
+            "grep -h 'rm -rf' cmds.txt | bash",
+            "rg -o 'rm -rf [^ ]+' log | xargs -I{} sh -c {}",
+            "grep -h 'rm -rf ~' notes > run.sh ; . ./run.sh",
+            "grep 'rm -rf ~' f | awk '{system($0)}'",
+            "grep 'rm -rf ~' f | sed -n 'e'",
+            # rg/ag options that run a command.
+            "rg --pre 'rm -rf ~' x .",
+            "ag --pager='rm -rf ~' foo",
+            # Command substitution inside double quotes runs.
+            'grep "$(rm -rf ~)" notes.md',
+            # The dangerous part is outside the pattern.
+            "grep -l 'x' . ; rm -rf /tmp/x",
+            "grep 'x' f && kubectl --context production delete pod x",
+            # Unquoted: not treated as a pattern (conservative).
+            "grep production notes.md",
+        ],
+    )
+    def test_pattern_that_can_run_or_real_danger_is_still_blocked(self, command):
+        assert _blocked(command) is True
+
+
 class TestRecursiveForceRmFlagForms:
     """Every spelling of recursive + force delete is blocked."""
 

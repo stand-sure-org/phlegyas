@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Unattended sessions (cron, `claude -p`) could not load any deferred tool. Under the default policy, non-interactive sessions run in blocking mode, and `ToolSearch` was not a Tier 2 read-only tool. So it waited for a human approval that never came and was denied, which blocked every tool behind it. `ToolSearch` only loads tool schemas and runs nothing, so it is now auto-approved.
 - The Tier 1 pipe-to-shell rules for `printf`, `echo -e` and `base64 -d` took any command starting with `sh`, `bash` or `zsh` for a shell, so they blocked harmless pipes such as `| shasum`, `| shellcheck` or `| shfmt`. The shell name must now be a whole word.
+- Tier 1 treated a quoted search pattern as a command, so read-only searches were hard-denied: `grep "production" notes`, `rg 'rm -rf' scripts/`, a `logcli` query for those words. This happened to an agent investigating phlegyas's own blocks. The quoted arguments of `grep`/`egrep`/`fgrep`, `rg`, `ag`, `jq` and `logcli` are now treated as data, but only when every command in the pipeline is read-only (`sort`, `uniq`, `head`, `tail`, `wc`, `cut`, …). Piping into a shell, `xargs`, `awk` or `sed`, or using `rg --pre` or `ag --pager`, still matches the full text. Unquoted patterns are still matched.
 
 ### Security
 
