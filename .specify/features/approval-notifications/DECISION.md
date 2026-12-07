@@ -1,8 +1,12 @@
 # DECISION.md: Approval Notifications & Signed Decisions
 
-**Version:** 1.0
-**Date:** 2026-12-04
-**Status:** Scoping complete, design drafted, awaiting Delphi review
+**Version:** 1.1 (App spec)
+**Date:** 2026-12-07
+**Changes:** Added D7 (distribution: Developer ID + notarization, Homebrew cask and GitHub release,
+not the Mac App Store) with its reasoning. Status updated: the substrate shipped in 0.4.0, and the
+app is now being specified. Noted that D1's "home-notify" for Hue was superseded by DESIGN Q3.
+**Status:** Substrate shipped in phlegyas 0.4.0 (2026-12-07). App spec in DESIGN v2.0, SPEC.md
+and PLAN v2.0.
 
 ---
 
@@ -46,6 +50,30 @@ deferred.
 | D4 | **Coordinator and supervisor agents can sign on behalf of the agents they administer.** Requests they cannot or will not decide escalate up the chain to the human. |
 | D5 | **ntfy:** hosted ntfy.sh is fine. The server URL stays configurable so self-hosting remains an option. |
 | D6 | **The phone is Android** (Pixel). ntfy and Telegram behaviour is verified against the Android apps; iOS is out of scope. |
+| D7 | **Distribution (2026-12-07): Developer ID signed and notarized, shipped as a Homebrew cask and a GitHub release. Not the Mac App Store.** See below. |
+
+Note on D1: the Hue nudge was first listed as going through home-notify. DESIGN Q3 (settled
+2026-12-04, after the Delphi round) moved it to Hue CLIP v2 called directly from Swift, because
+home-notify sits behind the MCP bridge and a daemon can't depend on it. DESIGN follows Q3.
+
+### D7: why not the Mac App Store
+
+App Store apps must be sandboxed. This app's job conflicts with the sandbox at every point:
+
+| The app must | Under the App Sandbox |
+|---|---|
+| Watch, read and write `~/.claude/pending-approvals/` continuously | Outside the container. It needs a user-chosen folder bookmark (powerbox) or a temporary-exception entitlement, and App Review rejects those exceptions for paths like this. |
+| Read root-owned `/Library/Application Support/Phlegyas/` (policy, trust anchors) | Outside the container. It needs another exception. |
+| Run from login as a long-lived daemon, restarted if it crashes, and later install a privileged helper that writes trust anchors | A login item is allowed. A root `SMAppService` daemon that writes outside the container is not. |
+| Hold Secure Enclave keys bound to its own code signature | Possible either way. Developer ID needs a provisioning profile for the keychain access group (see DESIGN §9). |
+
+Every workaround either weakens the sandbox until it means nothing, or adds a user-chosen bookmark
+that an agent could steer. The sandbox adds no protection here anyway: the threat is a same-user
+agent outside the app, not the app itself.
+
+Developer ID gives the properties that matter: a stable Team ID that the keychain and Gatekeeper
+check, a hardened runtime and Apple notarization. Homebrew cask fits how the user already installs
+tools. The GitHub release carries the notarized artifact and its checksum.
 
 ## Business value
 
@@ -66,6 +94,7 @@ deferred.
 - Retiring the unsigned `submit_approval` decision path.
 - Tier 1 defence-in-depth rules.
 - Signing, notarization and launch-at-login packaging.
+- Distribution as a Homebrew cask and a GitHub release (D7).
 
 **Out (for now):**
 - iOS.
@@ -73,6 +102,7 @@ deferred.
 - Making the Slack channel work again (left as a possible future plugin).
 - Migrating skant (follow-up).
 - Running phlegyas's Python inside the app bundle (rejected in D2).
+- The Mac App Store (D7).
 
 ## Estimate
 
