@@ -44,8 +44,9 @@ Residual risk to state plainly: binaries the script executes are not pinned, and
    ```
    The output is the **complete** new store: the installed entries plus this one. If stderr says `Warning: ... (starting from an empty store)` while a store is installed, **stop**: installing this file would wipe every other pin. Find out why the installed store was unreadable first.
 4. **Show the human** the stderr summary (path and hash, each pinned dependency) and the current pins (`"$R/phlegyas-trust" --list`).
-5. **Human installs** it:
+5. **Human reads, then installs** it. The file was written by the agent, so the human looks at what is actually in it right before installing:
    ```
+   ! "$HOME/Library/Application Support/phlegyas/runtime/current/bin/phlegyas-trust" --list --store /tmp/trusted.json
    ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
    ! sudo install -o root -g wheel -m 644 /tmp/trusted.json "/Library/Application Support/Phlegyas/trusted-scripts.json"
    ```
@@ -62,7 +63,7 @@ Residual risk to state plainly: binaries the script executes are not pinned, and
 
 1. Review the change (`git diff` or `git log -p` on the script and its dependencies). Pinning again approves the new content.
 2. Generate again with **every** `--with` flag. A re-pin replaces the whole entry, so a dependency left out is dropped.
-3. The human installs it as in step 5, then verify.
+3. The human reads and installs it as in step 5, then verify.
 
 ## Revoke
 
@@ -70,7 +71,7 @@ Residual risk to state plainly: binaries the script executes are not pinned, and
 "$R/phlegyas-trust" --revoke /abs/path/script.sh > /tmp/trusted.json
 ```
 
-Check the same empty-store warning, then the human installs `/tmp/trusted.json` as in step 5.
+Check the same empty-store warning, then the human reads and installs `/tmp/trusted.json` as in step 5.
 
 ## Reference
 

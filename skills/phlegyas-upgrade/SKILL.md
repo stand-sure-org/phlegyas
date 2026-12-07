@@ -94,10 +94,10 @@ Caveat: rolling back below 0.5.0 while the agy hook is installed leaves agy with
 
 ## After a Python upgrade
 
-The runtime venv links to its base interpreter. If that interpreter goes (for example `brew upgrade python`), the launcher finds no runtime and blocks every tool call in every session. The fix is to rebuild the same tag:
+The runtime venv links to its base interpreter. If that interpreter goes (for example `brew upgrade python`), the launcher finds no runtime and blocks every tool call in every session, so the agent cannot run anything, not even a read. Tell the human to fix it from a plain terminal, outside Claude Code, by rebuilding the same tag:
 
-```
-! scripts/release-runtime.sh <current-tag>
+```sh
+scripts/release-runtime.sh <current-tag>      # in the phlegyas checkout, in a terminal
 ```
 
 If the release directory still exists, the script only re-tests it; a broken venv may need the human to remove that release directory first. Confirm that with them rather than deleting it yourself.

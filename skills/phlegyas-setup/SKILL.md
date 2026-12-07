@@ -69,9 +69,10 @@ There is no example file in the repo. The schema is in `phlegyas/policy.py`; `"v
 }
 ```
 
-Explain each value; let the human choose. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`.
+Explain each value; let the human choose. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The human reads the file the agent wrote right before installing it:
 
 ```
+! cat /tmp/policy.json
 ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
 ! sudo install -o root -g wheel -m 644 /tmp/policy.json "/Library/Application Support/Phlegyas/policy.json"
 ```
@@ -98,7 +99,10 @@ Use the `phlegyas-trust` skill. The store lives next to the policy, with the sam
 python3 -m json.tool < /tmp/managed-settings.json > /dev/null && echo valid
 ```
 
+The human reads it, then installs it:
+
 ```
+! cat /tmp/managed-settings.json
 ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/ClaudeCode"
 ! sudo install -o root -g wheel -m 644 /tmp/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"
 ```
