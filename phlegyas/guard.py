@@ -29,7 +29,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, NamedTuple, TextIO
 
 if TYPE_CHECKING:
     from phlegyas.policy import Policy, ResolvedPolicy
@@ -41,10 +41,26 @@ _SELF_TEST_DANGEROUS = ("Bash", {"command": "rm -rf /"})
 _SELF_TEST_SAFE = ("Bash", {"command": "git status"})
 
 
+class Verdict(NamedTuple):
+    """One decision, as returned by ``_judge`` and recorded in the decision log."""
+
+    code: int
+    tier: str
+    reason: str | None = None
+
+
 def _block(reason: str) -> int:
     sys.stderr.write(f"Blocked by phlegyas: {reason}\n")
     sys.stderr.flush()
     return BLOCK
+
+
+def _deny(tier: str, reason: str) -> Verdict:
+    return Verdict(_block(reason), tier, reason)
+
+
+def _allow(tier: str, reason: str | None = None) -> Verdict:
+    return Verdict(PROCEED, tier, reason)
 
 
 def _tool_call(raw: str) -> tuple[str, dict] | None:
@@ -98,28 +114,59 @@ def main(
     ``policy`` is injectable for tests only as an argument; nothing reads a
     policy path or fail-open switch from the environment.
     """
+    env = os.environ if env is None else env
+    seen: dict = {}
     try:
         raw = (stdin if stdin is not None else sys.stdin).read()
-        env = os.environ if env is None else env
-        return _judge(raw, env, policy)
+        verdict = _judge(raw, env, policy, seen)
     except BaseException as exc:  # noqa: BLE001 - anything else would exit non-blocking
-        return _block(f"guard error ({type(exc).__name__}: {exc}); failing closed")
+        verdict = _deny("guard_error", f"guard error ({type(exc).__name__}: {exc}); failing closed")
+    code = BLOCK if verdict.code != PROCEED else PROCEED
+    _record(env, verdict, code, seen)
+    return code
 
 
-def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
+def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> None:
+    """Append the decision to the user's decision log. Never raises."""
+    try:
+        from phlegyas import audit_log
+
+        audit_log.record_decision(
+            env,
+            hook="claude",
+            decision="allow" if code == PROCEED else "deny",
+            tier=verdict.tier,
+            tool=seen.get("tool"),
+            input_data=seen.get("input"),
+            reason=verdict.reason,
+            judged_as=seen.get("judged_as"),
+            context=seen.get("ctx"),
+        )
+    except BaseException:  # noqa: BLE001 - logging must never change a decision
+        pass
+
+
+def _judge(
+    raw: str, env: Mapping[str, str], policy: Policy | None, seen: dict | None = None
+) -> Verdict:
+    """Decide one call. ``seen`` collects what the decision log records."""
+    seen = {} if seen is None else seen
     call = _tool_call(raw)
     if call is None:
-        return PROCEED
+        return _allow("unparseable", "no tool identity in hook input")
     tool_name, input_data = call
+    seen.update(tool=tool_name, input=input_data)
 
     resolved = _resolve(env, policy)
     ctx = _session_context(env)
+    seen["ctx"] = {k: v for k, v in ctx.items() if k != "repo"}
 
     # Tool aliases (root-owned policy only) let the tiers judge an MCP shell or
     # file tool's payload as Bash or Read. `clean` False: never auto-approve.
     from phlegyas.tool_alias import normalize
 
     judged_name, judged_input, clean = normalize(tool_name, input_data, resolved.tool_aliases)
+    seen["judged_as"] = judged_name
 
     # Tier 1: must be evaluable. Only the protected policy may fail open.
     # It sees both the original call and the aliased one.
@@ -132,43 +179,44 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
             is_dangerous, reason = detector.is_dangerous(judged_name, judged_input)
     except Exception as exc:  # noqa: BLE001
         if resolved.fail_open:
-            return PROCEED
-        return _block(f"Tier 1 unavailable ({type(exc).__name__}: {exc}); failing closed")
+            return _allow("tier1_unavailable_fail_open", f"{type(exc).__name__}: {exc}")
+        return _deny(
+            "tier1_unavailable",
+            f"Tier 1 unavailable ({type(exc).__name__}: {exc}); failing closed",
+        )
 
     if is_dangerous:
         _notify_slack_sync(tool_name, input_data, f"BLOCKED (Tier 1): {reason}", "critical", ctx)
-        return _block(str(reason))
+        return _deny("tier1_dangerous", str(reason))
 
     # Tier 2: an allowlist optimisation; a failure here just means Tier 3.
     try:
         from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
 
-        is_safe = False
+        is_safe, category = False, None
         if clean:
-            is_safe, _category = SafeOperationDetector(user_store=SafePatternStore()).is_safe(
+            is_safe, category = SafeOperationDetector(user_store=SafePatternStore()).is_safe(
                 judged_name, judged_input
             )
     except Exception:  # noqa: BLE001
         is_safe = False
 
     if is_safe:
-        return PROCEED
+        return _allow("tier2_safe", category)
 
     # Tier 2.5: scripts a human pinned by hash in the root-owned trust store.
     # Also an allowlist: any failure here just means Tier 3.
     try:
         from phlegyas import tier2_5_trust
 
-        is_trusted = False
+        is_trusted, why = False, None
         if clean:
-            is_trusted, _why = tier2_5_trust.load_trust_store().is_trusted(
-                judged_name, judged_input
-            )
+            is_trusted, why = tier2_5_trust.load_trust_store().is_trusted(judged_name, judged_input)
     except Exception:  # noqa: BLE001
         is_trusted = False
 
     if is_trusted:
-        return PROCEED
+        return _allow("tier2_5_trusted_script", why)
 
     # Tier 3: ambiguous.
     if resolved.blocking:
@@ -177,8 +225,8 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
 
         config = hook_blocking.get_blocking_config(resolved, env)
         if hook_blocking.run_blocking_delegation(tool_name, input_data, config) != 0:
-            return _block("approval denied or timed out")
-        return PROCEED
+            return _deny("tier3_human_denied", "approval denied or timed out")
+        return _allow("tier3_human_approved")
 
     # Advisory: pass through, notify only for autonomous agents.
     if ctx.get("agent") and ctx["agent"] != "interactive":
@@ -191,7 +239,7 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
             UNCLASSIFIED,
             ctx,
         )
-    return PROCEED
+    return _allow("advisory_passthrough", "not in the safe list; advisory mode")
 
 
 def _notify_slack_sync(

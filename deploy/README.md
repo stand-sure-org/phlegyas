@@ -133,6 +133,29 @@ Before installing:
 
 Settings hot-reload, but restart running sessions so none of them keeps an older hook set.
 
+## Decision log
+
+Every decision the guard makes (and every agy adapter decision) is appended as one JSON
+line to `~/Library/Logs/phlegyas/guard.jsonl`:
+
+```json
+{"ts": "2026-12-07T22:14:03.512Z", "hook": "claude", "decision": "deny",
+ "tier": "tier1_dangerous", "tool": "mcp__openclaw__exec", "judged_as": "Bash",
+ "reason": "...", "input": {"command": "..."}, "cwd": "/Users/me/dogs/brodie",
+ "agent": "brodie", "version": "0.5.0"}
+```
+
+- `tier` is one of `tier1_dangerous`, `tier1_unavailable`, `tier1_unavailable_fail_open`,
+  `tier2_safe`, `tier2_5_trusted_script`, `tier3_human_approved`, `tier3_human_denied`,
+  `advisory_passthrough`, `unparseable`, `guard_error`, or `agy`.
+- Inputs are masked (`phlegyas/sanitize.py`) and truncated; a line is at most 8 KiB.
+- The folder is 0700 and the file 0600. The log is never read back by phlegyas, and a
+  logging failure never changes a decision.
+- The file is not rotated by phlegyas. Rotate it with your usual log rotation, or ship it to
+  your log stack (for example a Promtail or Alloy file target).
+- `hook_blocking` still writes its signed approval events to
+  `~/.claude/phlegyas-hook-audit.jsonl`; that file is unchanged.
+
 ## Launcher contract
 
 ```sh
