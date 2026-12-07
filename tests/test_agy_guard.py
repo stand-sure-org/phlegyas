@@ -264,3 +264,11 @@ def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
     )
     assert result.returncode == 0
     assert json.loads(result.stdout)["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd", ["echo $GITHUB_TOKEN", "printenv", "env", "printenv AWS_SECRET_ACCESS_KEY"]
+)
+def test_secret_environment_variables_force_a_prompt(cmd):
+    """Uses the Tier 2 env-secret check (PR #10) through run_command."""
+    assert run(bash(cmd))["decision"] == "force_ask"
