@@ -185,6 +185,44 @@ def text_names_secret(text: str, extra_substrings: list[str] | None = None) -> b
     return any(_token_is_secret(tok, extra) for tok in _TOKEN_SPLIT.split(text or ""))
 
 
+# Environment variables whose names look like they hold a secret. Matched on
+# whole `_`-separated segments, so TOKENIZER_DIR and KEYBOARD_LAYOUT are not.
+_SECRET_VAR_SEGMENTS = frozenset(
+    {
+        "TOKEN",
+        "TOKENS",
+        "SECRET",
+        "SECRETS",
+        "PASSWORD",
+        "PASSWORDS",
+        "PASSWD",
+        "PASSPHRASE",
+        "CREDENTIAL",
+        "CREDENTIALS",
+        "APIKEY",
+        "AUTH",
+    }
+)
+_SECRET_VAR_PAIRS = frozenset({("API", "KEY"), ("ACCESS", "KEY"), ("PRIVATE", "KEY")})
+_VAR_REF = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+_PRINTENV_ARGS = re.compile(r"\bprintenv\b([^;&|\n]*)")
+
+
+def _secret_var_name(name: str) -> bool:
+    parts = [p for p in name.upper().split("_") if p]
+    if any(p in _SECRET_VAR_SEGMENTS for p in parts):
+        return True
+    return any(pair in _SECRET_VAR_PAIRS for pair in zip(parts, parts[1:], strict=False))
+
+
+def command_exposes_secret_env(command: str) -> bool:
+    """True if a shell command expands or prints a secret-looking variable."""
+    names = _VAR_REF.findall(command or "")
+    for args in _PRINTENV_ARGS.findall(command or ""):
+        names.extend(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", args))
+    return any(_secret_var_name(n) for n in names)
+
+
 def input_names_secret(
     tool_name: str, input_data: dict[str, Any], extra_substrings: list[str] | None = None
 ) -> bool:
@@ -192,7 +230,8 @@ def input_names_secret(
     if tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
         return False
     if tool_name == "Bash":
-        return text_names_secret(str(input_data.get("command", "")), extra_substrings)
+        command = str(input_data.get("command", ""))
+        return text_names_secret(command, extra_substrings) or command_exposes_secret_env(command)
     keys = list(_PATH_KEYS)
     if tool_name != "Grep":
         keys.append("pattern")
@@ -290,8 +329,10 @@ class SafeOperationDetector:
         # find removed from auto-approve — dangerous variants (find -exec) fall through to Tier 3
         re.compile(r"^tree\s+", re.IGNORECASE),
         re.compile(r"^ps\s+", re.IGNORECASE),
-        re.compile(r"^env$", re.IGNORECASE),
-        re.compile(r"^printenv", re.IGNORECASE),
+        # Bare `env` / `printenv` dump every variable, secrets included: Tier 3.
+        # Named variables are fine unless the name looks secret (see
+        # _SECRET_VAR_NAME, checked before any allow rule).
+        re.compile(r"^printenv(\s+[A-Za-z_][A-Za-z0-9_]*)+\s*$", re.IGNORECASE),
         re.compile(r"^which\s+", re.IGNORECASE),
         re.compile(r"^whereis\s+", re.IGNORECASE),
         re.compile(r"^file\s+", re.IGNORECASE),
@@ -351,7 +392,8 @@ class SafeOperationDetector:
         re.compile(r"^\[\s+", re.IGNORECASE),  # [ -d /tmp ] but not [[ expressions
         re.compile(r"^type\s+", re.IGNORECASE),
         re.compile(r"^command\s+-v\s+", re.IGNORECASE),
-        re.compile(r"^export\s+", re.IGNORECASE),
+        # `export -p` prints every exported variable: Tier 3.
+        re.compile(r"^export\s+(?!-p\b)", re.IGNORECASE),
         # macOS utilities
         re.compile(r"^say\s+", re.IGNORECASE),
         re.compile(r"^open\s+", re.IGNORECASE),

@@ -24,6 +24,29 @@ _ARGS = r"[^;&|\n]*?"
 _BRANCH_END = r"""(?=$|[\s;&|)"'])"""
 _PROTECTED_BRANCH = r"""[\s:+"'](?:refs/heads/)?(?:main|master)""" + _BRANCH_END
 
+# --- Inline interpreter code ------------------------------------------------
+# The code argument of `python -c` / `perl -e` and nothing after it: a
+# double-quoted string (backslash escapes, may span lines), a single-quoted
+# string, or an unquoted word (backslash escapes, stops at whitespace or a
+# shell separator). The keyword must occur inside that argument, so a later
+# `; echo removed` is not mistaken for the code.
+_INLINE_DESTRUCTIVE = r"(?:rmtree|unlink|remove)"
+
+
+def _inline_code_rule(interpreter: str, flag: str) -> re.Pattern[str]:
+    # Other options (and their values, e.g. `-W ignore`) before the code flag,
+    # within the same shell command.
+    opts = r"(?:\s+[^\s;&|]+)*?"
+    code = (
+        r"(?:"
+        r'"(?:[^"\\]|\\.)*?' + _INLINE_DESTRUCTIVE + r"|"
+        r"'[^']*?" + _INLINE_DESTRUCTIVE + r"|"
+        r"(?:[^\s;&|'\"\\]|\\.)*?" + _INLINE_DESTRUCTIVE + r")"
+    )
+    return re.compile(
+        interpreter + opts + r"\s+-" + flag + r"\s*" + code, re.IGNORECASE | re.DOTALL
+    )
+
 
 class DangerousPatternDetector:
     """Detects dangerous operations that should always be denied."""
@@ -44,10 +67,9 @@ class DangerousPatternDetector:
         re.compile(r"mkfs\.", re.IGNORECASE),  # Linux format filesystem
         re.compile(r"find\s+.*-delete", re.IGNORECASE),  # find -delete
         re.compile(r"find\s+.*-exec\s+rm", re.IGNORECASE),  # find -exec rm
-        re.compile(r"python\d*(?:\.\d+)?\s+-c\s+.*(?:rmtree|unlink|remove)", re.IGNORECASE),
-        re.compile(
-            r"perl\s+-e\s+.*(?:rmtree|unlink|remove)", re.IGNORECASE
-        ),  # perl destructive ops
+        # python -c / perl -e whose code argument removes files (see _inline_code_rule)
+        _inline_code_rule(r"\bpython\d*(?:\.\d+)?", "c"),
+        _inline_code_rule(r"\bperl", "e"),
         re.compile(
             r"xargs\s+(?:-\S+\s+)*rm\b", re.IGNORECASE
         ),  # xargs rm (only flag-shaped -tokens before rm, handles -I{} -J% forms)
