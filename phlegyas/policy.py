@@ -21,6 +21,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from phlegyas.tool_alias import ToolAlias, parse_aliases
+
 POLICY_PATH = Path("/Library/Application Support/Phlegyas/policy.json")
 REQUIRED_UID = 0  # root
 
@@ -50,6 +52,7 @@ class Policy:
     remote_ceiling: str = "moderate_risk"
     supervisor_timeout_seconds: int = 60
     human_timeout_seconds: int = 120
+    tool_aliases: tuple[ToolAlias, ...] = ()
     protected: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -74,6 +77,7 @@ class ResolvedPolicy:
     noninteractive: bool
     protected: bool
     notes: tuple[str, ...]
+    tool_aliases: tuple[ToolAlias, ...] = ()
 
     @property
     def blocking(self) -> bool:
@@ -114,6 +118,7 @@ _VALIDATORS = {
     "remote_ceiling": lambda v: v in CATEGORIES,
     "supervisor_timeout_seconds": _positive_int,
     "human_timeout_seconds": _positive_int,
+    "tool_aliases": lambda v: parse_aliases(v) is not None,
 }
 
 
@@ -150,6 +155,8 @@ def load_policy(path: Path = POLICY_PATH, *, required_uid: int = REQUIRED_UID) -
 
     if "queue_dir" in values:
         values["queue_dir"] = Path(values["queue_dir"]).expanduser()
+    if "tool_aliases" in values:
+        values["tool_aliases"] = parse_aliases(values["tool_aliases"])
     return DEFAULT_POLICY.replace(protected=True, notes=(), **values)
 
 
@@ -224,6 +231,8 @@ def resolve_policy(policy: Policy, env: Mapping[str, str]) -> ResolvedPolicy:
         noninteractive=noninteractive,
         protected=policy.protected,
         notes=tuple(notes),
+        # Never from env: an alias lets Tier 2 approve a tool.
+        tool_aliases=policy.tool_aliases,
     )
 
 

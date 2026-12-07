@@ -115,11 +115,21 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
     resolved = _resolve(env, policy)
     ctx = _session_context(env)
 
+    # Tool aliases (root-owned policy only) let the tiers judge an MCP shell or
+    # file tool's payload as Bash or Read. `clean` False: never auto-approve.
+    from phlegyas.tool_alias import normalize
+
+    judged_name, judged_input, clean = normalize(tool_name, input_data, resolved.tool_aliases)
+
     # Tier 1: must be evaluable. Only the protected policy may fail open.
+    # It sees both the original call and the aliased one.
     try:
         from phlegyas.tier1_dangerous import DangerousPatternDetector
 
-        is_dangerous, reason = DangerousPatternDetector().is_dangerous(tool_name, input_data)
+        detector = DangerousPatternDetector()
+        is_dangerous, reason = detector.is_dangerous(tool_name, input_data)
+        if not is_dangerous and judged_name != tool_name:
+            is_dangerous, reason = detector.is_dangerous(judged_name, judged_input)
     except Exception as exc:  # noqa: BLE001
         if resolved.fail_open:
             return PROCEED
@@ -133,9 +143,11 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
     try:
         from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
 
-        is_safe, _category = SafeOperationDetector(user_store=SafePatternStore()).is_safe(
-            tool_name, input_data
-        )
+        is_safe = False
+        if clean:
+            is_safe, _category = SafeOperationDetector(user_store=SafePatternStore()).is_safe(
+                judged_name, judged_input
+            )
     except Exception:  # noqa: BLE001
         is_safe = False
 
@@ -147,7 +159,11 @@ def _judge(raw: str, env: Mapping[str, str], policy: Policy | None) -> int:
     try:
         from phlegyas import tier2_5_trust
 
-        is_trusted, _why = tier2_5_trust.load_trust_store().is_trusted(tool_name, input_data)
+        is_trusted = False
+        if clean:
+            is_trusted, _why = tier2_5_trust.load_trust_store().is_trusted(
+                judged_name, judged_input
+            )
     except Exception:  # noqa: BLE001
         is_trusted = False
 
