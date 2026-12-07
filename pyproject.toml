@@ -1,18 +1,23 @@
 [project]
 name = "phlegyas"
-dynamic = ["version"]
+# Static so the release build can stamp it: Oui-DELIVER's build-python-dist-uv runs
+# `uv version <tag-derived version>`, which refuses dynamic versions. The git tag is the
+# real source of truth for published builds; this value is the last release, and
+# scripts/release-runtime.sh reads it to name the guard runtime.
+version = "0.3.0"
 description = "Three-tier intelligent permission gate for AI agents — the ferryman at the gate"
 authors = [
     {name = "Christopher J. Anderson"}
 ]
-license = {text = "MIT"}
+# PEP 639 expression, so the licence scan and PyPI classify the package correctly.
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 keywords = ["mcp", "claude", "permission", "approval", "ai-agent", "security"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -29,9 +34,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/innago-property-management/phlegyas"
-Repository = "https://github.com/innago-property-management/phlegyas"
-Issues = "https://github.com/innago-property-management/phlegyas/issues"
+Homepage = "https://github.com/stand-sure-org/phlegyas"
+Repository = "https://github.com/stand-sure-org/phlegyas"
+Issues = "https://github.com/stand-sure-org/phlegyas/issues"
 
 [project.optional-dependencies]
 slack = [
@@ -45,6 +50,18 @@ dev = [
     "ruff>=0.17",
 ]
 
+# PEP 735 group for uv. Oui-DELIVER's build and merge-checks run `uv sync --group dev`.
+# Keep in step with the `dev` extra above, which stays for `pip install -e ".[dev]"`.
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "pytest-mock>=3.17",
+    "black>=26.10",
+    "ruff>=0.17",
+    "pip-audit>=2.9",  # merge-checks runs `uv run pip-audit`
+]
+
 [project.scripts]
 phlegyas = "phlegyas.approver_mcp:run"
 phlegyas-trust = "phlegyas.trust_cli:main"
@@ -53,11 +70,13 @@ phlegyas-trust = "phlegyas.trust_cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.hatch.version]
-path = "phlegyas/__init__.py"
-
 [tool.hatch.build.targets.wheel]
 packages = ["phlegyas"]
+
+# The sdist is what PyPI publishes as source. By default hatchling takes every file git
+# tracks, which would ship agent and tool config (.claude, .serena, .dex, fnox.toml).
+[tool.hatch.build.targets.sdist]
+include = ["/phlegyas", "/tests", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

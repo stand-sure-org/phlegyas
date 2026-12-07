@@ -1,4 +1,7 @@
+# Opens a PR for any branch pushed without one. Calls the shared implementation in
+# stand-sure-org's Oui-DELIVER. `wip:` or `draft:` on the head commit opens it as a draft.
 name: auto-pr
+
 on:
   push:
     branches-ignore:
@@ -6,11 +9,18 @@ on:
     tags-ignore:
       - "*"
 
+# Declared rather than inherited: the PR is opened through a purpose-scoped secret, so a
+# change to the repo's default token permissions cannot widen what this workflow may do.
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   pull_request:
     if: github.ref != 'refs/heads/main'
-    uses: innago-property-management/Oui-DELIVER/.github/workflows/auto-pr.yml@main
+    uses: stand-sure-org/Oui-DELIVER/.github/workflows/auto-pr.yml@main
     secrets:
+      # contents:read + pull-requests:write. Required.
       token: ${{ secrets.SEMVER_TOKEN_NO_EXPIRATION }}
+      # Optional GitHub App PEM for a bot identity (uses the AUTO_PR_CLIENT_ID org variable).
       auto_pr_private_key: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
-

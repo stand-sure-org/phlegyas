@@ -1,0 +1,62 @@
+# Builds phlegyas's sdist and wheel (running the test suite first) on every PR and main
+# push, and publishes them to PyPI when a release tag (major.minor.patch, e.g. 0.4.0) is
+# pushed. The version comes from the tag via Oui-DELIVER's semver.yml and is stamped into
+# pyproject.toml at build time.
+#
+# The build is shared (Oui-DELIVER's build-python-dist-uv.yml). The publish job has to
+# stay in this file: PyPI Trusted Publishing matches the OIDC token against this repo's
+# own workflow filename and environment, and refuses a reusable workflow as publisher.
+#
+# PyPI trusted publisher (set once on pypi.org, on the phlegyas project):
+#   owner: stand-sure-org   repository: phlegyas   workflow: build-publish.yml   environment: pypi
+# No API token is stored anywhere; the upload also gets PEP 740 attestations.
+name: build-publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-publish-${{ github.ref }}
+  # Never cancel a release mid-upload; superseded branch builds can go.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: stand-sure-org/Oui-DELIVER/.github/workflows/build-python-dist-uv.yml@main
+    permissions:
+      contents: read
+    with:
+      python_version: "3.12"
+      # The suite needs no API key or network (1210 tests, ~25s), so the release build
+      # gates on it. ci.yml covers the other supported Pythons.
+      run_tests: true
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/phlegyas/${{ needs.build.outputs.version }}/
+    permissions:
+      # The only permission the upload needs: an OIDC token PyPI exchanges for a
+      # short-lived upload token.
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
