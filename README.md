@@ -320,6 +320,28 @@ Level 3: AI evaluation
 | `ENABLE_APPROVAL_CACHE` | `true` | Enable caching of Level 3 decisions |
 | `PENDING_TTL_SECONDS` | `1800` | TTL for pending human approvals |
 
+## Agent Skills
+
+`skills/` holds four Agent Skills (a folder per skill with a `SKILL.md`, in the open Agent Skills format) that teach a coding agent to set up and look after phlegyas:
+
+| Skill | Use it for |
+|-------|------------|
+| `phlegyas-setup` | First install on macOS: pinned runtime, `policy.json`, managed settings, optional trust store and agy hook, verification |
+| `phlegyas-upgrade` | Moving to a new release (or rolling back): CHANGELOG upgrade notes, rebuilding the runtime from the tag, self-tests |
+| `phlegyas-trust` | Pinning, verifying, re-pinning and revoking scripts in the Tier 2.5 trust store |
+| `phlegyas-triage` | "Why was this blocked?" and "why am I being prompted?": find the tier and rule, then recommend one fix |
+
+In every skill the agent prepares, explains and verifies, and **a human runs every `sudo`, deploy and install step**. The skills never work around a Tier 1 block or weaken the guard.
+
+To install them for Claude Code, symlink or copy each folder into `~/.claude/skills/`:
+
+```bash
+mkdir -p ~/.claude/skills
+for s in skills/phlegyas-*; do ln -s "$PWD/$s" ~/.claude/skills/; done
+```
+
+Other tools that read the Agent Skills format may pick them up from `~/.agents/skills/` (for example agy); this is unverified.
+
 ## Testing
 
 ```bash

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Agent Skills** in `skills/`: `phlegyas-setup`, `phlegyas-upgrade`, `phlegyas-trust` and `phlegyas-triage`, for setting up and managing phlegyas with a coding agent. In each one the agent prepares and verifies, and a human runs every `sudo`, deploy and install step. `tests/test_skills.py` checks their frontmatter, the repo paths they reference and those rules.
+
 ## [0.5.0] - 2026-12-07
 
 Adds a guard for agy (Antigravity CLI), which until now had no phlegyas protection, and tightens Tier 2 around environment secrets. **Behaviour change:** bare `env`, `printenv` and `export -p` are no longer auto-approved; see Security.
