@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Tier 2 no longer auto-approves commands that print environment secrets.**
+  - Bare `env`, bare `printenv` and `export -p` now go to Tier 3.
+  - So does any shell command that expands or `printenv`s a variable whose name looks secret: a `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`, `AUTH` or `APIKEY` segment, or `API_KEY`, `ACCESS_KEY` or `PRIVATE_KEY`.
+  - Names are matched on whole `_`-separated segments, so `TOKENIZER_DIR` and `KEYBOARD_LAYOUT` are unaffected.
+  - `printenv HOME` and `echo $PATH` are still approved.
+
+### Fixed
+
+- **Tier 1's `python -c` and `perl -e` rules only look at the code argument.** Before, the rule matched `rmtree`, `unlink` or `remove` anywhere later on the line, so `python -c 'print(1)'; echo "worktree removed"` was denied. The rules also see options with values before the flag now, such as `python3 -W ignore -c …`, which the old rule missed.
+
 ## [0.4.0] - 2026-12-07
 
 The first release published from stand-sure-org. It adds a pinned, fail-closed PreToolUse guard, a root-owned policy file and signed approval decisions, and it changes several defaults. Read **Breaking changes** and **Upgrading from 0.3.0** before installing over 0.3.0.

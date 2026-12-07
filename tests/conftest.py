@@ -255,7 +255,6 @@ def safe_info_commands() -> list[str]:
         "grep 'error' logs.txt",
         "tree src/",
         "ps aux",
-        "env",
         "printenv PATH",
         "which python",
         "whereis node",
