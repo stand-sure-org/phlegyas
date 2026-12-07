@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Tier 2 no longer auto-approves access to credential files.** A Read, Grep, Glob, Edit, Write or shell command that names a credential location now falls through to Tier 3 instead of being approved as read-only. Covered: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/{gh,fnox,sops}`, `~/.kube/config`, `~/.docker/config.json`, keychains, `.env*` (not `.example`/`.sample`/`.template`/`.dist`), `.netrc`/`.npmrc`/`.pypirc`/`.git-credentials`/`.pgpass`, private keys, and `*auth*`/`*token*`/`*secret*`/`*credential*` config files. Previously any Read was approved whatever its path, and the sensitive-file list only gated writes.
+- User `sensitive_files` in `safe-patterns.json` now also gate reads, searches and shell commands.
+
 ## [0.3.0] - 2026-03-27
 
 ### Added

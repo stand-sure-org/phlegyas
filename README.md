@@ -37,7 +37,7 @@ Phlegyas works as a Claude Code [pre-tool-use hook](https://docs.anthropic.com/e
 | Level | Name | What happens | Speed | Cost |
 |-------|------|-------------|-------|------|
 | **1** | Dangerous patterns | Instant deny via regex -- destructive ops, production targets, credential exposure | <1ms | $0 |
-| **2** | Safe patterns | Instant allow via regex -- read-only tools, test runners, linters, builds | <1ms | $0 |
+| **2** | Safe patterns | Instant allow via regex -- read-only tools, test runners, linters, builds (never for credential files) | <1ms | $0 |
 | **2.5** | Hash-based trust (TOFU) | First call to a new script needs approval; SHA-256 hash stored so future identical calls auto-approve | <1ms | $0 |
 | **3** | AI evaluation | Claude (Haiku by default) judges ambiguous cases against project context and confidence thresholds | 200-500ms | ~$0.001 |
 | **3+** | Human escalation | When AI confidence is low, the decision is parked for a human via Slack, macOS notification, or file queue | async | $0 |
