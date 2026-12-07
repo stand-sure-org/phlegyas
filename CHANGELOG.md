@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Unattended sessions (cron, `claude -p`) could not load any deferred tool. Under the default policy, non-interactive sessions run in blocking mode, and `ToolSearch` was not a Tier 2 read-only tool. So it waited for a human approval that never came and was denied, which blocked every tool behind it. `ToolSearch` only loads tool schemas and runs nothing, so it is now auto-approved.
+- The Tier 1 pipe-to-shell rules for `printf`, `echo -e` and `base64 -d` took any command starting with `sh`, `bash` or `zsh` for a shell, so they blocked harmless pipes such as `| shasum`, `| shellcheck` or `| shfmt`. The shell name must now be a whole word.
+
+### Security
+
+- Those same rules missed a shell named by path, such as `| /bin/sh` or `| /opt/homebrew/bin/bash`. They now catch it.
 
 ## [0.5.0] - 2026-12-07
 

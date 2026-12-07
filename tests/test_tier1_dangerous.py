@@ -651,6 +651,40 @@ class TestCommandObfuscation:
         assert is_dangerous is True
         assert "obfuscation" in reason.lower()
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "printf '%s' \"$TOKEN\" | shasum -a 256",
+            "printf 'a\\n' | shellcheck -",
+            "echo -e 'x=1' | shfmt -d",
+            "base64 -d blob.txt | sha256sum",
+            "printf '%s' x | zshdb",
+            "printf '%s' x | bash-language-server --version",
+        ],
+    )
+    def test_pipe_to_command_starting_with_shell_name_not_blocked(self, detector, command):
+        """`| shasum`, `| shellcheck` and similar are not pipes into a shell."""
+        is_dangerous, reason = detector.is_dangerous("Bash", {"command": command})
+        assert is_dangerous is False, reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "printf '%s' 'rm -rf /' | /bin/sh",
+            r"echo -e '\x72\x6d' | /usr/local/bin/zsh",
+            "base64 -d payload | /opt/homebrew/bin/bash -s",
+            "printf 'rm -rf /'|sh",
+            "printf 'rm -rf /' | sh; echo done",
+            "(printf 'rm -rf /' | bash)",
+            "printf 'rm -rf /' | SH",
+        ],
+    )
+    def test_pipe_to_shell_by_path_or_with_args_blocked(self, detector, command):
+        """A shell named by path, given args, or followed by a separator is still caught."""
+        is_dangerous, reason = detector.is_dangerous("Bash", {"command": command})
+        assert is_dangerous is True
+        assert "obfuscation" in reason.lower()
+
     def test_printf_pipe_bash(self, detector):
         """Should catch printf piped to bash."""
         is_dangerous, reason = detector.is_dangerous(

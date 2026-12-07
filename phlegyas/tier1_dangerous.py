@@ -32,6 +32,11 @@ _PROTECTED_BRANCH = r"""[\s:+"'](?:refs/heads/)?(?:main|master)""" + _BRANCH_END
 # `; echo removed` is not mistaken for the code.
 _INLINE_DESTRUCTIVE = r"(?:rmtree|unlink|remove)"
 
+# A pipe into a shell: `| sh`, `|bash -s`, `| /bin/zsh`. The shell name must be
+# a whole word (optionally after a path), so `| shasum`, `| shellcheck`,
+# `| shfmt` or `| zshdb` are not mistaken for one.
+_PIPE_TO_SHELL = r"\|\s*(?:\S*/)?(?:bash|sh|zsh)(?=$|[\s;&|)])"
+
 
 def _inline_code_rule(interpreter: str, flag: str) -> re.Pattern[str]:
     # Other options (and their values, e.g. `-W ignore`) before the code flag,
@@ -79,9 +84,9 @@ class DangerousPatternDetector:
         re.compile(r"eval\s+\$\(", re.IGNORECASE),  # eval $(...)
         re.compile(r'eval\s+"\$\(', re.IGNORECASE),  # eval "$(..." — blocks all subshell evals
         re.compile(r"eval\s+'", re.IGNORECASE),  # eval '...'
-        re.compile(r"base64\s+(-d|--decode).*\|\s*(bash|sh|zsh)", re.IGNORECASE),
-        re.compile(r"echo\s+-e\s+.*\|\s*(bash|sh|zsh)", re.IGNORECASE),
-        re.compile(r"printf\s+.*\|\s*(bash|sh|zsh)", re.IGNORECASE),
+        re.compile(r"base64\s+(-d|--decode).*" + _PIPE_TO_SHELL, re.IGNORECASE),
+        re.compile(r"echo\s+-e\s+.*" + _PIPE_TO_SHELL, re.IGNORECASE),
+        re.compile(r"printf\s+.*" + _PIPE_TO_SHELL, re.IGNORECASE),
     ]
 
     DANGEROUS_INFRA_PATTERNS = [
