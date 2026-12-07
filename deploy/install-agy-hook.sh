@@ -16,6 +16,8 @@
 #   first). That hook is for Gemini CLI, which agy does not read.
 #
 # This is run by a human. An agent should not run it.
+#
+# Requires macOS: it preserves file modes with BSD `stat -f %Lp`.
 set -euo pipefail
 
 die() { echo "install-agy-hook: $*" >&2; exit 1; }
