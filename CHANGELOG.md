@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+Adds a guard for agy (Antigravity CLI), which until now had no phlegyas protection, and tightens Tier 2 around environment secrets. **Behaviour change:** bare `env`, `printenv` and `export -p` are no longer auto-approved; see Security.
+
+### Upgrading from 0.4.0
+
+- Rebuild the pinned runtime from the release tag: `scripts/release-runtime.sh 0.5.0`.
+- To guard agy, run `deploy/install-agy-hook.sh --dry-run`, then `deploy/install-agy-hook.sh`, and restart agy sessions. See "agy (Antigravity CLI)" in `deploy/README.md`.
+
 ### Added
 
 - **agy (Antigravity CLI) adapter** (`python -I -m phlegyas.agy_guard`): a `PreToolUse` hook for agy's `read_file`, `run_command`, `write_file` and `edit_file`.
@@ -169,6 +178,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.5.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.5.0
 [0.4.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.4.0
 [0.3.0]: https://github.com/innago-property-management/phlegyas/releases/tag/0.3.0
 [0.2.0]: https://github.com/innago-property-management/phlegyas/releases/tag/0.2.0
