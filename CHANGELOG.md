@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Those same rules missed a shell named by path, such as `| /bin/sh` or `| /opt/homebrew/bin/bash`. They now catch it.
 - MCP tools that run shell commands, such as openclaw's `exec`, got no Tier 1 check, because Tier 1 only reads `command` when the tool is `Bash`. In advisory mode, `rm -rf` sent through such a tool was allowed. Declare a tool alias (see Added) to cover them.
+- `scripts/release-runtime.sh` built any commit it was given, including a local, unpushed commit or tag. So code that had never been reviewed could become the guard. It now fetches `main` from the upstream URL into a private ref (it doesn't trust `origin`), and refuses commits that aren't on it. If the fetch fails, it also refuses. Override with `PHLEGYAS_RELEASE_REMOTE` and `PHLEGYAS_RELEASE_BRANCH` for forks.
 
 ## [0.5.0] - 2026-12-07
 

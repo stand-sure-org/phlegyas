@@ -191,7 +191,14 @@ class TestReleaseScriptArgs:
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+        [
+            "git",
+            *("-c", "user.name=t", "-c", "user.email=t@t"),
+            # Never sign in throwaway repos (the user's global config may sign
+            # with gitsign, which waits for a browser login).
+            *("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"),
+            *args,
+        ],
         capture_output=True,
         text=True,
         cwd=repo,
@@ -217,9 +224,13 @@ def scratch_repo(tmp_path) -> Path:
     return repo
 
 
-def _release_in(repo: Path, ref: str, home: Path) -> subprocess.CompletedProcess:
+def _release_in(repo: Path, ref: str, home: Path, **extra: str) -> subprocess.CompletedProcess:
     env = _env(home)
     env["PATH"] = os.environ.get("PATH", env["PATH"])
+    # The scratch repo is its own release remote unless a test says otherwise.
+    env["PHLEGYAS_RELEASE_REMOTE"] = str(repo)
+    env["PHLEGYAS_RELEASE_BRANCH"] = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    env.update(extra)
     return subprocess.run(
         ["/bin/bash", str(repo / "scripts" / "release-runtime.sh"), ref],
         capture_output=True,
@@ -228,6 +239,90 @@ def _release_in(repo: Path, ref: str, home: Path) -> subprocess.CompletedProcess
         cwd=repo,
         timeout=900,
     )
+
+
+class TestReleaseRefMustBeOnReleaseBranch:
+    """Only commits already on the release branch of the release remote can be built.
+
+    Any process running as the user can commit (or tag) locally, or repoint
+    `origin`; neither may turn unreviewed code into the guard.
+    """
+
+    @pytest.fixture
+    def remote_and_clone(self, tmp_path, scratch_repo):
+        branch = _git(scratch_repo, "rev-parse", "--abbrev-ref", "HEAD")
+        remote = tmp_path / "remote.git"
+        _git(tmp_path, "clone", "-q", "--bare", str(scratch_repo), str(remote))
+        return remote, branch
+
+    def _home(self, tmp_path) -> Path:
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        return home
+
+    def test_local_only_commit_is_refused(self, tmp_path, scratch_repo, remote_and_clone):
+        remote, branch = remote_and_clone
+        _git(scratch_repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "unreviewed")
+        home = self._home(tmp_path)
+        proc = _release_in(
+            scratch_repo,
+            "HEAD",
+            home,
+            PHLEGYAS_RELEASE_REMOTE=str(remote),
+            PHLEGYAS_RELEASE_BRANCH=branch,
+        )
+        assert proc.returncode != 0
+        assert "not on" in proc.stderr
+        assert not (home / RUNTIME_REL).exists()
+
+    def test_local_tag_on_unreviewed_commit_is_refused(
+        self, tmp_path, scratch_repo, remote_and_clone
+    ):
+        remote, branch = remote_and_clone
+        _git(scratch_repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "unreviewed")
+        _git(scratch_repo, "tag", "-a", "9.9.9", "-m", "9.9.9")
+        home = self._home(tmp_path)
+        proc = _release_in(
+            scratch_repo,
+            "9.9.9",
+            home,
+            PHLEGYAS_RELEASE_REMOTE=str(remote),
+            PHLEGYAS_RELEASE_BRANCH=branch,
+        )
+        assert proc.returncode != 0
+        assert not (home / RUNTIME_REL).exists()
+
+    def test_repointed_origin_does_not_help(self, tmp_path, scratch_repo, remote_and_clone):
+        """The check fetches the configured URL, not whatever `origin` points at."""
+        remote, branch = remote_and_clone
+        _git(scratch_repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "unreviewed")
+        _git(scratch_repo, "remote", "add", "origin", str(scratch_repo))
+        home = self._home(tmp_path)
+        proc = _release_in(
+            scratch_repo,
+            "HEAD",
+            home,
+            PHLEGYAS_RELEASE_REMOTE=str(remote),
+            PHLEGYAS_RELEASE_BRANCH=branch,
+        )
+        assert proc.returncode != 0
+        assert not (home / RUNTIME_REL).exists()
+
+    def test_unreachable_remote_fails_closed(self, tmp_path, scratch_repo):
+        home = self._home(tmp_path)
+        proc = _release_in(
+            scratch_repo,
+            "HEAD",
+            home,
+            PHLEGYAS_RELEASE_REMOTE=str(tmp_path / "no-such-remote.git"),
+        )
+        assert proc.returncode != 0
+        assert "cannot fetch" in proc.stderr
+        assert not (home / RUNTIME_REL).exists()
+
+    def test_default_remote_is_the_upstream_repo(self):
+        text = RELEASE.read_text()
+        assert "https://github.com/stand-sure-org/phlegyas.git" in text
 
 
 @pytest.mark.integration
