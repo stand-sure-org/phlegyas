@@ -178,13 +178,40 @@ def main(
     tool call anyway.)
     """
     out = stdout if stdout is not None else sys.stdout
+    env = os.environ if env is None else env
+    raw = ""
     try:
         raw = (stdin if stdin is not None else sys.stdin).read()
-        result = decide(raw, os.environ if env is None else env, policy)
+        result = decide(raw, env, policy)
     except BaseException as exc:  # noqa: BLE001
         result = _decision(DENY, f"adapter error ({type(exc).__name__}); failing closed")
     _emit(out, result)
+    _record(env, raw, result)
     return 0
+
+
+def _record(env: Mapping[str, str], raw: str, result: Mapping[str, str]) -> None:
+    """Append the decision to the user's decision log. Never raises."""
+    try:
+        from phlegyas import audit_log
+
+        try:
+            name, args = _parse(raw)
+        except Exception:  # noqa: BLE001
+            name, args = None, None
+        mapped = to_phlegyas(name, args) if name else None
+        audit_log.record_decision(
+            env,
+            hook="agy",
+            decision=result.get("decision", ""),
+            tier="agy",
+            tool=name,
+            input_data=args,
+            reason=result.get("reason"),
+            judged_as=mapped[0] if mapped else None,
+        )
+    except BaseException:  # noqa: BLE001 - logging must never change a decision
+        pass
 
 
 _SELF_TEST_CASES = (

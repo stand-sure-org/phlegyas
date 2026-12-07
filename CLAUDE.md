@@ -597,6 +597,7 @@ phlegyas/
   file_queue.py            # File-based pending approval queue (~/.claude/pending-approvals/)
   notifiers.py             # macOS system notifications via osascript
   sanitize.py              # Credential masking for audit logs
+  audit_log.py             # Guard decision log (~/Library/Logs/phlegyas/guard.jsonl); never raises
   supervisor_policy.py     # Supervisor delegation policy enforcement
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
