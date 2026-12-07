@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   review:
-    uses: innago-property-management/Oui-DELIVER/.github/workflows/claude-code-review.yml@main
+    uses: stand-sure-org/Oui-DELIVER/.github/workflows/claude-code-review.yml@main
     with:
       allow_approve: true
       additional_context: |

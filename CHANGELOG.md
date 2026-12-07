@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **CI moved to stand-sure-org's Oui-DELIVER:** builds and merge-checks use the shared uv workflows (`build-python-dist-uv`, `merge-checks-python-uv`); auto-pr, stale-run cancellation and Claude review point at stand-sure-org instead of innago-property-management
+- **PyPI publishing from stand-sure-org:** `build-publish.yml` replaces `publish.yml`; the version comes from the release tag and is stamped into `pyproject.toml` at build time
+- **Static version in `pyproject.toml`** (was dynamic from `phlegyas/__init__.py`); `__version__` now comes from package metadata, and `scripts/release-runtime.sh` reads `pyproject.toml` (falling back to the old `__init__.py` literal for older commits)
+- **Packaging metadata:** PEP 639 licence expression, project URLs point at stand-sure-org, and the sdist is limited to the package, tests and docs
+- Dependencies locked in `uv.lock`; dev tools also declared as a PEP 735 `dev` group (the `.[dev]` extra remains for pip)
+
+### Removed
+
+- `requirements-ci.txt` (only fed the old pip-based merge-checks)
+
 ## [0.3.0] - 2026-03-27
 
 ### Added

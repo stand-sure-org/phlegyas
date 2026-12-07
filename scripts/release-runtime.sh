@@ -31,9 +31,15 @@ MARKER=".phlegyas-release-ok"
 
 SHA=$(git -C "$REPO" rev-parse --verify --quiet "${REF}^{commit}") || die "unknown ref: $REF"
 SHORT=$(git -C "$REPO" rev-parse --short=8 "$SHA")
-VERSION=$(git -C "$REPO" show "$SHA:phlegyas/__init__.py" \
-    | sed -n 's/^__version__ = "\(.*\)"$/\1/p' | head -n 1)
-[ -n "$VERSION" ] || die "cannot read __version__ at $SHORT"
+# The version is the static [project] version in pyproject.toml. Commits before the
+# move to Oui-DELIVER kept it as a literal __version__ in phlegyas/__init__.py instead.
+VERSION=$(git -C "$REPO" show "$SHA:pyproject.toml" \
+    | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+if [ -z "$VERSION" ]; then
+    VERSION=$(git -C "$REPO" show "$SHA:phlegyas/__init__.py" \
+        | sed -n 's/^__version__ = "\(.*\)"$/\1/p' | head -n 1)
+fi
+[ -n "$VERSION" ] || die "cannot read the version (pyproject.toml or __version__) at $SHORT"
 git -C "$REPO" cat-file -e "$SHA:phlegyas/guard.py" 2>/dev/null \
     || die "$SHORT has no phlegyas/guard.py; nothing to release"
 NAME="$VERSION-$SHORT"
