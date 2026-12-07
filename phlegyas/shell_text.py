@@ -213,18 +213,64 @@ def _blank_segment(words: list[list[str]], piped_out: bool) -> None:
                 words[idx][1] = '""'
 
 
+# Read-only search tools: their quoted arguments are patterns or queries, never
+# commands. Blanked only when every command in the pipeline is read-only, so a
+# pattern piped into something that can run it (`| sh`, `| awk '{system($0)}'`,
+# `| sed e`, `| xargs`) is still matched in full.
+_SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "jq", "logcli"})
+_READ_ONLY_FILTERS = _SEARCH_COMMANDS | frozenset(
+    {"sort", "uniq", "head", "tail", "wc", "cut", "column", "tr", "nl", "cat"}
+)
+# Options that make a search tool run a command (rg --pre, ag --pager).
+_SEARCH_EXEC_OPTION_RE = re.compile(r"^--(?:pre|pager)(?:=|$)")
+
+
+def _command_index(texts: list[str]) -> int | None:
+    k = 0
+    while k < len(texts) and re.match(r"^\w+=", texts[k]):
+        k += 1
+    return k if k < len(texts) else None
+
+
+def _blank_search_pipeline(pipeline: list[list[list[str]]]) -> None:
+    """Blank quoted patterns of search tools in an all-read-only pipeline, in place."""
+    commands = []
+    for words in pipeline:
+        texts = [w[1] for w in words]
+        k = _command_index(texts)
+        if k is None or texts[k] not in _READ_ONLY_FILTERS:
+            return
+        if any(_SEARCH_EXEC_OPTION_RE.match(t) for t in texts[k + 1 :]):
+            return
+        commands.append((words, texts, k))
+    for words, texts, k in commands:
+        if texts[k] not in _SEARCH_COMMANDS:
+            continue
+        for idx in range(k + 1, len(texts)):
+            if _inert_quoted(texts[idx]):
+                words[idx][1] = '""'
+
+
 def _strip_quoted_messages(text: str) -> str:
     tokens = [[kind, value] for kind, value in _tokenize(text)]
     segment: list[list[str]] = []
+    pipeline: list[list[list[str]]] = []
     for idx, (kind, value) in enumerate(tokens):
         if kind == "word":
             segment.append(tokens[idx])
         elif kind == "sep":
             prev_pipe = idx > 0 and tokens[idx - 1][1] == "|"
             next_pipe = idx + 1 < len(tokens) and tokens[idx + 1][1] == "|"
-            _blank_segment(segment, piped_out=value == "|" and not (prev_pipe or next_pipe))
+            single_pipe = value == "|" and not (prev_pipe or next_pipe)
+            _blank_segment(segment, piped_out=single_pipe)
+            pipeline.append(segment)
+            if not single_pipe:
+                _blank_search_pipeline(pipeline)
+                pipeline = []
             segment = []
     _blank_segment(segment, piped_out=False)
+    pipeline.append(segment)
+    _blank_search_pipeline(pipeline)
     return "".join(value for _, value in tokens)
 
 
@@ -240,7 +286,7 @@ _EXECUTOR_RE = re.compile(
         psql|mysql|sqlite3|mongosh|mongo|redis-cli|sqlcmd|
         make|just|npm|npx|pnpm|yarn|docker|kubectl|chmod
     )(?![\w.-])
-    | (?:^|[;&|(\s])\.\s+\S                          # dot-source: . ./x
+    | (?:^|[;&|(\s])\.\s+[^\s;&|)]                   # dot-source: . ./x (not `. |`)
     | (?:^|[;&|(`\n]|\$\()\s*(?:\w+=\S*\s+)*(?:\.{1,2}/|/|~/)  # ./x or /p/x run
     | \.git/hooks/ | \.(?:bash|zsh)rc\b | \.(?:bash_)?profile\b | \.envrc\b
     """,
