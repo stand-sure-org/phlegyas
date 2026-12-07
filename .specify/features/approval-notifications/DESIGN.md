@@ -2,7 +2,7 @@
 
 **Version:** 2.1 (User answers)
 **Date:** 2026-12-07
-**Changes:** 2.1: §11 Q1, Q3 and Q12 answered (DECISION D8–D10): Tier 3 labels hook-path requests; notifications go through home-notify, generalized; Team ID and App ID recorded. Sections that assume CLIP v2 or UNCLASSIFIED hook requests are superseded by those decisions until the next revision. 2.0: The substrate (v1.2 §2–§6) shipped in phlegyas 0.4.0. Those sections are condensed
+**Changes:** 2.1: §11 Q1, Q2, Q3 and Q12 answered (DECISION D8–D11): Tier 3 labels hook-path requests; notifications go through home-notify, generalized; Team ID and App ID recorded. Sections that assume CLIP v2 or UNCLASSIFIED hook requests are superseded by those decisions until the next revision. 2.0: The substrate (v1.2 §2–§6) shipped in phlegyas 0.4.0. Those sections are condensed
 into an as-built contract (§2) that points at the code and corrects the pending-record fields to
 what `file_queue.py` actually writes. New: the macOS app design: boundary and process model (§3),
 the app-to-guard contract traps (§4), keys and Touch ID (§5), supervisor delegation (§6), the
@@ -524,7 +524,7 @@ Each release gets a CHANGELOG entry and a runtime rebuild (`scripts/release-runt
    (c) run Tier 3 on the hook path (needs an API key);
    (d) raise `remote_ceiling` to `high_risk` and let grants cover UNCLASSIFIED explicitly.
    P4 (Telegram approve) and P3 (grants) depend on this answer.
-2. **Where does the Swift code live?** `apps/macos/` in this repo, or a separate
+2. **Decided 2026-12-07 (DECISION D11): a separate repo** (working name `stand-sure-org/phlegyas-app`), with the shared vectors published from phlegyas and a pinned phlegyas tag in the app's CI. Was: **Where does the Swift code live?** `apps/macos/` in this repo, or a separate
    `stand-sure-org/phlegyas-app` repo? This repo is public and on PyPI; the sdist already
    excludes everything except the package.
 3. **Partly decided 2026-12-07 (DECISION D10):** Team ID `WYDW5YU7D6`, certificate issued, App ID `com.standsure.phlegyas.*`. Still open: CI secrets location. Was: **Apple Developer Program:** which Team ID, and is a Developer ID Application certificate

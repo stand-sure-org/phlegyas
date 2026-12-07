@@ -1,8 +1,8 @@
 # DECISION.md: Approval Notifications & Signed Decisions
 
-**Version:** 1.2 (User answers, 2026-12-07)
+**Version:** 1.3 (User answers, 2026-12-07)
 **Date:** 2026-12-07
-**Changes:** Added D8 (Tier 3 risk labels on the hook path), D9 (notifications through
+**Changes:** 1.3: added D11 (Swift code in a separate repo). 1.2: added D8 (Tier 3 risk labels on the hook path), D9 (notifications through
 home-notify, generalized) and D10 (Apple identity: Team ID and bundle id). D9 settles the Hue
 conflict noted in 1.1. 1.1 added D7 (Developer ID + notarization, not the Mac App Store).
 **Status:** Substrate shipped in phlegyas 0.4.0 (2026-12-07). App spec in DESIGN v2.0, SPEC.md
@@ -111,6 +111,19 @@ This replaces DESIGN Q3's CLIP v2 decision of 2026-12-04.
   notifications) work under a wildcard App ID with a Developer ID profile, or need an explicit
   App ID. Spike A0 answers this.
 - Open: where the signing and notarization secrets live for CI.
+
+### D11: the Swift app lives in its own repo (answers DESIGN §11 Q2)
+
+Decided 2026-12-07: the app goes in a separate repo (working name `stand-sure-org/phlegyas-app`),
+not `apps/macos/` in phlegyas.
+
+- phlegyas stays a focused Python package: Python-only CI on Linux, PyPI releases on its own tags.
+- The app has its own tags, notarized cask releases, macOS runners and the Apple signing and
+  notarization secrets, kept out of the repo with the most contributors and workflows.
+- The Swift/Python contract stays tested: phlegyas publishes the shared test vectors (canonical
+  bytes, signed decisions) as the single source of truth, and the app's CI checks out a pinned
+  phlegyas tag and runs the Python verifier against Swift-signed decisions.
+- Cost accepted: a contract change needs a PR in each repo, and the app pins a phlegyas version.
 
 ## Business value
 
