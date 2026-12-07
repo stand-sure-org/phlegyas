@@ -109,6 +109,103 @@ class SafePatternStore:
                 self.sensitive_files.append(f)
 
 
+# ---------------------------------------------------------------------------
+# Credential locations. Anything that names one is never auto-approved by
+# Tier 2, whether it is a read, a search, an edit or a shell command; it falls
+# through to Tier 3 / ask instead. This is an allowlist exclusion, not a deny:
+# Tier 1 is unchanged.
+# ---------------------------------------------------------------------------
+
+# Matched against a whole path-like token (lower-cased, "~" kept as-is).
+_SECRET_PATH_PATTERNS = [
+    re.compile(p)
+    for p in (
+        r"(^|/)\.ssh(/|$)",
+        r"(^|/)\.aws(/|$)",
+        r"(^|/)\.gnupg(/|$)",
+        r"(^|/)\.password-store(/|$)",
+        r"(^|/)\.config/(gh|fnox|sops)(/|$)",
+        r"(^|/)\.kube/config$",
+        r"(^|/)\.docker/config\.json$",
+        r"(^|/)\.claude/\.credentials\.json$",
+        r"(^|/)library/keychains(/|$)",
+    )
+]
+
+# Matched against the last path component only.
+_SECRET_NAME_PATTERNS = [
+    re.compile(p)
+    for p in (
+        r"^\.env(\.(?!(example|sample|template|dist)$)[^/]+)?$",
+        r"^\.(netrc|git-credentials|npmrc|pypirc|pgpass)$",
+        r"^id_(rsa|dsa|ecdsa|ed25519)$",
+        r"\.(pem|key|p12|pfx|jks|keystore)$",
+        r"^(credentials|secrets?)$",
+        r"(^|[._-])(o?auth|tokens?|credentials?|secrets?)([._-][^/]*)?"
+        r"\.(json|ya?ml|toml|txt|ini|conf|cfg)$",
+    )
+]
+
+# Splits a shell command (or a path value) into path-like tokens.
+_TOKEN_SPLIT = re.compile(r"[\s'\"`=;|&<>()]+")
+
+# Input keys that hold paths, per tool family. Grep's "pattern" is a content
+# regex, so it is not a path; Glob's is.
+_PATH_KEYS = (
+    "file_path",
+    "absolute_path",
+    "notebook_path",
+    "path",
+    "paths",
+    "dir_path",
+    "pathInProject",
+    "glob",
+    "include",
+)
+
+# Tools whose inputs are URLs or queries, not local paths.
+_NON_PATH_TOOL_PREFIXES = ("Web", "mcp__firecrawl__")
+
+
+def _token_is_secret(token: str, extra_substrings: list[str]) -> bool:
+    t = token.strip().lower()
+    if not t:
+        return False
+    if any(p.search(t) for p in _SECRET_PATH_PATTERNS):
+        return True
+    name = t.rstrip("/").rsplit("/", 1)[-1]
+    if any(p.search(name) for p in _SECRET_NAME_PATTERNS):
+        return True
+    return any(s and s.lower() in t for s in extra_substrings)
+
+
+def text_names_secret(text: str, extra_substrings: list[str] | None = None) -> bool:
+    """True if any path-like token in ``text`` names a credential location."""
+    extra = extra_substrings or []
+    return any(_token_is_secret(tok, extra) for tok in _TOKEN_SPLIT.split(text or ""))
+
+
+def input_names_secret(
+    tool_name: str, input_data: dict[str, Any], extra_substrings: list[str] | None = None
+) -> bool:
+    """True if a tool call's path-bearing inputs name a credential location."""
+    if tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
+        return False
+    if tool_name == "Bash":
+        return text_names_secret(str(input_data.get("command", "")), extra_substrings)
+    keys = list(_PATH_KEYS)
+    if tool_name != "Grep":
+        keys.append("pattern")
+    values: list[str] = []
+    for key in keys:
+        v = input_data.get(key)
+        if isinstance(v, str):
+            values.append(v)
+        elif isinstance(v, list):
+            values.extend(x for x in v if isinstance(x, str))
+    return any(text_names_secret(v, extra_substrings) for v in values)
+
+
 class SafeOperationDetector:
     """Detects safe operations that can be auto-approved."""
 
@@ -355,6 +452,13 @@ class SafeOperationDetector:
             - is_safe: True if operation can be auto-approved
             - category: Description of safe category (or None if not safe)
         """
+
+        # Never auto-approve anything that names a credential location. User
+        # sensitive_files also apply here; the builtin write-only list (which
+        # includes lockfiles) does not.
+        user_sensitive = self._user_store.sensitive_files if self._user_store else []
+        if input_names_secret(tool_name, input_data or {}, user_sensitive):
+            return False, None
 
         # Check read-only tools (builtin + user-defined)
         if tool_name in self._merged_read_only_tools:

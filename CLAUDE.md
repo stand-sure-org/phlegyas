@@ -196,6 +196,7 @@ ruff check --fix phlegyas/ tests/
 2. **Tier 2: SafeOperationDetector** (phlegyas/tier2_safe.py:12)
    - Regex-based pattern matching for immediate approval
    - Checks: read-only tools, safe bash commands (git/test/lint/build/info), safe directories
+   - Never approves a call that names a credential location (`~/.ssh`, `~/.aws`, `.env`, token/auth/secret files, keys); those fall through to Tier 3
    - Returns: `(is_safe: bool, category: str | None)`
 
 3. **Tier 2.5: ScriptTrustStore** (phlegyas/tier2_5_trust.py)
@@ -357,7 +358,7 @@ phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install 
 - `safe_bash` — Extra bash command patterns to auto-approve; each entry needs `regex`, optional `category`, `description`, and `flags` (valid values: `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`, `ASCII`, `UNICODE`)
 - `safe_tools` — Additional MCP tool names to treat as read-only (always approved)
 - `safe_write_dirs` — Absolute or relative directory prefixes where Write operations are safe
-- `sensitive_files` — Filename patterns that block auto-approval for Write/Edit operations
+- `sensitive_files` — Filename substrings that block auto-approval for Write/Edit operations, and for reads, searches and shell commands that name them
 
 **Note:** Invalid regex patterns are skipped with a warning; unrecognised flag names are also skipped. A missing or malformed file is silently ignored (falls through to Tier 3).
 
