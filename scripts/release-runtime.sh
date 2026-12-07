@@ -45,6 +45,7 @@ git -C "$REPO" fetch --quiet --no-tags "$RELEASE_REMOTE" \
 git -C "$REPO" merge-base --is-ancestor "$SHA" "$RELEASE_REF" \
     || die "$SHORT is not on $RELEASE_BRANCH at $RELEASE_REMOTE (unreviewed or local-only); refusing to build"
 echo "verified: $SHORT is on $RELEASE_BRANCH at $RELEASE_REMOTE"
+
 # The version is the static [project] version in pyproject.toml. Commits before the
 # move to Oui-DELIVER kept it as a literal __version__ in phlegyas/__init__.py instead.
 VERSION=$(git -C "$REPO" show "$SHA:pyproject.toml" \
