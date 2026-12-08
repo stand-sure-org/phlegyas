@@ -100,9 +100,9 @@ Use the `phlegyas-trust` skill. The store lives next to the policy, with the sam
 
 ## 4. Install managed settings (root)
 
-`allowManagedHooksOnly: true` turns off **every** user, project, local, agent-frontmatter and non-forced plugin hook, for **every** event. Before drafting anything:
+`allowManagedHooksOnly: true` turns off **every** user, project, local, agent-frontmatter and non-forced plugin hook, for **every** event. It also turns off the user's `statusLine`, with no error. Before drafting anything:
 
-1. List the hooks in `~/.claude/settings.json`, project `.claude/settings*.json` and `~/.claude/plugins/cache/*/*/*/hooks/hooks.json`. Show the human the list.
+1. List the hooks in `~/.claude/settings.json`, project `.claude/settings*.json` and `~/.claude/plugins/cache/*/*/*/hooks/hooks.json`, plus any `statusLine` in `~/.claude/settings.json`. Show the human the list. To keep the status line, copy its `statusLine` block unchanged into the managed file.
 2. Mark the ones to move into managed settings. Never move a hook that rewrites tool input (`updatedInput`). Flag other guard hooks (push-to-main, git interceptors): they stop silently.
 3. Draft the merged file from `deploy/managed-settings.example.json` (plus the existing managed file, if any) at `/tmp/managed-settings.json`, and validate it. A broken managed file stops Claude Code from starting.
 
@@ -149,4 +149,4 @@ env -i HOME="$HOME" PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false "$R/python" -
 
 Expect `Blocked by phlegyas: ...` and `exit 2`. Never test by running a dangerous command for real.
 
-Report back what was installed, what was skipped, and which hooks `allowManagedHooksOnly` turned off.
+Report back what was installed, what was skipped, and which hooks `allowManagedHooksOnly` turned off, and whether the status line was kept.

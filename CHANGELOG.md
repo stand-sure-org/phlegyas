@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools that run shell commands, such as openclaw's `exec`, got no Tier 1 check, because Tier 1 only reads `command` when the tool is `Bash`. In advisory mode, `rm -rf` sent through such a tool was allowed. Declare a tool alias (see Added) to cover them.
 - `scripts/release-runtime.sh` built any commit it was given, including a local, unpushed commit or tag. So code that had never been reviewed could become the guard. It now fetches `main` from the upstream URL into a private ref (it doesn't trust `origin`), and refuses commits that aren't on it. If the fetch fails, it also refuses. Override with `PHLEGYAS_RELEASE_REMOTE` and `PHLEGYAS_RELEASE_BRANCH` for forks.
 
+### Documentation
+
+- The deploy README and the setup skill now say that `allowManagedHooksOnly` also turns off the `statusLine` in user settings, and that copying the block into the managed file brings it back.
+
 ## [0.5.0] - 2026-12-07
 
 Adds a guard for agy (Antigravity CLI), which until now had no phlegyas protection, and tightens Tier 2 around environment secrets. **Behaviour change:** bare `env`, `printenv` and `export -p` are no longer auto-approved; see Security.

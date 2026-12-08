@@ -263,6 +263,28 @@ class TestManagedSettings:
         assert list(_managed_hook()["settings"]["hooks"]) == ["PreToolUse"]
 
 
+def _section(text: str, start: str) -> str:
+    """From the line containing `start` to the next heading."""
+    tail = text[text.index(start) :]
+    nxt = tail.find("\n#", len(start))
+    return tail if nxt < 0 else tail[:nxt]
+
+
+@pytest.mark.parametrize(
+    ("doc", "start"),
+    [
+        (REPO_ROOT / "deploy" / "README.md", "### What `allowManagedHooksOnly` turns off"),
+        (REPO_ROOT / "skills" / "phlegyas-setup" / "SKILL.md", "## 4. Install managed settings"),
+    ],
+)
+def test_docs_say_managed_hooks_only_turns_off_the_status_line(doc, start):
+    """allowManagedHooksOnly also stops a user statusLine; the fix is a managed copy."""
+    section = _section(doc.read_text(), start)
+    assert "statusLine" in section
+    after = section.split("statusLine", 1)[1]
+    assert "copy" in after and "managed" in after
+
+
 # ---------------------------------------------------------------------------
 # release-runtime.sh: argument handling (fast) and a full build (opt-in)
 # ---------------------------------------------------------------------------
