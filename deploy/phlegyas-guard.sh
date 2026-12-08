@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/dash
 # phlegyas fail-closed launcher (DESIGN §4.3).
 #
 # Installed root-owned, next to the runtime installer:
@@ -13,6 +13,13 @@
 # Anything else exits 2, which Claude Code treats as a block, with a message
 # naming the reason. There is no fallback to a runtime in the user's home, and
 # no environment variable changes these paths.
+#
+# dash, not /bin/sh: /bin/sh is bash, which imports functions exported in the
+# environment (BASH_FUNC_name%%=...). One named `read` or `cd` could skip or
+# redirect the checks below. dash imports none, and starting it (a SIP-protected
+# binary) also drops DYLD_* variables before the runtime's python sees them.
+PATH=/usr/bin:/bin
+export PATH
 BASE="/Library/Application Support/Phlegyas"
 OWNER=root
 

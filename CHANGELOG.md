@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The guard launcher could be bypassed through the environment.** It ran under `/bin/sh`, which on macOS is bash, and bash imports functions exported in the environment. A function named `read` ended the launcher's ownership check before it started, so a runtime that wasn't root-owned would still run. Anything able to set Claude Code's environment, such as a line in `~/.bashrc`, could use this. The launcher and the managed hook command now use `/bin/dash`, which imports no functions. Reinstall `libexec/phlegyas-guard.sh` and update the hook command in `managed-settings.json` (see `deploy/README.md`). Found in review by agy.
+
 ## [0.6.0] - 2026-12-08
 
 ### Upgrading
