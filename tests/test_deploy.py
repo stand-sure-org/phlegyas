@@ -189,6 +189,52 @@ class TestReleaseScriptArgs:
         assert "--editable" not in text
 
 
+class TestReleaseUsesStandalonePython:
+    """Each release carries its own pinned CPython, not a venv on a shared interpreter."""
+
+    text = RELEASE.read_text()
+
+    def test_pins_a_standalone_cpython(self):
+        import re
+
+        assert re.search(r'^PY_VERSION="3\.13\.\d+"$', self.text, re.M)
+        assert "uv python install" in self.text
+        assert "--no-bin" in self.text
+
+    def test_no_venv_and_no_base_python_override(self):
+        assert "-m venv" not in self.text
+        assert "PHLEGYAS_BASE_PYTHON" not in self.text
+
+    def test_entry_point_is_unchanged(self):
+        assert "../python/bin/python3" in self.text
+
+    def test_trust_cli_is_in_bin_and_relocatable(self):
+        # The skills run "$R/phlegyas-trust" with R=<runtime>/current/bin. pip's
+        # console script has an absolute shebang, so the release ships a wrapper
+        # that finds python next to itself.
+        assert "bin/phlegyas-trust" in self.text
+        assert "-m phlegyas.trust_cli" in self.text
+
+    def test_precompiles_so_runs_write_no_bytecode(self):
+        assert "compileall" in self.text
+        assert "unchecked-hash" in self.text
+
+    def test_smoke_test_proves_the_interpreter_is_inside_the_release(self):
+        assert "base_prefix" in self.text
+
+    def test_manifest_is_created_and_verified(self):
+        assert "runtime-manifest.sh" in self.text
+        assert '"$MANIFEST_SH" create' in self.text
+        assert '"$MANIFEST_SH" verify' in self.text
+
+    def test_no_docs_mention_the_removed_override(self):
+        for path in [
+            REPO_ROOT / "deploy" / "README.md",
+            *sorted((REPO_ROOT / "skills").rglob("*.md")),
+        ]:
+            assert "PHLEGYAS_BASE_PYTHON" not in path.read_text(), path
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         [
@@ -369,8 +415,66 @@ class TestReleaseBuild:
             assert _launch(cmd, home, DANGEROUS).returncode == 2
             assert _launch(cmd, home, SAFE).returncode == 0
 
+        # The interpreter is the release's own standalone CPython, not a venv base.
+        release = current.resolve()
+        base = subprocess.run(
+            [str(current / "bin" / "python"), "-I", "-c", "import sys; print(sys.base_prefix)"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert Path(base).resolve().is_relative_to(release), base
+        assert not (release / "pyvenv.cfg").exists()
+
+        # Using the guard (the launches above) changed nothing in the release.
+        manifest = REPO_ROOT / "scripts" / "runtime-manifest.sh"
+        check = subprocess.run(
+            ["/bin/bash", str(manifest), "verify", str(release)], capture_output=True, text=True
+        )
+        assert check.returncode == 0, check.stderr
+
+        # A release is self-contained: a copy elsewhere still works (as the root
+        # installer will rely on) and still matches its manifest.
+        copy = tmp_path / "elsewhere" / release.name
+        shutil.copytree(release, copy, symlinks=True)
+        selftest = subprocess.run(
+            [str(copy / "bin" / "python"), "-I", "-m", "phlegyas.guard", "--self-test"],
+            capture_output=True,
+            text=True,
+        )
+        assert selftest.returncode == 0, selftest.stderr
+        check = subprocess.run(
+            ["/bin/bash", str(manifest), "verify", str(copy)], capture_output=True, text=True
+        )
+        assert check.returncode == 0, check.stderr
+        # The trust CLI in bin/ works from the copy too (skills run "$R/phlegyas-trust").
+        trust = subprocess.run(
+            [str(copy / "bin" / "phlegyas-trust"), "--help"], capture_output=True, text=True
+        )
+        assert trust.returncode == 0, trust.stderr
+        assert "phlegyas-trust" in trust.stdout
+
         # Re-releasing an existing build only re-tests and re-points (rollback path).
         back = _release_in(scratch_repo, "HEAD~1", home)
         assert back.returncode == 0, back.stderr
         assert "already built" in back.stdout
         assert os.readlink(current).endswith(_git(scratch_repo, "rev-parse", "--short=8", "HEAD~1"))
+
+    def test_tampered_release_is_refused_on_rollback(self, tmp_path, scratch_repo):
+        home = tmp_path / "home"
+        home.mkdir()
+        assert _release_in(scratch_repo, "HEAD~1", home).returncode == 0
+        assert _release_in(scratch_repo, "HEAD", home).returncode == 0
+        runtime = home / RUNTIME_REL
+        old = next(
+            p
+            for p in (runtime / "releases").iterdir()
+            if p.name.endswith(_git(scratch_repo, "rev-parse", "--short=8", "HEAD~1"))
+        )
+        guard_py = next(old.rglob("site-packages/phlegyas/guard.py"))
+        guard_py.write_text(guard_py.read_text() + "\n# tampered\n")
+        before = os.readlink(runtime / "current")
+        back = _release_in(scratch_repo, "HEAD~1", home)
+        assert back.returncode != 0
+        assert "manifest" in back.stderr
+        assert os.readlink(runtime / "current") == before

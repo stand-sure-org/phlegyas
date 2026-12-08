@@ -30,24 +30,34 @@ scripts/release-runtime.sh <git-ref>        # e.g. a release tag, or main
   local process can repoint) and refuses a commit that isn't an ancestor of it. A local-only
   commit or tag, meaning unreviewed code, is refused, and so is a failed fetch. Forks set
   `PHLEGYAS_RELEASE_REMOTE` and `PHLEGYAS_RELEASE_BRANCH`.
-- It builds from the **commit**, using `git archive`, never from the working tree. It does a
-  non-editable install into a fresh venv at
+- It builds from the **commit**, using `git archive`, never from the working tree, into
   `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`.
-- It smoke-tests the release before switching anything: the package imports from inside the
-  release, `python -I -m phlegyas.guard --self-test` passes, a dangerous sample exits 2 and a
-  safe sample exits 0.
+- Each release carries **its own CPython**, the version pinned as `PY_VERSION` in the script.
+  It is a python-build-standalone build that `uv python install` fetches and checksums, so
+  `uv` must be installed. phlegyas is installed into that interpreter, not a venv, at
+  `python/`, and `bin/python` points at it. Nothing in a release refers to anything outside
+  it.
+- Every module is precompiled (hash-based `.pyc`), so running the guard never writes into the
+  release.
+- It smoke-tests the release before switching anything:
+  - the package and the interpreter both live inside the release
+  - `python -I -m phlegyas.guard --self-test` passes
+  - a dangerous sample exits 2 and a safe sample exits 0
+- It writes a manifest of every file and symlink (`scripts/runtime-manifest.sh`):
+  `.phlegyas-manifest.sha256`, which is plain `shasum -a 256` output, and
+  `.phlegyas-symlinks`. It runs the smoke test again and checks the manifest still matches.
 - It then points `current` at the release with an atomic rename.
-- Set `PHLEGYAS_BASE_PYTHON` to choose the interpreter (3.11 or later).
 
 **Upgrading** means running the script again with a new ref. Editing or checking out the repo
 changes nothing live.
 
-**Rollback:** run `scripts/release-runtime.sh <previous-ref>`. An existing release is only
-re-tested and re-pointed, not rebuilt.
+**Rollback:** run `scripts/release-runtime.sh <previous-ref>`. An existing release is checked
+against its manifest, re-tested and re-pointed, not rebuilt. Releases built before manifests
+existed are rebuilt.
 
-**Python upgrades:** the venv links to its base interpreter. If that interpreter is removed or
-replaced (for example `brew upgrade python`), the launcher finds no runtime and **blocks every
-tool call** in every session. Re-run the release script after upgrading Python.
+**Python upgrades** (`brew upgrade python` and similar) no longer affect the guard, because a
+release doesn't use the system or Homebrew interpreter. To move to a newer CPython, bump
+`PY_VERSION` in a PR and release that commit.
 
 ## 2. Install the policy (root)
 
