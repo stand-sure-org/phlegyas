@@ -104,8 +104,14 @@ class TestInstall:
     def test_installed_launcher_entry_works(self, tmp_path, root):
         assert _install(_staged(tmp_path), root).returncode == 0
         py = root / "current" / "bin" / "python"
-        rc = subprocess.run([str(py), "-I", "-m", "phlegyas.guard"], input=DANGEROUS, text=True)
-        assert rc.returncode == 2
+        for payload, code in ((DANGEROUS, 2), (SAFE, 0)):
+            run = subprocess.run(
+                [str(py), "-I", "-m", "phlegyas.guard"],
+                input=payload,
+                text=True,
+                capture_output=True,
+            )
+            assert run.returncode == code, run.stderr
 
     def test_accepts_the_current_symlink_of_the_user_runtime(self, tmp_path, root):
         _staged(tmp_path)
@@ -214,6 +220,27 @@ class TestRefusals:
         self._assert_untouched(root, f"releases/{NAME}")
         assert not (root / "releases" / "0.5.1-12345678").exists()
 
+    def test_crashing_guard_shows_its_error(self, tmp_path, root):
+        """A guard that crashes on the dangerous sample must not hide why."""
+        crash = (
+            "#!/bin/sh\n"
+            'case "$*" in *--self-test*) exit 0 ;; esac\n'
+            "echo 'ModuleNotFoundError: boom-from-the-guard' >&2\n"
+            "exit 1\n"
+        )
+        proc = _install(_staged(tmp_path, python=crash), root)
+        assert proc.returncode != 0
+        assert "dangerous sample exited 1" in proc.stderr
+        assert "boom-from-the-guard" in proc.stderr
+
+    def test_failed_switch_leaves_no_temp_link(self, tmp_path, root):
+        """If the rename fails, the temporary `current.tmp.*` link is removed."""
+        (root / "current").mkdir(parents=True)
+        (root / "current" / "keep").write_text("x")
+        proc = _install(_staged(tmp_path), root)
+        assert proc.returncode != 0
+        assert not list(root.glob("current.tmp.*"))
+
     def test_tampered_installed_release_is_not_repointed(self, tmp_path, root):
         assert _install(_staged(tmp_path), root).returncode == 0
         assert _install(_staged(tmp_path, name="0.5.1-12345678"), root).returncode == 0
@@ -272,6 +299,10 @@ class TestScript:
     def test_strips_acls_and_never_follows_links_doing_it(self):
         assert 'chmod -R -N "$1"' in self.text
         assert '/usr/bin/xattr -crs "$1"' in self.text
+
+    def test_rollback_check_also_refuses_setuid_and_setgid(self):
+        """Root-only, so a text check: the re-check matches what lock_down strips."""
+        assert "-perm +6000" in self.text
 
     def test_switch_does_not_run_release_code_as_root(self):
         # The atomic rename uses the system perl, never the release's python.

@@ -112,13 +112,15 @@ unprivileged() {
 }
 
 smoke_test() {
-    local py="$1/bin/python" rc
+    local py="$1/bin/python" rc out
     unprivileged "$py" -I -m phlegyas.guard --self-test >/dev/null \
         || die "smoke: --self-test failed in $1"
     rc=0
-    printf '%s' '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
-        | (cd / && unprivileged "$py" -I -m phlegyas.guard) 2>/dev/null || rc=$?
-    [ "$rc" -eq 2 ] || die "smoke: dangerous sample exited $rc, expected 2"
+    # Blocking prints a message on stderr; keep it, and show it if the exit
+    # code is wrong (a crash would otherwise be reported only as a number).
+    out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
+        | (cd / && unprivileged "$py" -I -m phlegyas.guard) 2>&1) || rc=$?
+    [ "$rc" -eq 2 ] || die "smoke: dangerous sample exited $rc, expected 2: $out"
     rc=0
     printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' \
         | (cd / && unprivileged "$py" -I -m phlegyas.guard) || rc=$?
@@ -157,10 +159,24 @@ fi
 chmod -N "$ROOT" "$RELEASES"
 chmod 755 "$ROOT" "$RELEASES"
 
+# Remove whatever this run created if it stops early, including when killed
+# between creating the temporary `current` link and renaming it.
+INCOMING=
+TMPLINK=
+cleanup() {
+    if [ -n "$TMPLINK" ]; then
+        rm -f "$TMPLINK"
+    fi
+    if [ -n "$INCOMING" ]; then
+        rm -rf "$INCOMING"
+    fi
+}
+trap cleanup EXIT
+
 if [ -d "$DEST" ]; then
     echo "release $NAME is already installed; re-verifying it"
     if [ "$AS_ROOT" -eq 1 ]; then
-        odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print -quit)
+        odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w -o -perm +6000 \) ! -type l -print -quit)
         [ -z "$odd" ] || die "installed release $NAME has a file not locked down: $odd; not switching"
     fi
     ! has_acl "$DEST" || die "installed release $NAME has an access control list on a file; not switching"
@@ -168,7 +184,6 @@ if [ -d "$DEST" ]; then
     smoke_test "$DEST"
 else
     INCOMING=$(mktemp -d "$RELEASES/.incoming.XXXXXX")
-    trap 'rm -rf "$INCOMING"' EXIT
     chmod 755 "$INCOMING"
     /usr/bin/ditto --noacl --noextattr --noqtn "$SRC" "$INCOMING/$NAME"
     lock_down "$INCOMING/$NAME"
