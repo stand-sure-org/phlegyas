@@ -35,6 +35,12 @@ SAFE = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}}
 
 NAME = "0.5.0-abcdef12"
 
+# install-runtime.sh is macOS-only (ditto, BSD chmod -N and ls -le, the system
+# perl). On other systems (the Linux CI runners) only the text checks run.
+macos_only = pytest.mark.skipif(
+    sys.platform != "darwin", reason="install-runtime.sh runs only on macOS"
+)
+
 
 def _staged(tmp_path: Path, name: str = NAME, python: str | None = None) -> Path:
     """A minimal release: bin/python runs this test venv's interpreter."""
@@ -88,6 +94,7 @@ def _acl_lines(tree: Path) -> list[str]:
     return [line for line in out.splitlines() if re.match(r"^ *\d+: ", line)]
 
 
+@macos_only
 class TestInstall:
     def test_installs_and_switches_current(self, tmp_path, root):
         src = _staged(tmp_path)
@@ -181,6 +188,7 @@ class TestInstall:
         assert _current(root) == f"releases/{NAME}"
 
 
+@macos_only
 class TestRefusals:
     def _assert_untouched(self, root: Path, before: str | None):
         if before is None:
@@ -346,6 +354,7 @@ class TestRunsOnlyFromARootOwnedCopy:
         assert "check_root_owned" in text
         assert "libexec" in text
 
+    @macos_only
     def test_runs_from_a_libexec_style_copy(self, tmp_path, root):
         """The documented layout: both scripts side by side in one directory."""
         libexec = tmp_path / "libexec"
@@ -364,6 +373,7 @@ class TestRunsOnlyFromARootOwnedCopy:
         assert proc.returncode == 0, proc.stderr
         assert _current(root) == f"releases/{NAME}"
 
+    @macos_only
     def test_without_the_manifest_script_it_refuses(self, tmp_path, root):
         lonely = tmp_path / "lonely"
         lonely.mkdir()
@@ -379,6 +389,7 @@ class TestRunsOnlyFromARootOwnedCopy:
         assert proc.returncode != 0
         assert "runtime-manifest.sh" in proc.stderr
 
+    @macos_only
     def test_a_find_on_the_callers_path_is_ignored(self, tmp_path, root):
         trap = tmp_path / "evil-bin"
         trap.mkdir()
