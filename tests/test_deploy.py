@@ -287,6 +287,34 @@ def test_docs_say_managed_hooks_only_turns_off_the_status_line(doc, start):
     assert "copy" in after and "managed" in after
 
 
+MANAGED_COMMANDS_DIR = "/Library/Application Support/ClaudeCode/hooks"
+
+
+@pytest.mark.parametrize(
+    ("doc", "start"),
+    [
+        (REPO_ROOT / "deploy" / "README.md", "### Keep every managed command root-owned"),
+        (REPO_ROOT / "skills" / "phlegyas-setup" / "SKILL.md", "## 4. Install managed settings"),
+    ],
+)
+def test_docs_say_managed_commands_must_be_root_owned(doc, start):
+    """A managed hook or statusLine in a file the user can write reopens the hole.
+
+    It runs outside the guard, and a PreToolUse hook can rewrite tool input
+    (updatedInput) after the guard approved it, so each script, what it runs
+    and any config that can run commands must be root-owned.
+    """
+    section = _section(doc.read_text(), start)
+    for needle in (
+        "root-owned",
+        "statusLine",
+        "updatedInput",
+        MANAGED_COMMANDS_DIR,
+        "/opt/homebrew",
+    ):
+        assert needle in section, needle
+
+
 # ---------------------------------------------------------------------------
 # release-runtime.sh: argument handling (fast) and a full build (opt-in)
 # ---------------------------------------------------------------------------
