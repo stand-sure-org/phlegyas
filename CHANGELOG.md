@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Upgrading
 
 - **The guard now runs only from a root-owned runtime** in `/Library/Application Support/Phlegyas/runtime/`, and there is no fallback to the one in your home folder. Before installing the new managed settings, build a release, install `libexec` and the release with `sudo`, and test the new hook command from a plain terminal. Then back up the old `managed-settings.json` and install the new one. The steps are in `deploy/README.md`, "Moving an existing install to the root-owned runtime".
@@ -214,6 +216,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.6.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.0
 [0.5.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.5.0
 [0.4.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.4.0
 [0.3.0]: https://github.com/innago-property-management/phlegyas/releases/tag/0.3.0
