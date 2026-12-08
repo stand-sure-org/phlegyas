@@ -208,6 +208,13 @@ class TestReleaseUsesStandalonePython:
     def test_entry_point_is_unchanged(self):
         assert "../python/bin/python3" in self.text
 
+    def test_trust_cli_is_in_bin_and_relocatable(self):
+        # The skills run "$R/phlegyas-trust" with R=<runtime>/current/bin. pip's
+        # console script has an absolute shebang, so the release ships a wrapper
+        # that finds python next to itself.
+        assert "bin/phlegyas-trust" in self.text
+        assert "-m phlegyas.trust_cli" in self.text
+
     def test_precompiles_so_runs_write_no_bytecode(self):
         assert "compileall" in self.text
         assert "unchecked-hash" in self.text
@@ -440,6 +447,12 @@ class TestReleaseBuild:
             ["/bin/bash", str(manifest), "verify", str(copy)], capture_output=True, text=True
         )
         assert check.returncode == 0, check.stderr
+        # The trust CLI in bin/ works from the copy too (skills run "$R/phlegyas-trust").
+        trust = subprocess.run(
+            [str(copy / "bin" / "phlegyas-trust"), "--help"], capture_output=True, text=True
+        )
+        assert trust.returncode == 0, trust.stderr
+        assert "phlegyas-trust" in trust.stdout
 
         # Re-releasing an existing build only re-tests and re-points (rollback path).
         back = _release_in(scratch_repo, "HEAD~1", home)

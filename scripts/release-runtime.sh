@@ -129,6 +129,13 @@ else
     mkdir -p "$DEST/bin"
     cp -a "${PY_SRC[0]}" "$DEST/python"
     ln -s ../python/bin/python3 "$DEST/bin/python"
+    # pip's console scripts have an absolute shebang, which breaks if the release
+    # is copied. Ship the trust CLI as a wrapper that finds python next to itself.
+    cat > "$DEST/bin/phlegyas-trust" <<'EOF'
+#!/bin/sh
+exec "$(dirname "$0")/python" -I -m phlegyas.trust_cli "$@"
+EOF
+    chmod 755 "$DEST/bin/phlegyas-trust"
     # The standalone build marks itself EXTERNALLY-MANAGED; this interpreter is ours.
     "$DEST/bin/python" -I -m pip install --quiet --disable-pip-version-check \
         --no-warn-script-location --break-system-packages "$WORK/src"

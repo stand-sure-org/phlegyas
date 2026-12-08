@@ -76,9 +76,13 @@ list_links() {
 
 check_tree() {
     local odd
-    odd=$(find . ! -type f ! -type d ! -type l -print | head -n 1)
+    # -quit, not `| head`: under pipefail, head exiting early could kill find
+    # and abort the script without a message.
+    odd=$(find . ! -type f ! -type d ! -type l -print -quit)
     [ -z "$odd" ] || die "not a regular file, directory or symlink: $odd"
-    odd=$(find . \( -name "*$'\n'*" -o -name "*$'\t'*" -o -name '*\\*' \) -print | head -n 1)
+    # The $'...' patterns must stay outside double quotes, or bash passes
+    # them to find literally and a newline or tab is never matched.
+    odd=$(find . \( -name '*'$'\n''*' -o -name '*'$'\t''*' -o -name '*\\*' \) -print -quit)
     [ -z "$odd" ] || die "unsupported character in path: $odd"
 }
 
@@ -89,7 +93,10 @@ create)
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/phlegyas-manifest.XXXXXX")
     trap 'rm -rf "$TMP"' EXIT
     list_links > "$TMP/links"
-    list_files | xargs -0 shasum -a 256 > "$TMP/files"
+    list_files > "$TMP/list"
+    # With no files, xargs would still run shasum, which would hash stdin.
+    [ -s "$TMP/list" ] || die "no files to list in $DIR"
+    xargs -0 shasum -a 256 < "$TMP/list" > "$TMP/files"
     cat "$TMP/links" > "$SYMLINKS"
     cat "$TMP/files" > "$MANIFEST"
     ;;
