@@ -160,7 +160,7 @@ chmod 755 "$ROOT" "$RELEASES"
 if [ -d "$DEST" ]; then
     echo "release $NAME is already installed; re-verifying it"
     if [ "$AS_ROOT" -eq 1 ]; then
-        odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print | head -n 1)
+        odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print -quit)
         [ -z "$odd" ] || die "installed release $NAME has a file not locked down: $odd; not switching"
     fi
     ! has_acl "$DEST" || die "installed release $NAME has an access control list on a file; not switching"
