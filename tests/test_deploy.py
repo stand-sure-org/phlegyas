@@ -198,6 +198,7 @@ class TestLauncher:
 
     def test_exported_cd_and_pwd_cannot_redirect_the_runtime(self, which, tmp_path):
         """Functions named `cd` and `pwd` could point the launcher at another runtime."""
+        _fake_tree(tmp_path / "Phlegyas", python="#!/bin/sh\necho LEGIT\n")
         evil = tmp_path / "evil"
         _fake_tree(evil, python="#!/bin/sh\necho HIJACKED\n")
         target = evil / "runtime" / "releases" / "0.5.0-abcdef12"
@@ -216,7 +217,8 @@ class TestLauncher:
             timeout=60,
         )
         assert "HIJACKED" not in proc.stdout
-        assert proc.returncode == 2, proc.stderr
+        assert proc.stdout.strip() == "LEGIT", proc.stderr
+        assert proc.returncode == 0, proc.stderr
 
     def test_home_runtime_is_never_used(self, which, tmp_path):
         """A runtime in the user's home must not be picked up as a fallback."""
