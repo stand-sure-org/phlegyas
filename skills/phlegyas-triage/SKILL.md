@@ -12,7 +12,7 @@ description: Explain why phlegyas blocked a tool call, or whether phlegyas is ev
 - **Never print secret values.** Audit entries and payloads may contain them; quote the shape, not the value.
 - **Never recommend** turning the guard off, `fail_open`, `advisory` for headless agents, or broad regexes such as `.*` or `^git`.
 
-Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`.
+Throughout, `R="/Library/Application Support/Phlegyas/runtime/current/bin"` (the root-owned runtime the guard runs).
 
 ## 1. Was it phlegyas?
 
@@ -20,7 +20,7 @@ Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`
 |---|---|---|
 | `Blocked by phlegyas: Blocked: ...` | guard, **Tier 1** | step 2 |
 | `Blocked by phlegyas: approval denied or timed out` | guard, blocking mode, Tier 3 | `~/.claude/pending-approvals/` and `~/.claude/phlegyas-hook-audit.jsonl` |
-| `guard runtime missing`, `guard error`, `unexpected arguments` | deploy problem, failing closed | `phlegyas-upgrade` skill (with an older, venv-based release, often a Python upgrade). If the runtime is missing, every tool call is blocked, so the human fixes it from a plain terminal |
+| `guard launcher missing`, `guard runtime missing`, `guard runtime is not a release under`, `guard runtime is not root-owned or is writable by others`, `guard error`, `unexpected arguments` | deploy problem, failing closed | `phlegyas-upgrade` skill, "When every tool call is blocked". The message names the cause; the table under "Launcher contract" in `deploy/README.md` explains each one. Every tool call is blocked, so the human fixes it from a plain terminal, usually by re-running the root-owned copy of `deploy/install-runtime.sh` |
 | A normal Claude Code "Do you want to proceed?" prompt | **Claude Code's own permissions**, not phlegyas | below |
 | agy `deny` or a forced prompt | `phlegyas.agy_guard` (Tier 1 deny; credential names force a prompt) | step 2 |
 | `-p` run with `--permission-prompt-tool` denied | MCP server; its `audit.jsonl` (`AUDIT_LOG_FILE`, relative to the server's working directory) has `tier` and `reason` | step 2 |

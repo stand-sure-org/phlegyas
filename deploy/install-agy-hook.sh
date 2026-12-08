@@ -37,11 +37,11 @@ command -v jq >/dev/null || die "jq is required"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 snippet="$here/agy-hooks.json"
 hooks="${AGY_HOOKS_FILE:-$HOME/.gemini/config/hooks.json}"
-runtime="$HOME/Library/Application Support/phlegyas/runtime/current/bin/python"
+runtime="/Library/Application Support/Phlegyas/runtime/current/bin/python"
 stamp="$(date +%Y%m%d%H%M%S)"
 
 [ -f "$snippet" ] || die "missing $snippet"
-[ -x "$runtime" ] || die "no guard runtime at $runtime; run scripts/release-runtime.sh <ref> first"
+[ -x "$runtime" ] || die "no guard runtime at $runtime; build it with scripts/release-runtime.sh and install it with the root-owned install-runtime.sh first"
 "$runtime" -I -m phlegyas.agy_guard --self-test \
     || die "the current runtime has no working phlegyas.agy_guard; release a newer ref"
 

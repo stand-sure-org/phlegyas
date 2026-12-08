@@ -252,10 +252,21 @@ def test_deploy_command_runs_the_isolated_module():
     assert 1 <= hook["timeout"] <= 30
 
 
+ROOT_PY = "/Library/Application Support/Phlegyas/runtime/current/bin/python"
+
+
+def test_deploy_command_uses_the_root_runtime():
+    _, hook = _hook_entry()
+    assert f'R="{ROOT_PY}"' in hook["command"]
+    assert "HOME" not in hook["command"]
+
+
 def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
     _, hook = _hook_entry()
+    # Point it at a path that doesn't exist, whatever is installed on this machine.
+    command = hook["command"].replace(ROOT_PY, str(tmp_path / "no-such" / "python"))
     result = subprocess.run(
-        ["/bin/sh", "-c", hook["command"]],
+        ["/bin/sh", "-c", command],
         input=bash("ls"),
         capture_output=True,
         text=True,
