@@ -61,11 +61,28 @@ release doesn't use the system or Homebrew interpreter. To move to a newer CPyth
 
 ### Install the release root-owned (root)
 
+The installer runs as root, so it must never run from the checkout, which any process running
+as you can edit. Install it once, with the manifest script beside it, into a root-owned
+`libexec`. Review the diff and repeat this whenever either script changes in a release:
+
 ```sh
-sudo deploy/install-runtime.sh "$HOME/Library/Application Support/phlegyas/runtime/current"
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
+sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh \
+    "/Library/Application Support/Phlegyas/libexec/"
 ```
 
-This copies the release you just built into
+Then, after each `release-runtime.sh`:
+
+```sh
+sudo "/Library/Application Support/Phlegyas/libexec/install-runtime.sh" \
+    "$HOME/Library/Application Support/phlegyas/runtime/current"
+```
+
+When run as root, it refuses unless it, the manifest script and every folder above them are
+root-owned and not group- or world-writable. It runs with a fixed `PATH`, so nothing on your
+`PATH` runs as root.
+
+It copies the release you just built into
 `/Library/Application Support/Phlegyas/runtime/releases/<version>-<sha>/` and makes it
 `root:wheel`, with nothing group- or world-writable and no setuid or setgid bits. It checks the
 copy against the release's manifest, smoke-tests it as `nobody`, then switches `current` there

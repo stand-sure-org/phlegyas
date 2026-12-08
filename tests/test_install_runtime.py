@@ -233,3 +233,74 @@ class TestScript:
     def test_is_executable_bash(self):
         assert self.text.startswith("#!/bin/bash\n")
         assert os.access(INSTALL, os.X_OK)
+
+
+class TestRunsOnlyFromARootOwnedCopy:
+    """Run as root, the installer must not execute anything a user process could edit.
+
+    Under sudo, a script in the user's checkout (or a `find` early on the user's
+    PATH) would run as root. So both scripts fix PATH, and as root the installer
+    refuses unless it and the manifest script next to it are root-owned and not
+    group- or world-writable, all the way up to /.
+    """
+
+    def test_both_scripts_fix_path(self):
+        for script in (INSTALL, MANIFEST_SH):
+            first_lines = script.read_text().split("set -euo pipefail", 1)[1][:200]
+            assert "export PATH=/usr/bin:/bin:/usr/sbin:/sbin" in first_lines, script
+
+    def test_manifest_script_is_found_next_to_the_installer(self):
+        text = INSTALL.read_text()
+        assert '"$SELF_DIR/runtime-manifest.sh"' in text
+        assert "$REPO" not in text
+
+    def test_root_requires_root_owned_scripts(self):
+        text = INSTALL.read_text()
+        assert "not root-owned" in text
+        assert "check_root_owned" in text
+        assert "libexec" in text
+
+    def test_runs_from_a_libexec_style_copy(self, tmp_path, root):
+        """The documented layout: both scripts side by side in one directory."""
+        libexec = tmp_path / "libexec"
+        libexec.mkdir()
+        for script in (INSTALL, MANIFEST_SH):
+            dest = libexec / script.name
+            dest.write_text(script.read_text())
+            dest.chmod(0o755)
+        src = _staged(tmp_path)
+        proc = subprocess.run(
+            ["/bin/bash", str(libexec / "install-runtime.sh"), str(src)],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "PHLEGYAS_RUNTIME_ROOT": str(root)},
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert _current(root) == f"releases/{NAME}"
+
+    def test_without_the_manifest_script_it_refuses(self, tmp_path, root):
+        lonely = tmp_path / "lonely"
+        lonely.mkdir()
+        dest = lonely / "install-runtime.sh"
+        dest.write_text(INSTALL.read_text())
+        dest.chmod(0o755)
+        proc = subprocess.run(
+            ["/bin/bash", str(dest), str(_staged(tmp_path))],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "PHLEGYAS_RUNTIME_ROOT": str(root)},
+        )
+        assert proc.returncode != 0
+        assert "runtime-manifest.sh" in proc.stderr
+
+    def test_a_find_on_the_callers_path_is_ignored(self, tmp_path, root):
+        trap = tmp_path / "evil-bin"
+        trap.mkdir()
+        marker = tmp_path / "pwned"
+        for tool in ("find", "shasum", "sort", "chmod", "ditto", "mv", "ln"):
+            fake = trap / tool
+            fake.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+            fake.chmod(0o755)
+        proc = _install(_staged(tmp_path), root, PATH=f"{trap}:/usr/bin:/bin")
+        assert proc.returncode == 0, proc.stderr
+        assert not marker.exists()

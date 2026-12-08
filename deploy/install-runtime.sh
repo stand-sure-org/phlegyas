@@ -25,10 +25,25 @@
 # prove what was staged: install a release right after building it, and check
 # the commit it reports.
 #
+# Run as root, this script must not execute anything a user process can edit.
+# So it never runs from the checkout: a human installs it once, with the
+# manifest script beside it, into a root-owned directory and runs that copy:
+#
+#   sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
+#   sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh \
+#       "/Library/Application Support/Phlegyas/libexec/"
+#   sudo "/Library/Application Support/Phlegyas/libexec/install-runtime.sh" <release-dir>
+#
+# As root it refuses unless both scripts and every directory above them are
+# root-owned and not group- or world-writable. PATH is fixed, so nothing on the
+# caller's PATH runs.
+#
 # Env (testing only): PHLEGYAS_RUNTIME_ROOT overrides the install location.
-# Without root, only an overridden location is accepted, and ownership changes
-# and the drop to `nobody` are skipped.
+# Without root, only an overridden location is accepted, ownership changes and
+# the drop to `nobody` are skipped, and the manifest script may also be found
+# at ../scripts/ (the checkout layout).
 set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
 umask 022
 
@@ -36,8 +51,6 @@ die() { echo "install-runtime: $*" >&2; exit 1; }
 
 [ $# -eq 1 ] || { echo "usage: sudo $0 <release-dir>" >&2; exit 64; }
 
-REPO=$(cd "$(dirname "$0")/.." && pwd -P)
-MANIFEST_SH="$REPO/scripts/runtime-manifest.sh"
 DEFAULT_ROOT="/Library/Application Support/Phlegyas/runtime"
 ROOT=${PHLEGYAS_RUNTIME_ROOT:-$DEFAULT_ROOT}
 MARKER=.phlegyas-release-ok
@@ -45,7 +58,34 @@ MARKER=.phlegyas-release-ok
 AS_ROOT=0
 [ "$(id -u)" -eq 0 ] && AS_ROOT=1
 if [ "$AS_ROOT" -eq 0 ] && [ "$ROOT" = "$DEFAULT_ROOT" ]; then
-    die "installing into '$DEFAULT_ROOT' needs root: run it with sudo"
+    die "installing into '$DEFAULT_ROOT' needs root: run the root-owned copy in .../Phlegyas/libexec with sudo"
+fi
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd -P)
+SELF="$SELF_DIR/$(basename "$0")"
+MANIFEST_SH="$SELF_DIR/runtime-manifest.sh"
+if [ ! -f "$MANIFEST_SH" ] && [ "$AS_ROOT" -eq 0 ]; then
+    MANIFEST_SH="$SELF_DIR/../scripts/runtime-manifest.sh"
+fi
+[ -f "$MANIFEST_SH" ] || die "runtime-manifest.sh must be installed next to this script"
+
+# Owned by root and not writable by group or others: the path and every
+# directory above it, up to /.
+check_root_owned() {
+    local p=$1 owner mode
+    while :; do
+        [ ! -L "$p" ] || die "$p is a symlink; run the installer from a root-owned copy (libexec)"
+        read -r owner mode < <(stat -f '%u %Lp' "$p")
+        [ "$owner" = 0 ] || die "$p is not root-owned; run the installer from a root-owned copy (libexec)"
+        [ $((8#$mode & 8#022)) -eq 0 ] || die "$p is group- or world-writable; not running as root from it"
+        [ "$p" = / ] && break
+        p=$(dirname "$p")
+    done
+}
+
+if [ "$AS_ROOT" -eq 1 ]; then
+    check_root_owned "$SELF"
+    check_root_owned "$MANIFEST_SH"
 fi
 
 [ -d "$1" ] || die "not a directory: $1"
