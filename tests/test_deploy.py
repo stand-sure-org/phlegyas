@@ -28,6 +28,11 @@ def _env(home: Path) -> dict[str, str]:
 
 
 ROOT_BASE = "/Library/Application Support/Phlegyas"
+
+# The launcher uses BSD stat (`stat -f`), like the macOS-only runtime it
+# starts. On other systems (the Linux CI runners) only the text checks and
+# the fail-closed cases run.
+macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="the launcher runs only on macOS")
 LIBEXEC = f"{ROOT_BASE}/libexec"
 
 
@@ -97,6 +102,7 @@ def _fake_tree(base: Path, name: str = "0.5.0-abcdef12", python: str | None = No
 # ---------------------------------------------------------------------------
 
 
+@macos_only
 @pytest.mark.integration
 @pytest.mark.parametrize("which", ["file", "managed"])
 class TestLauncher:
