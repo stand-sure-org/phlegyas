@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -73,6 +74,20 @@ def _current(root: Path) -> str:
     return os.readlink(root / "current")
 
 
+def _me() -> str:
+    import pwd
+
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def _acl_lines(tree: Path) -> list[str]:
+    """ACL entries anywhere in a tree, as `ls -le` prints them (` 0: user:...`)."""
+    out = subprocess.run(
+        ["/bin/ls", "-leRa", str(tree)], capture_output=True, text=True, check=True
+    ).stdout
+    return [line for line in out.splitlines() if re.match(r"^ *\d+: ", line)]
+
+
 class TestInstall:
     def test_installs_and_switches_current(self, tmp_path, root):
         src = _staged(tmp_path)
@@ -116,6 +131,31 @@ class TestInstall:
             mode = path.lstat().st_mode
             assert not mode & (stat.S_IWGRP | stat.S_IWOTH), path
             assert not mode & (stat.S_ISUID | stat.S_ISGID), path
+
+    def test_acls_and_extended_attributes_are_not_copied(self, tmp_path, root):
+        """An ACL survives chown and chmod go-w, and stat's mode string doesn't show it.
+
+        A process running as the user could add one to a staged file, and
+        would then be able to rewrite the root-owned copy.
+        """
+        src = _staged(tmp_path)
+        me = _me()
+        for path in (src / "lib" / "data.txt", src / "lib"):
+            subprocess.run(["/bin/chmod", "+a", f"user:{me} allow write", str(path)], check=True)
+        subprocess.run(
+            ["/usr/bin/xattr", "-w", "com.phlegyas.test", "x", str(src / "lib" / "data.txt")],
+            check=True,
+        )
+        assert _acl_lines(src), "the test could not set an ACL"
+        proc = _install(src, root)
+        assert proc.returncode == 0, proc.stderr
+        dest = root / "releases" / NAME
+        assert _acl_lines(dest) == []
+        attrs = subprocess.run(
+            ["/usr/bin/xattr", str(dest / "lib" / "data.txt")], capture_output=True, text=True
+        ).stdout
+        assert "com.phlegyas.test" not in attrs
+        assert _acl_lines(root) == []
 
     def test_second_release_keeps_the_first(self, tmp_path, root):
         assert _install(_staged(tmp_path), root).returncode == 0
@@ -211,12 +251,27 @@ class TestRefusals:
         assert proc.returncode != 0
         assert "sudo" in proc.stderr
 
+    def test_installed_release_with_an_acl_is_refused(self, tmp_path, root):
+        """Rollback re-checks an installed release; an ACL added since then is refused."""
+        assert _install(_staged(tmp_path), root).returncode == 0
+        assert _install(_staged(tmp_path, name="0.5.1-12345678"), root).returncode == 0
+        planted = root / "releases" / NAME / "lib" / "data.txt"
+        subprocess.run(["/bin/chmod", "+a", f"user:{_me()} allow write", str(planted)], check=True)
+        back = _install(tmp_path / "staging" / NAME, root)
+        assert back.returncode != 0
+        assert "access control list" in back.stderr
+        assert _current(root) == "releases/0.5.1-12345678"
+
 
 class TestScript:
     text = INSTALL.read_text()
 
     def test_default_location(self):
         assert "/Library/Application Support/Phlegyas/runtime" in self.text
+
+    def test_strips_acls_and_never_follows_links_doing_it(self):
+        assert 'chmod -R -N "$1"' in self.text
+        assert '/usr/bin/xattr -crs "$1"' in self.text
 
     def test_switch_does_not_run_release_code_as_root(self):
         # The atomic rename uses the system perl, never the release's python.

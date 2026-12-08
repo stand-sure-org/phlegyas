@@ -84,7 +84,8 @@ root-owned and not group- or world-writable. It runs with a fixed `PATH`, so not
 
 It copies the release you just built into
 `/Library/Application Support/Phlegyas/runtime/releases/<version>-<sha>/` and makes it
-`root:wheel`, with nothing group- or world-writable and no setuid or setgid bits. It checks the
+`root:wheel`, with nothing group- or world-writable, no setuid or setgid bits, and no ACLs or
+extended attributes (an ACL would survive the `chown`, and `stat`'s mode string doesn't show it). It checks the
 copy against the release's manifest, smoke-tests it as `nobody`, then switches `current` there
 with an atomic rename.
 

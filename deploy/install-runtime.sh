@@ -129,8 +129,23 @@ lock_down() {
     if [ "$AS_ROOT" -eq 1 ]; then
         chown -R -h root:wheel "$1"
     fi
-    # BSD chmod -R does not follow symlinks.
+    # BSD chmod -R does not follow symlinks. -N removes ACLs: they survive
+    # chown and go-w, and stat's mode string doesn't show them.
+    chmod -R -N "$1"
     chmod -R go-w,u-s,g-s "$1"
+    # ditto --noextattr still copies them on APFS. They grant no access, but
+    # nothing in a release needs them. macOS keeps its own com.apple.provenance.
+    # -s: act on symlinks themselves, never on what they point to.
+    /usr/bin/xattr -crs "$1"
+}
+
+# ACL entries anywhere under $1, as `ls -le` prints them (" 0: user:...").
+# Not a pipe: with pipefail, grep -q exiting early could make ls fail and
+# hide a match. If ls itself fails, report an ACL (fail closed).
+has_acl() {
+    local out
+    out=$(/bin/ls -leRa "$1") || return 0
+    grep -Eq '^ *[0-9]+: ' <<<"$out"
 }
 
 "$MANIFEST_SH" verify "$SRC" || die "staged release $NAME does not match its manifest; not installing"
@@ -139,6 +154,7 @@ mkdir -p "$RELEASES"
 if [ "$AS_ROOT" -eq 1 ]; then
     chown root:wheel "$ROOT" "$RELEASES"
 fi
+chmod -N "$ROOT" "$RELEASES"
 chmod 755 "$ROOT" "$RELEASES"
 
 if [ -d "$DEST" ]; then
@@ -147,14 +163,16 @@ if [ -d "$DEST" ]; then
         odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print | head -n 1)
         [ -z "$odd" ] || die "installed release $NAME has a file not locked down: $odd; not switching"
     fi
+    ! has_acl "$DEST" || die "installed release $NAME has an access control list on a file; not switching"
     "$MANIFEST_SH" verify "$DEST" || die "installed release $NAME no longer matches its manifest; not switching"
     smoke_test "$DEST"
 else
     INCOMING=$(mktemp -d "$RELEASES/.incoming.XXXXXX")
     trap 'rm -rf "$INCOMING"' EXIT
     chmod 755 "$INCOMING"
-    /usr/bin/ditto "$SRC" "$INCOMING/$NAME"
+    /usr/bin/ditto --noacl --noextattr --noqtn "$SRC" "$INCOMING/$NAME"
     lock_down "$INCOMING/$NAME"
+    ! has_acl "$INCOMING/$NAME" || die "the copy of $NAME still has an access control list; not installing"
     "$MANIFEST_SH" verify "$INCOMING/$NAME" || die "the copy of $NAME does not match its manifest; not installing"
     smoke_test "$INCOMING/$NAME"
     mv "$INCOMING/$NAME" "$DEST"
