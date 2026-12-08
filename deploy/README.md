@@ -200,6 +200,10 @@ It turns off **every** user, project, local, agent-frontmatter and non-forced pl
 every event**, not just `PreToolUse`. That includes `SessionStart`, `Stop`, `PostToolUse`,
 `UserPromptSubmit` and the rest.
 
+It also turns off the **`statusLine`** in user settings: sessions started after the install show no
+status line, with no error. To keep it, copy the user's `statusLine` block unchanged into the
+managed settings file. Claude Code picks it up without a restart.
+
 Before installing:
 
 - List every hook in `~/.claude/settings.json`, in project `.claude/settings*.json` files and in
