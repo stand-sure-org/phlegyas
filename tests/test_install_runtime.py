@@ -1,0 +1,235 @@
+"""deploy/install-runtime.sh: copy a built release into the root-owned runtime.
+
+A human runs it with sudo after scripts/release-runtime.sh has built and tested a
+release in their own runtime folder:
+
+    sudo deploy/install-runtime.sh ~/Library/Application\\ Support/phlegyas/runtime/current
+
+It copies the release into /Library/Application Support/Phlegyas/runtime/releases/,
+makes it root:wheel and not group/world-writable, strips setuid/setgid, checks the
+copy against the release's manifest, smoke-tests the copy as an unprivileged user,
+and only then switches `current` atomically.
+
+These tests run unprivileged against PHLEGYAS_RUNTIME_ROOT=<tmp>; ownership
+changes and the drop to `nobody` only happen when running as root.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+INSTALL = REPO_ROOT / "deploy" / "install-runtime.sh"
+MANIFEST_SH = REPO_ROOT / "scripts" / "runtime-manifest.sh"
+
+DANGEROUS = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}})
+SAFE = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+
+NAME = "0.5.0-abcdef12"
+
+
+def _staged(tmp_path: Path, name: str = NAME, python: str | None = None) -> Path:
+    """A minimal release: bin/python runs this test venv's interpreter."""
+    rel = tmp_path / "staging" / name
+    (rel / "bin").mkdir(parents=True)
+    (rel / "lib").mkdir()
+    py = rel / "bin" / "python"
+    py.write_text(python or f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    py.chmod(0o755)
+    (rel / "lib" / "data.txt").write_text("payload\n")
+    (rel / "lib" / "link").symlink_to("data.txt")
+    (rel / ".phlegyas-release-ok").write_text("abcdef12" + "0" * 32 + "\n")
+    subprocess.run(["/bin/bash", str(MANIFEST_SH), "create", str(rel)], check=True)
+    return rel
+
+
+def _install(src: Path | str, root: Path | None, **extra: str) -> subprocess.CompletedProcess:
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
+    if root is not None:
+        env["PHLEGYAS_RUNTIME_ROOT"] = str(root)
+    env.update(extra)
+    return subprocess.run(
+        ["/bin/bash", str(INSTALL), str(src)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+
+
+@pytest.fixture
+def root(tmp_path) -> Path:
+    return tmp_path / "Phlegyas" / "runtime"
+
+
+def _current(root: Path) -> str:
+    return os.readlink(root / "current")
+
+
+class TestInstall:
+    def test_installs_and_switches_current(self, tmp_path, root):
+        src = _staged(tmp_path)
+        proc = _install(src, root)
+        assert proc.returncode == 0, proc.stderr
+        assert _current(root) == f"releases/{NAME}"
+        dest = root / "releases" / NAME
+        assert (dest / "lib" / "data.txt").read_text() == "payload\n"
+        assert os.readlink(dest / "lib" / "link") == "data.txt"
+        check = subprocess.run(["/bin/bash", str(MANIFEST_SH), "verify", str(dest)])
+        assert check.returncode == 0
+        assert NAME in proc.stdout
+
+    def test_installed_launcher_entry_works(self, tmp_path, root):
+        assert _install(_staged(tmp_path), root).returncode == 0
+        py = root / "current" / "bin" / "python"
+        rc = subprocess.run([str(py), "-I", "-m", "phlegyas.guard"], input=DANGEROUS, text=True)
+        assert rc.returncode == 2
+
+    def test_accepts_the_current_symlink_of_the_user_runtime(self, tmp_path, root):
+        _staged(tmp_path)
+        link = tmp_path / "staging" / "current"
+        link.symlink_to(NAME)
+        proc = _install(link, root)
+        assert proc.returncode == 0, proc.stderr
+        assert _current(root) == f"releases/{NAME}"
+
+    def test_nothing_is_group_or_world_writable_or_setuid(self, tmp_path, root):
+        src = _staged(tmp_path)
+        loose = src / "lib" / "loose.txt"
+        loose.write_text("x")
+        loose.chmod(0o666)
+        suid = src / "lib" / "suid"
+        suid.write_text("x")
+        suid.chmod(0o4755)
+        subprocess.run(["/bin/bash", str(MANIFEST_SH), "create", str(src)], check=True)
+        assert _install(src, root).returncode == 0, "install failed"
+        for path in (root / "releases" / NAME).rglob("*"):
+            if path.is_symlink():
+                continue
+            mode = path.lstat().st_mode
+            assert not mode & (stat.S_IWGRP | stat.S_IWOTH), path
+            assert not mode & (stat.S_ISUID | stat.S_ISGID), path
+
+    def test_second_release_keeps_the_first(self, tmp_path, root):
+        assert _install(_staged(tmp_path), root).returncode == 0
+        other = _staged(tmp_path, name="0.5.1-12345678")
+        assert _install(other, root).returncode == 0
+        assert _current(root) == "releases/0.5.1-12345678"
+        assert (root / "releases" / NAME).is_dir()
+        assert not list(root.glob("current.*"))
+        assert not list((root / "releases").glob(".incoming*"))
+
+    def test_reinstalling_an_installed_release_repoints_it(self, tmp_path, root):
+        assert _install(_staged(tmp_path), root).returncode == 0
+        other = _staged(tmp_path, name="0.5.1-12345678")
+        assert _install(other, root).returncode == 0
+        back = _install(tmp_path / "staging" / NAME, root)
+        assert back.returncode == 0, back.stderr
+        assert _current(root) == f"releases/{NAME}"
+
+
+class TestRefusals:
+    def _assert_untouched(self, root: Path, before: str | None):
+        if before is None:
+            assert not (root / "current").exists()
+        else:
+            assert _current(root) == before
+        releases = root / "releases"
+        if releases.exists():
+            assert not list(releases.glob(".incoming*"))
+
+    def test_staging_that_does_not_match_its_manifest(self, tmp_path, root):
+        src = _staged(tmp_path)
+        (src / "lib" / "data.txt").write_text("tampered\n")
+        proc = _install(src, root)
+        assert proc.returncode != 0
+        assert "manifest" in proc.stderr
+        self._assert_untouched(root, None)
+        assert not (root / "releases" / NAME).exists()
+
+    def test_missing_manifest(self, tmp_path, root):
+        src = _staged(tmp_path)
+        (src / ".phlegyas-manifest.sha256").unlink()
+        assert _install(src, root).returncode != 0
+        self._assert_untouched(root, None)
+
+    def test_missing_marker(self, tmp_path, root):
+        src = _staged(tmp_path)
+        (src / ".phlegyas-release-ok").unlink()
+        assert _install(src, root).returncode != 0
+
+    def test_failed_smoke_test_leaves_current_alone(self, tmp_path, root):
+        assert _install(_staged(tmp_path), root).returncode == 0
+        bad = _staged(tmp_path, name="0.5.1-12345678", python="#!/bin/sh\nexit 0\n")
+        proc = _install(bad, root)
+        assert proc.returncode != 0
+        assert "smoke" in proc.stderr
+        self._assert_untouched(root, f"releases/{NAME}")
+        assert not (root / "releases" / "0.5.1-12345678").exists()
+
+    def test_tampered_installed_release_is_not_repointed(self, tmp_path, root):
+        assert _install(_staged(tmp_path), root).returncode == 0
+        assert _install(_staged(tmp_path, name="0.5.1-12345678"), root).returncode == 0
+        installed = root / "releases" / NAME / "lib" / "data.txt"
+        installed.write_text("changed\n")
+        proc = _install(tmp_path / "staging" / NAME, root)
+        assert proc.returncode != 0
+        self._assert_untouched(root, "releases/0.5.1-12345678")
+
+    @pytest.mark.parametrize("name", ["bad name", ".hidden", "x;y", "current", "-rf"])
+    def test_bad_release_names(self, tmp_path, root, name):
+        src = tmp_path / "staging" / name
+        src.mkdir(parents=True)
+        assert _install(src, root).returncode != 0
+
+    def test_not_a_directory(self, tmp_path, root):
+        f = tmp_path / "file"
+        f.write_text("")
+        assert _install(f, root).returncode != 0
+        assert _install(tmp_path / "missing", root).returncode != 0
+
+    def test_usage(self, root):
+        proc = subprocess.run(
+            ["/bin/bash", str(INSTALL)],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "PHLEGYAS_RUNTIME_ROOT": str(root)},
+        )
+        assert proc.returncode != 0
+        assert "usage" in proc.stderr.lower()
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="checks the non-root refusal")
+    def test_default_location_requires_root(self, tmp_path):
+        proc = _install(_staged(tmp_path), None)
+        assert proc.returncode != 0
+        assert "sudo" in proc.stderr
+
+
+class TestScript:
+    text = INSTALL.read_text()
+
+    def test_default_location(self):
+        assert "/Library/Application Support/Phlegyas/runtime" in self.text
+
+    def test_switch_does_not_run_release_code_as_root(self):
+        # The atomic rename uses the system perl, never the release's python.
+        assert "/usr/bin/perl" in self.text
+        assert "os.replace" not in self.text
+
+    def test_smoke_test_drops_privileges(self):
+        assert "nobody" in self.text
+
+    def test_owner_and_permissions(self):
+        assert "root:wheel" in self.text
+        assert "go-w" in self.text
+
+    def test_is_executable_bash(self):
+        assert self.text.startswith("#!/bin/bash\n")
+        assert os.access(INSTALL, os.X_OK)

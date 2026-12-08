@@ -1,0 +1,129 @@
+#!/bin/bash
+# Install a built guard runtime release into the root-owned runtime (DESIGN §4.1).
+#
+#   sudo deploy/install-runtime.sh <release-dir>
+#
+# <release-dir> is a release that scripts/release-runtime.sh built and tested,
+# usually ~/Library/Application Support/phlegyas/runtime/current. This script:
+#
+#   1. checks the staged release against its own manifest
+#   2. copies it into  /Library/Application Support/Phlegyas/runtime/releases/<name>
+#      (via a private .incoming dir), owned root:wheel, nothing group- or
+#      world-writable, no setuid/setgid bits
+#   3. checks the copy against the manifest again
+#   4. smoke-tests the copy as `nobody`: self-test, a dangerous sample exits 2,
+#      a safe sample exits 0
+#   5. moves it into place and switches `current` with an atomic rename
+#      (system perl, never the release's own python)
+#
+# If <name> is already installed, it is re-verified and re-tested, then
+# `current` is pointed at it (rollback). Anything that fails leaves `current`
+# and the installed releases as they were.
+#
+# Trust: the manifest proves the root copy is exactly what was staged, and the
+# root copy can't be changed by the user's processes afterwards. It does not
+# prove what was staged: install a release right after building it, and check
+# the commit it reports.
+#
+# Env (testing only): PHLEGYAS_RUNTIME_ROOT overrides the install location.
+# Without root, only an overridden location is accepted, and ownership changes
+# and the drop to `nobody` are skipped.
+set -euo pipefail
+export LC_ALL=C
+umask 022
+
+die() { echo "install-runtime: $*" >&2; exit 1; }
+
+[ $# -eq 1 ] || { echo "usage: sudo $0 <release-dir>" >&2; exit 64; }
+
+REPO=$(cd "$(dirname "$0")/.." && pwd -P)
+MANIFEST_SH="$REPO/scripts/runtime-manifest.sh"
+DEFAULT_ROOT="/Library/Application Support/Phlegyas/runtime"
+ROOT=${PHLEGYAS_RUNTIME_ROOT:-$DEFAULT_ROOT}
+MARKER=.phlegyas-release-ok
+
+AS_ROOT=0
+[ "$(id -u)" -eq 0 ] && AS_ROOT=1
+if [ "$AS_ROOT" -eq 0 ] && [ "$ROOT" = "$DEFAULT_ROOT" ]; then
+    die "installing into '$DEFAULT_ROOT' needs root: run it with sudo"
+fi
+
+[ -d "$1" ] || die "not a directory: $1"
+SRC=$(cd "$1" && pwd -P)
+NAME=$(basename "$SRC")
+[[ "$NAME" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ ]] && [ "$NAME" != current ] \
+    || die "not a release directory name: '$NAME'"
+[ -f "$SRC/$MARKER" ] || die "$SRC has no $MARKER: build it with scripts/release-runtime.sh first"
+[ -f "$SRC/.phlegyas-manifest.sha256" ] || die "$SRC has no manifest: rebuild it with a current scripts/release-runtime.sh"
+
+RELEASES="$ROOT/releases"
+DEST="$RELEASES/$NAME"
+COMMIT=$(head -c 40 "$SRC/$MARKER")
+
+# Run a command with a clean environment, as `nobody` when we are root, so
+# smoke-testing never runs release code with privileges.
+unprivileged() {
+    if [ "$AS_ROOT" -eq 1 ]; then
+        /usr/bin/sudo -u nobody /usr/bin/env -i HOME=/var/empty PATH=/usr/bin:/bin \
+            PHLEGYAS_NOTIFY_MACOS=false "$@"
+    else
+        /usr/bin/env -i HOME=/var/empty PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false "$@"
+    fi
+}
+
+smoke_test() {
+    local py="$1/bin/python" rc
+    unprivileged "$py" -I -m phlegyas.guard --self-test >/dev/null \
+        || die "smoke: --self-test failed in $1"
+    rc=0
+    printf '%s' '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
+        | (cd / && unprivileged "$py" -I -m phlegyas.guard) 2>/dev/null || rc=$?
+    [ "$rc" -eq 2 ] || die "smoke: dangerous sample exited $rc, expected 2"
+    rc=0
+    printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' \
+        | (cd / && unprivileged "$py" -I -m phlegyas.guard) || rc=$?
+    [ "$rc" -eq 0 ] || die "smoke: safe sample exited $rc, expected 0"
+}
+
+lock_down() {
+    if [ "$AS_ROOT" -eq 1 ]; then
+        chown -R -h root:wheel "$1"
+    fi
+    # BSD chmod -R does not follow symlinks.
+    chmod -R go-w,u-s,g-s "$1"
+}
+
+"$MANIFEST_SH" verify "$SRC" || die "staged release $NAME does not match its manifest; not installing"
+
+mkdir -p "$RELEASES"
+if [ "$AS_ROOT" -eq 1 ]; then
+    chown root:wheel "$ROOT" "$RELEASES"
+fi
+chmod 755 "$ROOT" "$RELEASES"
+
+if [ -d "$DEST" ]; then
+    echo "release $NAME is already installed; re-verifying it"
+    if [ "$AS_ROOT" -eq 1 ]; then
+        odd=$(find "$DEST" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print | head -n 1)
+        [ -z "$odd" ] || die "installed release $NAME has a file not locked down: $odd; not switching"
+    fi
+    "$MANIFEST_SH" verify "$DEST" || die "installed release $NAME no longer matches its manifest; not switching"
+    smoke_test "$DEST"
+else
+    INCOMING=$(mktemp -d "$RELEASES/.incoming.XXXXXX")
+    trap 'rm -rf "$INCOMING"' EXIT
+    chmod 755 "$INCOMING"
+    /usr/bin/ditto "$SRC" "$INCOMING/$NAME"
+    lock_down "$INCOMING/$NAME"
+    "$MANIFEST_SH" verify "$INCOMING/$NAME" || die "the copy of $NAME does not match its manifest; not installing"
+    smoke_test "$INCOMING/$NAME"
+    mv "$INCOMING/$NAME" "$DEST"
+fi
+
+# Atomic switch: a temp link renamed over `current` with rename(2).
+TMPLINK="$ROOT/current.tmp.$$"
+rm -f "$TMPLINK"
+ln -s "releases/$NAME" "$TMPLINK"
+/usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die "rename: $!\n"' "$TMPLINK" "$ROOT/current"
+
+echo "installed $NAME (commit $COMMIT): $ROOT/current -> releases/$NAME"
