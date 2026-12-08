@@ -460,6 +460,38 @@ class TestReleaseBuild:
         assert "already built" in back.stdout
         assert os.readlink(current).endswith(_git(scratch_repo, "rev-parse", "--short=8", "HEAD~1"))
 
+    def test_built_release_installs_into_a_root_location(self, tmp_path, scratch_repo):
+        """deploy/install-runtime.sh on a real build (unprivileged, overridden root)."""
+        home = tmp_path / "home"
+        home.mkdir()
+        assert _release_in(scratch_repo, "HEAD", home).returncode == 0
+        root = tmp_path / "Phlegyas" / "runtime"
+        proc = subprocess.run(
+            [
+                "/bin/bash",
+                str(REPO_ROOT / "deploy" / "install-runtime.sh"),
+                str(home / RUNTIME_REL / "current"),
+            ],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "PHLEGYAS_RUNTIME_ROOT": str(root)},
+            timeout=300,
+        )
+        assert proc.returncode == 0, proc.stderr
+        py = str(root / "current" / "bin" / "python")
+        for payload, code in ((DANGEROUS, 2), (SAFE, 0)):
+            run = subprocess.run(
+                [py, "-I", "-m", "phlegyas.guard"], input=payload, text=True, capture_output=True
+            )
+            assert run.returncode == code
+        base = subprocess.run(
+            [py, "-I", "-c", "import sys; print(sys.base_prefix)"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert Path(base).resolve().is_relative_to(root.resolve()), base
+
     def test_tampered_release_is_refused_on_rollback(self, tmp_path, scratch_repo):
         home = tmp_path / "home"
         home.mkdir()

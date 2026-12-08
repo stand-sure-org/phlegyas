@@ -59,6 +59,46 @@ existed are rebuilt.
 release doesn't use the system or Homebrew interpreter. To move to a newer CPython, bump
 `PY_VERSION` in a PR and release that commit.
 
+### Install the release root-owned (root)
+
+The installer runs as root, so it must never run from the checkout, which any process running
+as you can edit. Install it once, with the manifest script beside it, into a root-owned
+`libexec`. Review the diff and repeat this whenever either script changes in a release:
+
+```sh
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
+sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh \
+    "/Library/Application Support/Phlegyas/libexec/"
+```
+
+Then, after each `release-runtime.sh`:
+
+```sh
+sudo "/Library/Application Support/Phlegyas/libexec/install-runtime.sh" \
+    "$HOME/Library/Application Support/phlegyas/runtime/current"
+```
+
+When run as root, it refuses unless it, the manifest script and every folder above them are
+root-owned and not group- or world-writable. It runs with a fixed `PATH`, so nothing on your
+`PATH` runs as root.
+
+It copies the release you just built into
+`/Library/Application Support/Phlegyas/runtime/releases/<version>-<sha>/` and makes it
+`root:wheel`, with nothing group- or world-writable, no setuid or setgid bits, and no ACLs or
+extended attributes (an ACL would survive the `chown`, and `stat`'s mode string doesn't show it). It checks the
+copy against the release's manifest, smoke-tests it as `nobody`, then switches `current` there
+with an atomic rename.
+
+- Running it again for an already-installed release re-checks that release and re-points
+  `current` at it, so that's how you roll back.
+- Anything that fails leaves `current` and the installed releases alone.
+- The manifest proves the root copy is exactly what you built, and your user's processes can't
+  change it afterwards. It doesn't prove what you built, so install right after building and
+  check the commit the installer prints.
+
+Until the launcher points at this location, this step is preparation: the guard still runs from
+your user runtime.
+
 ## 2. Install the policy (root)
 
 Put `policy.json` in `/Library/Application Support/Phlegyas/`. The file must be 0644 and the

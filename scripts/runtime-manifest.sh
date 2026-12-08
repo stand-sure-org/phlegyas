@@ -20,6 +20,8 @@
 # alone (`shasum -a 256 -c .phlegyas-manifest.sha256`), without running any
 # code from the release itself.
 set -euo pipefail
+# Fixed PATH: the root installer runs this, and must not pick up a user's tools.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
 
 MANIFEST=.phlegyas-manifest.sha256
@@ -102,14 +104,15 @@ verify)
     [ -f "$MANIFEST" ] && [ ! -L "$MANIFEST" ] || die "no manifest in $DIR"
     [ -f "$SYMLINKS" ] && [ ! -L "$SYMLINKS" ] || die "no symlink list in $DIR"
     check_tree
-    # Same set of files...
+    # Same symlinks first, so shasum never opens a file through a link that
+    # isn't in the manifest (this runs as root in the installer)...
+    links=$(list_links) || exit 1
+    [ "$links" = "$(cat "$SYMLINKS")" ] || die "symlinks differ from the manifest"
+    # ...then the same set of files...
     extra=$(comm -13 <(sed 's/^[0-9a-f]\{64\}  //' "$MANIFEST" | sort) \
         <(list_files | tr '\0' '\n')) || die "cannot list files"
     [ -z "$extra" ] || die "unlisted file(s): $(printf '%s' "$extra" | head -n 5 | tr '\n' ' ')"
-    # ...with the same contents (also catches missing files)...
+    # ...with the same contents (also catches missing files).
     shasum -a 256 -c --quiet "$MANIFEST" >&2 || die "file contents differ from the manifest"
-    # ...and the same symlinks.
-    links=$(list_links) || exit 1
-    [ "$links" = "$(cat "$SYMLINKS")" ] || die "symlinks differ from the manifest"
     ;;
 esac
