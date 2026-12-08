@@ -1,19 +1,25 @@
 # Deploying the phlegyas guard
 
 The guard is the `PreToolUse` hook that runs Tier 1, Tier 2 and (in blocking mode) the signed
-approval chain on every tool call. It runs from a **pinned runtime** rather than from a repo
-checkout, and it is registered in **managed settings** so agents can't edit the hook entry or
-switch it off.
+approval chain on every tool call. It runs from a **pinned, root-owned runtime** rather than from
+a repo checkout, and it is registered in **managed settings** so agents can't edit the hook entry
+or switch it off.
 
-The runtime itself is user-writable, so a same-user agent that deliberately patches it is **not**
-stopped. The pinned runtime defends against drift, checkouts and a missing volume. See DESIGN §1,
-"What it does not guarantee".
+You build a release as yourself (`release-runtime.sh`, into your own runtime folder, which is
+only a staging area). Then you install it with `sudo` into
+`/Library/Application Support/Phlegyas/runtime/`. The launcher only runs a release there that is
+owned by root and not writable by anyone else, so a process running as you can't patch the guard
+or point it somewhere else. What this doesn't cover: a release tampered with between building and
+installing (install right after building), and agy, whose hooks file is in your home folder. See
+DESIGN §1, "What it does not guarantee".
 
 | File | Purpose |
 |---|---|
-| `../scripts/release-runtime.sh` | Builds the runtime from a git commit, smoke-tests it, switches `current` |
-| `managed-settings.example.json` | The managed-settings stanza: fail-closed launcher, `onFailure: "block"`, `allowManagedHooksOnly` |
-| `phlegyas-guard.sh` | The same launcher as a file, for registering the hook in user settings instead |
+| `../scripts/release-runtime.sh` | Builds a release from a git commit (staging, in your home), smoke-tests it, writes its manifest |
+| `../scripts/runtime-manifest.sh` | Creates and verifies a release's manifest of files and symlinks |
+| `install-runtime.sh` | Run with `sudo` from a root-owned copy: installs a release into the root-owned runtime |
+| `phlegyas-guard.sh` | The launcher, installed root-owned in `libexec`; checks the runtime, then runs the guard |
+| `managed-settings.example.json` | The managed-settings stanza: runs the launcher, `onFailure: "block"`, `allowManagedHooksOnly` |
 | `agy-hooks.json` | The hook entry for agy (Antigravity CLI); see "agy (Antigravity CLI)" below |
 | `install-agy-hook.sh` | Merges that entry into agy's global `hooks.json`, with a backup |
 
@@ -62,13 +68,14 @@ release doesn't use the system or Homebrew interpreter. To move to a newer CPyth
 ### Install the release root-owned (root)
 
 The installer runs as root, so it must never run from the checkout, which any process running
-as you can edit. Install it once, with the manifest script beside it, into a root-owned
-`libexec`. Review the diff and repeat this whenever either script changes in a release:
+as you can edit. Install it once into a root-owned `libexec`, together with the manifest script
+and the launcher. Review the diff and repeat this whenever any of the three changes in a
+release:
 
 ```sh
 sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
 sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh \
-    "/Library/Application Support/Phlegyas/libexec/"
+    deploy/phlegyas-guard.sh "/Library/Application Support/Phlegyas/libexec/"
 ```
 
 Then, after each `release-runtime.sh`:
@@ -95,9 +102,6 @@ with an atomic rename.
 - The manifest proves the root copy is exactly what you built, and your user's processes can't
   change it afterwards. It doesn't prove what you built, so install right after building and
   check the commit the installer prints.
-
-Until the launcher points at this location, this step is preparation: the guard still runs from
-your user runtime.
 
 ## 2. Install the policy (root)
 
@@ -159,6 +163,34 @@ trusted scripts match. Tier 1 still sees the original call too.
 3. An MDM profile in the `com.anthropic.claudecode` domain, if one exists, makes the file ignored.
 4. Remove the old user-settings `PreToolUse` entry that runs the guard from a repo venv.
 
+### Moving an existing install to the root-owned runtime
+
+Earlier versions ran the guard from your own runtime folder. The new launcher refuses that
+folder and has no fallback, so switch over in this order. Use a plain terminal: every
+Claude Code session is guarded by the hook you're changing.
+
+1. Build: `scripts/release-runtime.sh <ref>`.
+2. Install `libexec` (above) and the release:
+
+   ```sh
+   sudo "/Library/Application Support/Phlegyas/libexec/install-runtime.sh" \
+       "$HOME/Library/Application Support/phlegyas/runtime/current"
+   ```
+
+3. Test the exact new hook command before switching to it. Both must print what's shown:
+
+   ```sh
+   CMD=$(python3 -c 'import json; print(json.load(open("deploy/managed-settings.example.json"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])')
+   echo '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | /bin/sh -c "$CMD"; echo "exit $?"   # exit 0
+   echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}'  | /bin/sh -c "$CMD"; echo "exit $?"   # exit 2, "Blocked by phlegyas"
+   ```
+
+4. Back up the live file:
+   `sudo cp "/Library/Application Support/ClaudeCode/managed-settings.json" ~/managed-settings.json.bak`.
+5. Install the new stanza (above), validate it, and start a **new** session to check that a
+   harmless command runs. Then restart the others.
+6. To roll back, put the backup back with `sudo cp`.
+
 ### What `allowManagedHooksOnly` turns off
 
 `allowManagedHooksOnly: true` makes the guard the only `PreToolUse` hook. Matching hooks run in
@@ -208,13 +240,33 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 ## Launcher contract
 
+Managed settings run:
+
 ```sh
-/bin/sh -c 'R="$HOME/Library/Application Support/phlegyas/runtime/current/bin/python";
-  [ -x "$R" ] || { echo "phlegyas: guard runtime missing; failing closed" >&2; exit 2; };
-  exec "$R" -I -m phlegyas.guard'
+/bin/sh -c 'L="/Library/Application Support/Phlegyas/libexec/phlegyas-guard.sh";
+  [ -f "$L" ] || { echo "phlegyas: guard launcher missing; failing closed" >&2; exit 2; };
+  exec /bin/sh "$L"'
 ```
 
-- `/bin/sh` is on the sealed system volume.
+`phlegyas-guard.sh` then:
+- resolves `runtime/current`, which must be a release directly under `runtime/releases/`
+- requires an executable `bin/python`
+- with one `/usr/bin/stat` call, requires the Phlegyas folder, `runtime/`, `releases/`, the
+  release, and its `bin/` and `python/` to be owned by root and not writable by group or others
+- then runs `bin/python -I -m phlegyas.guard`
+
+Every failure exits **2**, with its own message:
+
+| Message | Meaning |
+|---|---|
+| `guard launcher missing` | `libexec/phlegyas-guard.sh` isn't installed |
+| `guard runtime missing` | no `runtime/current`, it dangles, or there's no executable `bin/python` |
+| `guard runtime is not a release under …` | `current` points somewhere other than one release folder |
+| `guard runtime is not root-owned or is writable by others (…)` | ownership or permissions changed; reinstall with `install-runtime.sh` |
+
+- There's no fallback to a runtime in your home folder, and no environment variable changes
+  the paths.
+- `/bin/sh` and `/usr/bin/stat` are on the sealed system volume.
 - A missing runtime exits **2**, which means block. A missing interpreter would give 127, which
   is non-blocking.
 - `-I` ignores `PYTHONPATH`, the user site and the cwd.
@@ -227,7 +279,9 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 agy has its own hook system and does not read Claude Code's settings. Gemini CLI's `BeforeTool`
 hooks in `~/.gemini/settings.json` are not agy's either. `phlegyas.agy_guard` adapts phlegyas to
-agy's `PreToolUse` contract, and runs from the same pinned runtime as the guard.
+agy's `PreToolUse` contract, and runs from the same root-owned runtime as the guard.
+agy's `hooks.json` is in your home folder, though, so a process running as you can still edit
+or remove the hook. agy gets the guard's checks, but not its tamper resistance.
 
 **What it decides.** It only ever tightens agy's own permissions:
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
+- **The guard now runs only from a root-owned runtime** in `/Library/Application Support/Phlegyas/runtime/`, and there is no fallback to the one in your home folder. Before installing the new managed settings, build a release, install `libexec` and the release with `sudo`, and test the new hook command from a plain terminal. Then back up the old `managed-settings.json` and install the new one. The steps are in `deploy/README.md`, "Moving an existing install to the root-owned runtime".
 - `scripts/release-runtime.sh` now needs `uv` on PATH. The first build of each release downloads its pinned CPython, so it needs network access. Existing releases have no manifest, so they're rebuilt the next time you release or roll back to them.
 
 ### Changed
@@ -32,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The guard runtime could be changed by any process running as you.** It lived in your home folder, so an agent could patch the guard's code, or repoint `current`, and the next tool call would run it. Managed settings now run `libexec/phlegyas-guard.sh`, root-owned. Before it starts the guard, it checks that `runtime/current` resolves to a release directly under `runtime/releases/`, and that the Phlegyas folder, `runtime/`, `releases/`, the release, and its `bin/` and `python/` are all owned by root and not writable by group or others. Anything else blocks the call, with a message naming the reason. The agy hook points at the same runtime, but agy's `hooks.json` is still in your home folder.
 - Those same rules missed a shell named by path, such as `| /bin/sh` or `| /opt/homebrew/bin/bash`. They now catch it.
 - MCP tools that run shell commands, such as openclaw's `exec`, got no Tier 1 check, because Tier 1 only reads `command` when the tool is `Bash`. In advisory mode, `rm -rf` sent through such a tool was allowed. Declare a tool alias (see Added) to cover them.
 - `scripts/release-runtime.sh` built any commit it was given, including a local, unpushed commit or tag. So code that had never been reviewed could become the guard. It now fetches `main` from the upstream URL into a private ref (it doesn't trust `origin`), and refuses commits that aren't on it. If the fetch fails, it also refuses. Override with `PHLEGYAS_RELEASE_REMOTE` and `PHLEGYAS_RELEASE_BRANCH` for forks.

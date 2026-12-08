@@ -1,13 +1,13 @@
 ---
 name: phlegyas-setup
-description: First-time install of the phlegyas permission guard on macOS. Covers choosing PyPI or a git checkout, building the pinned runtime, the root-owned policy.json, managed settings for Claude Code, the optional script trust store and agy hook, and checking that a known-dangerous call is blocked. Use when someone says "install phlegyas", "set up the guard", "add phlegyas to Claude Code" or "protect agy with phlegyas".
+description: First-time install of the phlegyas permission guard on macOS. Covers choosing PyPI or a git checkout, building the pinned runtime and installing it root-owned, the root-owned policy.json, managed settings for Claude Code, the optional script trust store and agy hook, and checking that a known-dangerous call is blocked. Use when someone says "install phlegyas", "set up the guard", "add phlegyas to Claude Code" or "protect agy with phlegyas".
 ---
 
 # Set up phlegyas
 
 ## Ground rules
 
-- **Human-only steps.** The agent prepares, explains and verifies. A human runs every `sudo` command and every deploy or install step (`scripts/release-runtime.sh`, `deploy/install-agy-hook.sh`, installing the policy, managed settings or trust store), plus merges and tag pushes. Give each one as a `! <command>` line for the human to type into the Claude Code prompt; if `sudo` cannot prompt for a password there, they run it in a terminal. Every step below marked `!` is done by a human. An agent should never run them.
+- **Human-only steps.** The agent prepares, explains and verifies. A human runs every `sudo` command and every deploy or install step (`scripts/release-runtime.sh`, the root-owned copy of `deploy/install-runtime.sh`, `deploy/install-agy-hook.sh`, installing the policy, managed settings or trust store), plus merges and tag pushes. Give each one as a `! <command>` line for the human to type into the Claude Code prompt; if `sudo` cannot prompt for a password there, they run it in a terminal. Every step below marked `!` is done by a human. An agent should never run them.
 - **Never work around a Tier 1 block**: no splitting strings, encoding, renaming, aliases, wrapper scripts or other indirection. Never edit hook settings, `policy.json` or the trust store to weaken the guard.
 - **Never print secret values** (`ANTHROPIC_API_KEY`, Slack tokens). Refer to them by name only.
 
@@ -21,9 +21,9 @@ Source of truth: `deploy/README.md`. If this skill and that file disagree, follo
 | MCP server, optional | `pip install phlegyas` or `uv tool install phlegyas`, or the checkout | `--permission-prompt-tool`, `validate_operation`, Tier 3 AI, Slack |
 | `phlegyas-trust` | comes with either; the runtime has one at `$R/phlegyas-trust` | manages the Tier 2.5 trust store |
 
-Requirements: macOS, Python 3.11 or later, git, `jq` (agy only), and a human with `sudo`.
+Requirements: macOS, git, `uv`, `jq` (agy only), and a human with `sudo`.
 
-Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`.
+Throughout, `R="/Library/Application Support/Phlegyas/runtime/current/bin"` (the root-owned runtime the guard runs). The build lands first in `S="$HOME/Library/Application Support/phlegyas/runtime"`, a staging area the guard never runs from.
 
 ## 1. Get the source and build the pinned runtime
 
@@ -40,12 +40,23 @@ The human builds the runtime from a tag, never from the working tree:
 ! scripts/release-runtime.sh 0.5.0
 ```
 
-It installs into `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`, smoke-tests it (self-tests, a dangerous sample exits 2, a safe sample exits 0), then switches `current`. Each release carries its own pinned CPython, fetched with `uv`, so `uv` must be installed. The script only builds commits that are on upstream `main`.
+It builds into `$S/releases/<version>-<sha>/`, smoke-tests it (self-tests, a dangerous sample exits 2, a safe sample exits 0), writes its manifest, then switches `$S/current`. Each release carries its own pinned CPython, fetched with `uv`. The script only builds commits that are on upstream `main`.
+
+Then the human installs the root-owned helpers once (the installer, the manifest script and the launcher), and the release. The installer refuses to run as root from anywhere a user process could edit, such as the checkout:
+
+```
+! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
+! sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh deploy/phlegyas-guard.sh "/Library/Application Support/Phlegyas/libexec/"
+! sudo "/Library/Application Support/Phlegyas/libexec/install-runtime.sh" "$HOME/Library/Application Support/phlegyas/runtime/current"
+```
+
+The installer prints the commit it installed; check it matches the tag.
 
 Agent verifies:
 
 ```sh
-readlink "$HOME/Library/Application Support/phlegyas/runtime/current"
+readlink "/Library/Application Support/Phlegyas/runtime/current"
+stat -f '%Su %Sp' "/Library/Application Support/Phlegyas/runtime/current/"   # root drwxr-xr-x
 "$R/python" -I -m phlegyas.guard --self-test        # phlegyas guard self-test: ok
 "$R/python" -I -m phlegyas.agy_guard --self-test    # phlegyas agy self-test: ok
 ```
@@ -108,6 +119,8 @@ The human reads it, then installs it:
 ```
 
 An MDM profile in the `com.anthropic.claudecode` domain makes this file ignored. The human then removes any old user-settings `PreToolUse` entry that ran the guard from a repo venv, and restarts every Claude Code session.
+
+If an older managed settings file is already installed (its command mentions `$HOME/Library/Application Support/phlegyas/runtime`), follow "Moving an existing install to the root-owned runtime" in `deploy/README.md`. In particular, the human tests the new command from a plain terminal before installing it, and keeps a backup to roll back to. Every session, including this one, is guarded by the hook being changed.
 
 ## 5. Optional: agy (Antigravity CLI)
 

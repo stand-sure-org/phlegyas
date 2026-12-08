@@ -11,7 +11,7 @@ description: Pin a script in the phlegyas Tier 2.5 trust store so a plain invoca
 - **Never work around a Tier 1 block**: no splitting strings, encoding, renaming, aliases, wrapper scripts or other indirection. Never edit hook settings, `policy.json` or the trust store to weaken the guard.
 - **Never print secret values.** If a script embeds a secret, say that it does and where, not what it is.
 
-Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`. Use `$R/phlegyas-trust` so the CLI matches the guard's version. The store is `/Library/Application Support/Phlegyas/trusted-scripts.json`; the code is `phlegyas/tier2_5_trust.py`.
+Throughout, `R="/Library/Application Support/Phlegyas/runtime/current/bin"` (the root-owned runtime the guard runs). Use `$R/phlegyas-trust` so the CLI matches the guard's version. The store is `/Library/Application Support/Phlegyas/trusted-scripts.json`; the code is `phlegyas/tier2_5_trust.py`.
 
 ## What qualifies
 
@@ -46,7 +46,7 @@ Residual risk to state plainly: binaries the script executes are not pinned, and
 4. **Show the human** the stderr summary (path and hash, each pinned dependency) and the current pins (`"$R/phlegyas-trust" --list`).
 5. **Human reads, then installs** it. The file was written by the agent, so the human looks at what is actually in it right before installing:
    ```
-   ! "$HOME/Library/Application Support/phlegyas/runtime/current/bin/phlegyas-trust" --list --store /tmp/trusted.json
+   ! "/Library/Application Support/Phlegyas/runtime/current/bin/phlegyas-trust" --list --store /tmp/trusted.json
    ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
    ! sudo install -o root -g wheel -m 644 /tmp/trusted.json "/Library/Application Support/Phlegyas/trusted-scripts.json"
    ```

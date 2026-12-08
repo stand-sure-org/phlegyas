@@ -27,20 +27,8 @@ def _env(home: Path) -> dict[str, str]:
     return {"HOME": str(home), "PATH": "/usr/bin:/bin", "PHLEGYAS_NOTIFY_MACOS": "false"}
 
 
-def _runtime_python(home: Path) -> Path:
-    return home / RUNTIME_REL / "current" / "bin" / "python"
-
-
-def _install_fake_runtime(home: Path) -> Path:
-    """`current/bin/python` is a wrapper that execs this venv's python.
-
-    A plain symlink to the venv python would lose the venv (and its packages).
-    """
-    py = _runtime_python(home)
-    py.parent.mkdir(parents=True)
-    py.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
-    py.chmod(0o755)
-    return py
+ROOT_BASE = "/Library/Application Support/Phlegyas"
+LIBEXEC = f"{ROOT_BASE}/libexec"
 
 
 def _launch(cmd: list[str], home: Path, stdin: str = SAFE) -> subprocess.CompletedProcess:
@@ -56,69 +44,186 @@ def _managed_hook() -> dict:
     return {"settings": data, "entry": entry, "hook": hook}
 
 
-def _launchers() -> list[tuple[str, list[str]]]:
-    return [
-        ("file", ["/bin/sh", str(LAUNCHER)]),
-        ("managed", ["/bin/sh", "-c", _managed_hook()["hook"]["command"]]),
-    ]
+def _me() -> str:
+    import pwd
+
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
-LAUNCHER_IDS = ["file", "managed"]
+def _test_launcher(tmp_path: Path, base: Path, owner: str | None = None) -> Path:
+    """The shipped launcher with its two settings pointed at a test tree.
+
+    The launcher has no environment override on purpose (a settings `env`
+    entry could otherwise redirect the guard), so tests rewrite a copy.
+    """
+    text = LAUNCHER.read_text()
+    assert text.count(f'BASE="{ROOT_BASE}"\n') == 1
+    assert text.count("OWNER=root\n") == 1
+    text = text.replace(f'BASE="{ROOT_BASE}"\n', f'BASE="{base}"\n')
+    text = text.replace("OWNER=root\n", f"OWNER={owner or _me()}\n")
+    copy = tmp_path / "libexec" / "phlegyas-guard.sh"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_text(text)
+    copy.chmod(0o755)
+    return copy
+
+
+def _managed_cmd(launcher: Path) -> list[str]:
+    """The managed-settings command with its launcher path pointed at a test copy."""
+    command = _managed_hook()["hook"]["command"]
+    target = f"{LIBEXEC}/phlegyas-guard.sh"
+    assert command.count(target) == 1
+    return ["/bin/sh", "-c", command.replace(target, str(launcher))]
+
+
+def _fake_tree(base: Path, name: str = "0.5.0-abcdef12", python: str | None = None) -> Path:
+    """base/runtime/releases/<name>/{bin/python, python/}, current -> releases/<name>."""
+    rel = base / "runtime" / "releases" / name
+    (rel / "bin").mkdir(parents=True)
+    (rel / "python").mkdir()
+    py = rel / "bin" / "python"
+    py.write_text(python or f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    py.chmod(0o755)
+    current = base / "runtime" / "current"
+    if current.is_symlink():
+        current.unlink()
+    current.symlink_to(f"releases/{name}")
+    return rel
 
 
 # ---------------------------------------------------------------------------
-# Launcher: both the .sh file and the command inlined in managed settings
+# Launcher: deploy/phlegyas-guard.sh, installed root-owned in libexec, and the
+# managed-settings command that runs it
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("which", LAUNCHER_IDS)
+@pytest.mark.parametrize("which", ["file", "managed"])
 class TestLauncher:
-    def _cmd(self, which: str) -> list[str]:
-        return dict(_launchers())[which]
+    def _cmd(self, which: str, tmp_path: Path, owner: str | None = None) -> list[str]:
+        launcher = _test_launcher(tmp_path, tmp_path / "Phlegyas", owner)
+        return ["/bin/sh", str(launcher)] if which == "file" else _managed_cmd(launcher)
 
     def test_missing_runtime_exits_2(self, which, tmp_path):
-        proc = _launch(self._cmd(which), tmp_path)
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
         assert proc.returncode == 2
         assert "guard runtime missing; failing closed" in proc.stderr
 
-    def test_dangling_runtime_symlink_exits_2(self, which, tmp_path):
-        py = _runtime_python(tmp_path)
-        py.parent.mkdir(parents=True)
-        py.symlink_to(tmp_path / "gone" / "python3")
-        assert _launch(self._cmd(which), tmp_path).returncode == 2
-
-    def test_non_executable_runtime_exits_2(self, which, tmp_path):
-        py = _runtime_python(tmp_path)
-        py.parent.mkdir(parents=True)
-        py.write_text("#!/bin/sh\nexit 0\n")
-        py.chmod(0o644)
-        assert _launch(self._cmd(which), tmp_path).returncode == 2
-
     def test_present_runtime_blocks_dangerous(self, which, tmp_path):
-        _install_fake_runtime(tmp_path)
-        proc = _launch(self._cmd(which), tmp_path, DANGEROUS)
+        _fake_tree(tmp_path / "Phlegyas")
+        proc = _launch(self._cmd(which, tmp_path), tmp_path, DANGEROUS)
         assert proc.returncode == 2, proc.stderr
         assert "Blocked by phlegyas" in proc.stderr
 
     def test_present_runtime_passes_safe(self, which, tmp_path):
-        _install_fake_runtime(tmp_path)
-        proc = _launch(self._cmd(which), tmp_path, SAFE)
+        _fake_tree(tmp_path / "Phlegyas")
+        proc = _launch(self._cmd(which, tmp_path), tmp_path, SAFE)
         assert proc.returncode == 0, proc.stderr
 
     def test_runs_isolated_module(self, which, tmp_path):
-        py = _runtime_python(tmp_path)
-        py.parent.mkdir(parents=True)
-        py.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-        py.chmod(0o755)
-        proc = _launch(self._cmd(which), tmp_path)
+        _fake_tree(tmp_path / "Phlegyas", python='#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
         assert proc.stdout.split() == ["-I", "-m", "phlegyas.guard"]
 
+    def test_non_executable_runtime_exits_2(self, which, tmp_path):
+        rel = _fake_tree(tmp_path / "Phlegyas")
+        (rel / "bin" / "python").chmod(0o644)
+        assert _launch(self._cmd(which, tmp_path), tmp_path).returncode == 2
 
-def test_launcher_uses_only_sealed_system_shell():
-    first = LAUNCHER.read_text().splitlines()[0]
-    assert first == "#!/bin/sh"
-    assert _managed_hook()["hook"]["command"].startswith("/bin/sh -c ")
+    def test_dangling_current_exits_2(self, which, tmp_path):
+        rel = _fake_tree(tmp_path / "Phlegyas")
+        rel.rename(rel.with_name("moved"))
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        assert proc.returncode == 2
+        assert "guard runtime missing" in proc.stderr
+
+    def test_current_outside_releases_exits_2(self, which, tmp_path):
+        base = tmp_path / "Phlegyas"
+        _fake_tree(base)
+        elsewhere = _fake_tree(tmp_path / "Elsewhere")
+        current = base / "runtime" / "current"
+        current.unlink()
+        current.symlink_to(elsewhere)
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        assert proc.returncode == 2
+        assert "not a release" in proc.stderr
+
+    @pytest.mark.parametrize("target", ["releases", "releases/0.5.0-abcdef12/bin"])
+    def test_current_not_exactly_a_release_exits_2(self, which, tmp_path, target):
+        base = tmp_path / "Phlegyas"
+        _fake_tree(base)
+        current = base / "runtime" / "current"
+        current.unlink()
+        current.symlink_to(target)
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        assert proc.returncode == 2
+        assert "not a release" in proc.stderr
+
+    @pytest.mark.parametrize(
+        "part", ["", "runtime", "runtime/releases", "REL", "REL/bin", "REL/python"]
+    )
+    @pytest.mark.parametrize("mode", [0o775, 0o757])
+    def test_writable_by_others_exits_2(self, which, tmp_path, part, mode):
+        base = tmp_path / "Phlegyas"
+        rel = _fake_tree(base)
+        path = rel / part[4:] if part.startswith("REL") else base / part
+        path.chmod(mode)
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        assert proc.returncode == 2, part
+        assert "not root-owned or is writable by others" in proc.stderr
+
+    def test_wrong_owner_exits_2(self, which, tmp_path):
+        _fake_tree(tmp_path / "Phlegyas")
+        cmd = self._cmd(which, tmp_path, owner="nobody")
+        proc = _launch(cmd, tmp_path)
+        assert proc.returncode == 2
+        assert "not root-owned or is writable by others" in proc.stderr
+
+    def test_home_runtime_is_never_used(self, which, tmp_path):
+        """A runtime in the user's home must not be picked up as a fallback."""
+        user_rt = tmp_path / "Library" / "Application Support" / "phlegyas" / "runtime"
+        _fake_tree(user_rt.parent, name="0.5.0-abcdef12")
+        proc = _launch(self._cmd(which, tmp_path), tmp_path, SAFE)
+        assert proc.returncode == 2
+        assert "guard runtime missing" in proc.stderr
+
+
+class TestShippedLauncher:
+    text = LAUNCHER.read_text()
+
+    def test_uses_only_the_sealed_system_shell(self):
+        assert self.text.splitlines()[0] == "#!/bin/sh"
+        assert _managed_hook()["hook"]["command"].startswith("/bin/sh -c ")
+
+    def test_points_at_the_root_runtime_owned_by_root(self):
+        assert f'BASE="{ROOT_BASE}"\n' in self.text
+        assert "OWNER=root\n" in self.text
+
+    def test_never_reads_home_or_the_environment_for_its_path(self):
+        assert "HOME" not in self.text
+        assert "PHLEGYAS_" not in self.text
+        assert "HOME" not in _managed_hook()["hook"]["command"]
+
+    def test_external_commands_are_absolute(self):
+        assert "/usr/bin/stat" in self.text
+        for bare in (" stat ", "readlink", "realpath", " find "):
+            assert bare not in self.text.replace("/usr/bin/stat", ""), bare
+
+    def test_managed_command_runs_the_libexec_launcher(self):
+        assert f"{LIBEXEC}/phlegyas-guard.sh" in _managed_hook()["hook"]["command"]
+
+    def test_managed_command_fails_closed_without_the_launcher(self, tmp_path):
+        cmd = _managed_cmd(tmp_path / "no-such" / "phlegyas-guard.sh")
+        proc = _launch(cmd, tmp_path)
+        assert proc.returncode == 2
+        assert "guard launcher missing; failing closed" in proc.stderr
+
+    @pytest.mark.skipif(
+        Path(ROOT_BASE, "runtime").exists(), reason="a root runtime is installed here"
+    )
+    def test_shipped_launcher_as_is_fails_closed_without_a_root_runtime(self, tmp_path):
+        proc = _launch(["/bin/sh", str(LAUNCHER)], tmp_path)
+        assert proc.returncode == 2
 
 
 # ---------------------------------------------------------------------------
@@ -411,9 +516,15 @@ class TestReleaseBuild:
         assert str(runtime) in where or str(runtime.resolve()) in where
         assert str(scratch_repo) not in where
 
-        for _which, cmd in _launchers():
-            assert _launch(cmd, home, DANGEROUS).returncode == 2
-            assert _launch(cmd, home, SAFE).returncode == 0
+        for payload, code in ((DANGEROUS, 2), (SAFE, 0)):
+            run = subprocess.run(
+                [str(current / "bin" / "python"), "-I", "-m", "phlegyas.guard"],
+                input=payload,
+                text=True,
+                capture_output=True,
+                env=_env(home),
+            )
+            assert run.returncode == code, run.stderr
 
         # The interpreter is the release's own standalone CPython, not a venv base.
         release = current.resolve()
@@ -491,6 +602,12 @@ class TestReleaseBuild:
             check=True,
         ).stdout.strip()
         assert Path(base).resolve().is_relative_to(root.resolve()), base
+        # The launcher accepts what the installer produced (owner is the test user here).
+        launcher = _test_launcher(tmp_path, root.parent)
+        for cmd in (["/bin/sh", str(launcher)], _managed_cmd(launcher)):
+            for payload, code in ((DANGEROUS, 2), (SAFE, 0)):
+                run = _launch(cmd, home, payload)
+                assert run.returncode == code, run.stderr
 
     def test_tampered_release_is_refused_on_rollback(self, tmp_path, scratch_repo):
         home = tmp_path / "home"
