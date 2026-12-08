@@ -265,7 +265,9 @@ class TestManagedSettings:
 
 def _section(text: str, start: str) -> str:
     """From the line containing `start` to the next heading."""
-    tail = text[text.index(start) :]
+    i = text.find(start)
+    assert i >= 0, f"heading not found: {start}"
+    tail = text[i:]
     nxt = tail.find("\n#", len(start))
     return tail if nxt < 0 else tail[:nxt]
 
