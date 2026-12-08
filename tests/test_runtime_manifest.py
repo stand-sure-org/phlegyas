@@ -99,6 +99,45 @@ class TestCreate:
         assert proc.returncode != 0
         assert "escape" in proc.stderr
 
+    @pytest.mark.parametrize("name", ["bad\nname.py", "bad\tname.py", "bad\\name.py"])
+    @pytest.mark.parametrize("kind", ["file", "dir"])
+    def test_refuses_control_characters_and_backslashes_in_names(self, tree, name, kind):
+        """A newline, tab or backslash would make a manifest line ambiguous."""
+        path = tree / "python" / "lib" / name
+        if kind == "file":
+            path.write_text("x\n")
+        else:
+            path.mkdir()
+        proc = _run("create", str(tree))
+        assert proc.returncode != 0
+        assert "unsupported character in path" in proc.stderr
+        assert "bad" in proc.stderr
+        assert not (tree / MANIFEST).exists()
+
+    def test_many_unusual_entries_still_fail_with_a_message(self, tree):
+        """Under pipefail, `find | head -n 1` could kill find and exit with no message."""
+        for i in range(2000):
+            (tree / "python" / "lib" / f"bad\nname{i}").write_text("x")
+        proc = _run("create", str(tree))
+        assert proc.returncode != 0
+        assert "unsupported character in path" in proc.stderr
+
+    def test_refuses_a_tree_with_no_files(self, tmp_path):
+        """With no files, `xargs shasum` would hash stdin instead."""
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        proc = subprocess.run(
+            ["/bin/bash", str(SCRIPT), "create", str(empty)],
+            input="not a release\n",
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+            timeout=60,
+        )
+        assert proc.returncode != 0
+        assert "no files" in proc.stderr
+        assert not (empty / MANIFEST).exists()
+
     def test_refuses_an_absolute_symlink(self, tree):
         (tree / "python" / "abs").symlink_to(tree / "python" / "bin" / "python3.13")
         assert _run("create", str(tree)).returncode != 0
