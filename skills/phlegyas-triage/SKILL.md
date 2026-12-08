@@ -20,7 +20,7 @@ Throughout, `R="$HOME/Library/Application Support/phlegyas/runtime/current/bin"`
 |---|---|---|
 | `Blocked by phlegyas: Blocked: ...` | guard, **Tier 1** | step 2 |
 | `Blocked by phlegyas: approval denied or timed out` | guard, blocking mode, Tier 3 | `~/.claude/pending-approvals/` and `~/.claude/phlegyas-hook-audit.jsonl` |
-| `guard runtime missing`, `guard error`, `unexpected arguments` | deploy problem, failing closed | `phlegyas-upgrade` skill (often a Python upgrade). If the runtime is missing, every tool call is blocked, so the human fixes it from a plain terminal |
+| `guard runtime missing`, `guard error`, `unexpected arguments` | deploy problem, failing closed | `phlegyas-upgrade` skill (with an older, venv-based release, often a Python upgrade). If the runtime is missing, every tool call is blocked, so the human fixes it from a plain terminal |
 | A normal Claude Code "Do you want to proceed?" prompt | **Claude Code's own permissions**, not phlegyas | below |
 | agy `deny` or a forced prompt | `phlegyas.agy_guard` (Tier 1 deny; credential names force a prompt) | step 2 |
 | `-p` run with `--permission-prompt-tool` denied | MCP server; its `audit.jsonl` (`AUDIT_LOG_FILE`, relative to the server's working directory) has `tier` and `reason` | step 2 |

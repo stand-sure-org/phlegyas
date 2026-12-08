@@ -40,7 +40,7 @@ The human builds the runtime from a tag, never from the working tree:
 ! scripts/release-runtime.sh 0.5.0
 ```
 
-It installs into `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`, smoke-tests it (self-tests, a dangerous sample exits 2, a safe sample exits 0), then switches `current`. `PHLEGYAS_BASE_PYTHON` picks the interpreter.
+It installs into `~/Library/Application Support/phlegyas/runtime/releases/<version>-<sha>/`, smoke-tests it (self-tests, a dangerous sample exits 2, a safe sample exits 0), then switches `current`. Each release carries its own pinned CPython, fetched with `uv`, so `uv` must be installed. The script only builds commits that are on upstream `main`.
 
 Agent verifies:
 

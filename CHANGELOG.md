@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+
+- `scripts/release-runtime.sh` now needs `uv` on PATH. The first build of each release downloads its pinned CPython, so it needs network access. Existing releases have no manifest, so they're rebuilt the next time you release or roll back to them.
+
+### Changed
+
+- **Each guard runtime release carries its own pinned CPython** (`PY_VERSION`, currently 3.13.15). It's a python-build-standalone build, fetched and checksummed by `uv python install`, with phlegyas installed into it. It used to be a venv on top of whatever `python3` was on PATH. A release no longer refers to anything outside itself, so `brew upgrade python` can't break the guard, and a release still works after being copied elsewhere. Every module is precompiled (hash-based `.pyc`), so running the guard never writes into the release. `PHLEGYAS_BASE_PYTHON` is gone.
+- **Releases have a manifest.** `scripts/runtime-manifest.sh` records every file (`.phlegyas-manifest.sha256`, plain `shasum -a 256` output) and every symlink (`.phlegyas-symlinks`). It refuses absolute links and links that point outside the release. The build smoke-tests, writes the manifest, smoke-tests again and checks that nothing changed. Re-pointing `current` at an existing release (a rollback) verifies its manifest first and refuses a release that no longer matches.
+
 ### Added
 
 - **Agent Skills** in `skills/`: `phlegyas-setup`, `phlegyas-upgrade`, `phlegyas-trust` and `phlegyas-triage`, for setting up and managing phlegyas with a coding agent. In each one the agent prepares and verifies, and a human runs every `sudo`, deploy and install step. `tests/test_skills.py` checks their frontmatter, the repo paths they reference and those rules.

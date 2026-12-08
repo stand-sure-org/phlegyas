@@ -5,18 +5,26 @@
 #
 # Builds from a COMMIT (git archive), never from the working tree, into
 #   ~/Library/Application Support/phlegyas/runtime/releases/<version>-<shortsha>/
-# as a fresh venv with a non-editable install, smoke-tests it, and only then
-# switches `current` with an atomic rename.
+# with its own pinned standalone CPython (python-build-standalone, fetched and
+# checksum-verified by `uv python install`), a non-editable install of phlegyas
+# into that interpreter, and every module precompiled. It smoke-tests the
+# release, writes a manifest of every file and symlink
+# (scripts/runtime-manifest.sh), smoke-tests again and checks the manifest still
+# matches (runs must not change a release), and only then switches `current`
+# with an atomic rename.
 #
-# If the release already exists it is smoke-tested again and `current` is
-# pointed at it, so rolling back is: scripts/release-runtime.sh <old-ref>.
+#   releases/<v>/python/       the interpreter, phlegyas in its site-packages
+#   releases/<v>/bin/python -> ../python/bin/python3   (the launcher's entry)
 #
-# The venv links to its base interpreter. If that interpreter goes away (for
-# example `brew upgrade python`), the launcher sees a missing runtime and
-# blocks every tool call. Re-run this script after upgrading Python.
+# Nothing in a release points outside it, so a release keeps working after
+# `brew upgrade python`, and can be copied elsewhere as a whole.
 #
-# Env (optional): PHLEGYAS_BASE_PYTHON, the interpreter to build with
-# (default: python3 on PATH; must be >= 3.11).
+# If the release already exists (with a manifest) the manifest is verified, it
+# is smoke-tested again and `current` is pointed at it, so rolling back is:
+# scripts/release-runtime.sh <old-ref>. Older releases without a manifest are
+# rebuilt.
+#
+# Requires: uv on PATH (and network access the first time a CPython is fetched).
 set -euo pipefail
 
 die() { echo "release-runtime: $*" >&2; exit 1; }
@@ -24,7 +32,10 @@ die() { echo "release-runtime: $*" >&2; exit 1; }
 [ $# -eq 1 ] || { echo "usage: $0 <git-ref>" >&2; exit 64; }
 REF=$1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-BASE_PY=${PHLEGYAS_BASE_PYTHON:-python3}
+# The interpreter every release is built with. Bump deliberately: it is part of
+# what each release pins.
+PY_VERSION="3.13.15"
+MANIFEST_SH="$REPO/scripts/runtime-manifest.sh"
 RUNTIME="$HOME/Library/Application Support/phlegyas/runtime"
 RELEASES="$RUNTIME/releases"
 MARKER=".phlegyas-release-ok"
@@ -73,6 +84,12 @@ smoke_test() {
     "$py" -I -c 'import sys, phlegyas
 assert phlegyas.__file__.startswith(sys.prefix), phlegyas.__file__' \
         || die "smoke: phlegyas is not installed inside the release"
+    # The interpreter itself must live in the release, not in Homebrew or a venv base.
+    "$py" -I -c 'import os, sys
+root = os.path.realpath(sys.argv[1])
+base = os.path.realpath(sys.base_prefix)
+assert base.startswith(root + os.sep), (base, root)' "$DEST" \
+        || die "smoke: the interpreter is not inside the release"
     "$py" -I -m phlegyas.guard --self-test || die "smoke: --self-test failed"
     # Older refs (rollbacks) predate the agy adapter; only test it when present.
     if "$py" -I -c 'import importlib.util, sys
@@ -93,21 +110,38 @@ sys.exit(0 if importlib.util.find_spec("phlegyas.agy_guard") else 1)'; then
 
 mkdir -p "$RELEASES"
 
-if [ -f "$DEST/$MARKER" ]; then
-    echo "release $NAME already built; re-running smoke test"
+if [ -f "$DEST/$MARKER" ] && [ -f "$DEST/.phlegyas-manifest.sha256" ]; then
+    echo "release $NAME already built; verifying its manifest and re-running smoke test"
+    "$MANIFEST_SH" verify "$DEST" || die "release $NAME no longer matches its manifest"
+    smoke_test
 else
-    "$BASE_PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
-        || die "$BASE_PY is older than 3.11 (set PHLEGYAS_BASE_PYTHON)"
+    command -v uv >/dev/null || die "uv is required (https://docs.astral.sh/uv/)"
     rm -rf "$DEST"
     BUILDING=1
-    mkdir "$WORK/src"
+    mkdir "$WORK/src" "$WORK/py"
     git -C "$REPO" archive --format=tar "$SHA" | tar -x -C "$WORK/src"
-    echo "building $NAME from $SHA"
-    "$BASE_PY" -m venv "$DEST"
-    "$DEST/bin/python" -m pip install --quiet --disable-pip-version-check "$WORK/src"
+    echo "building $NAME from $SHA with CPython $PY_VERSION"
+    uv python install --quiet --no-bin --install-dir "$WORK/py" "$PY_VERSION" \
+        || die "cannot install CPython $PY_VERSION"
+    PY_SRC=("$WORK/py/cpython-$PY_VERSION-"*)
+    [ ${#PY_SRC[@]} -eq 1 ] && [ -d "${PY_SRC[0]}" ] && [ ! -L "${PY_SRC[0]}" ] \
+        || die "unexpected uv install layout under $WORK/py"
+    mkdir -p "$DEST/bin"
+    cp -a "${PY_SRC[0]}" "$DEST/python"
+    ln -s ../python/bin/python3 "$DEST/bin/python"
+    # The standalone build marks itself EXTERNALLY-MANAGED; this interpreter is ours.
+    "$DEST/bin/python" -I -m pip install --quiet --disable-pip-version-check \
+        --no-warn-script-location --break-system-packages "$WORK/src"
+    # Precompile everything with hash-based, unchecked .pyc files, so no run
+    # (and no copy with new mtimes) ever writes bytecode into the release.
+    "$DEST/bin/python" -I -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+        "$DEST/python/lib" >/dev/null || true
+    smoke_test
+    "$MANIFEST_SH" create "$DEST"
+    smoke_test
+    "$MANIFEST_SH" verify "$DEST" || die "smoke tests changed the release (unexpected bytecode?)"
 fi
 
-smoke_test
 printf '%s\n' "$SHA" > "$DEST/$MARKER"
 BUILDING=
 
