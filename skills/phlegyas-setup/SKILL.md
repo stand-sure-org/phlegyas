@@ -102,8 +102,9 @@ Use the `phlegyas-trust` skill. The store lives next to the policy, with the sam
 
 `allowManagedHooksOnly: true` turns off **every** user, project, local, agent-frontmatter and non-forced plugin hook, for **every** event. It also turns off the user's `statusLine`, with no error. Before drafting anything:
 
-1. List the hooks in `~/.claude/settings.json`, project `.claude/settings*.json` and `~/.claude/plugins/cache/*/*/*/hooks/hooks.json`, plus any `statusLine` in `~/.claude/settings.json`. Show the human the list. To keep the status line, copy its `statusLine` block unchanged into the managed file.
+1. List the hooks in `~/.claude/settings.json`, project `.claude/settings*.json` and `~/.claude/plugins/cache/*/*/*/hooks/hooks.json`, plus any `statusLine` in `~/.claude/settings.json`. Show the human the list. To keep the status line, copy its `statusLine` block into the managed file, pointing at a root-owned copy of its script (step 2).
 2. Mark the ones to move into managed settings. Never move a hook that rewrites tool input (`updatedInput`). Flag other guard hooks (push-to-main, git interceptors): they stop silently.
+   For every hook and the `statusLine` that moves: the managed command must point at a root-owned copy, not at `~/.claude/hooks/`. A file the user can write runs outside the guard, and a `PreToolUse` hook edited to return `updatedInput` could rewrite tool input after the guard approved it. Draft the `sudo install` lines into `/Library/Application Support/ClaudeCode/hooks` for the human. Read each script and flag what it runs or reads from user-owned places: `/opt/homebrew`, version-manager interpreters, and configs that can run commands (an oh-my-posh theme's `command` segment). Those stay open to change until they are root-owned too; see "Keep every managed command root-owned" in `deploy/README.md`.
 3. Draft the merged file from `deploy/managed-settings.example.json` (plus the existing managed file, if any) at `/tmp/managed-settings.json`, and validate it. A broken managed file stops Claude Code from starting.
 
 ```sh

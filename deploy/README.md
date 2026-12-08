@@ -201,8 +201,9 @@ every event**, not just `PreToolUse`. That includes `SessionStart`, `Stop`, `Pos
 `UserPromptSubmit` and the rest.
 
 It also turns off the **`statusLine`** in user settings: sessions started after the install show no
-status line, with no error. To keep it, copy the user's `statusLine` block unchanged into the
-managed settings file. Claude Code picks it up without a restart.
+status line, with no error. To keep it, copy the user's `statusLine` block into the managed
+settings file, with its command pointing at a root-owned copy of the script (next section).
+Claude Code picks it up without a restart.
 
 Before installing:
 
@@ -212,8 +213,55 @@ Before installing:
   input (`updatedInput`). Such a hook runs in parallel with the guard and can change what
   actually runs after the guard judged it; that is exactly what `allowManagedHooksOnly` prevents.
   Replace those some other way, such as a wrapper command outside hooks.
+- Install each one you move root-owned, as the next section describes. A hook left in a file you
+  can write is one edit away from becoming a hook that rewrites tool input.
 - Pay particular attention to other **guard** hooks, such as hooks that stop pushes to main or
   intercept git. They stop running silently.
+
+### Keep every managed command root-owned
+
+Every command in managed settings, each hook and the `statusLine`, runs as you, outside the
+guard, every time its event fires. If the script lives in a file you can write, such as
+`~/.claude/hooks/`, any process running as you can change what runs, and the guard never sees
+the change. A `PreToolUse` hook can also return `updatedInput` and rewrite a tool call after the
+guard approved it. Managed settings protect the list of commands, not the files they point at.
+
+So, for each command you put in managed settings:
+
+1. **Install the script root-owned**, in a folder only root can write, and point the command at
+   that copy:
+
+   ```sh
+   sudo install -d -o root -g wheel -m 755 "/Library/Application Support/ClaudeCode/hooks"
+   sudo install -o root -g wheel -m 755 ~/.claude/hooks/statusline-wrapper.sh \
+       "/Library/Application Support/ClaudeCode/hooks/"
+   ```
+
+2. **Check what the script runs.** Everything it executes must be root-owned too. `/bin`,
+   `/usr/bin` and `/usr/sbin` are. Homebrew's `/opt/homebrew` belongs to you, so a hook that calls
+   `jq` or `oh-my-posh` from there is still yours to change. Set a fixed `PATH` at the top of the
+   script (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`) and call anything else by its root-owned path, or
+   copy that binary into the same folder. Watch for `python3`, `node` and other interpreters from
+   Homebrew or a version manager: they run whatever their own user-owned libraries contain.
+
+3. **Check what it reads.** A config file that can name commands is code. An oh-my-posh theme, for
+   example, can run commands through its `command` segment. Install such files root-owned next to
+   the script, and pass their root-owned path.
+
+4. **Repeat after every change.** Edit the copy in your home folder, review the diff, then
+   `sudo install` again. Nothing updates the root-owned copies by itself.
+
+To list what managed settings run today, and who owns each file:
+
+```sh
+python3 -c 'import json,shlex; d=json.load(open("/Library/Application Support/ClaudeCode/managed-settings.json")); cmds=[h["command"] for es in d.get("hooks",{}).values() for e in es for h in e.get("hooks",[])]+([d["statusLine"]["command"]] if "statusLine" in d else []); print("\n".join(sorted({w for c in cmds for w in shlex.split(c) if w.startswith("/")})))' \
+    | while read -r f; do [ -e "$f" ] && /usr/bin/stat -f '%Su %Sp %N' "$f"; done
+```
+
+Anything not owned by `root`, or writable by group or others, is still open to change. The list
+doesn't look inside `sh -c '...'` strings, so read those commands yourself. The guard
+itself already passes this test: its launcher and runtime are root-owned, and the launcher checks
+the runtime on every call.
 
 ## 4. Restart sessions
 
