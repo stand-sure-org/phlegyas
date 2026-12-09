@@ -26,6 +26,7 @@ against the full text.
 from __future__ import annotations
 
 import re
+import shlex
 
 
 class _Unparseable(Exception):
@@ -380,8 +381,6 @@ def _raw_words(command: str) -> list[str] | None:
 
 def _unquote(word: str) -> str | None:
     """The word as the shell sees it, or None when it isn't one plain word."""
-    import shlex
-
     try:
         parts = shlex.split(word)
     except ValueError:
