@@ -1213,6 +1213,31 @@ def test_quoted_messages_stay_inert(command):
     assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is False
 
 
+# --- Unquoted heredocs expand $(...) (adversarial review, 2026-12-09) -----
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"$({_R} -rf /)",
+        f"`{_R} -rf /`",
+        "$(git push --force origin main)",
+        "x $(terraform destroy) y",
+    ],
+)
+@pytest.mark.parametrize(
+    "opener", ["cat <<EOF > /dev/null", "cat > notes.md <<EOF", "tee x <<-EOF"]
+)
+def test_unquoted_heredoc_body_that_substitutes_is_checked(opener, body):
+    command = f"{opener}\n{body}\nEOF"
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is True
+
+
+def test_quoted_heredoc_body_stays_inert_even_with_substitution():
+    command = f"cat <<'EOF' > notes.md\n$({_R} -rf /)\nEOF"
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is False
+
+
 # --- agy review round 2: wrappers, keywords, split words (2026-12-09) -----
 
 _QR = f"'{_R}'"

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tier 2 approved a command by how it started, whatever followed.** `ls ; <anything>`, `git status; curl -X POST …` and `ls | python3` were auto-approved as safe. Tier 2 now refuses chaining (`;`, `&&`, `||`, `&`), command substitution, process substitution, newlines and redirects other than to `/dev/null`. A pipeline is approved only when every stage is safe by itself. The one substitution still allowed is the literal commit-message form `"$(cat <<'EOF' … EOF)"` with a quoted delimiter.
 - **Splitting a command name with quotes hid it from Tier 1.** `r''m`, `'rm'` and `r\m` all run `rm`. Tier 1 now also checks the command with quoting removed from the names of the commands it runs; arguments keep their quotes, so quoted search patterns and messages still read as data.
 - **`awk` and `curl`/`wget` file writes were auto-approved.** `awk 'BEGIN{system(…)}'` runs any command, and `curl -o`, `-O`, `-K` and `wget -O`, `-P` write files or read a config. They now go to Tier 3.
-- These three were found in an adversarial review by agy.
+- **A heredoc body could hide a command that runs.** Tier 1 ignored the body of `cat <<EOF … EOF`, as text written to a file. With an unquoted delimiter the shell expands that body, so `$(…)` or backticks in it run. Tier 1 now checks such a body; a body behind a quoted delimiter (`<<'EOF'`) is still ignored.
+- These four were found in an adversarial review by agy.
 
 ## [0.6.0] - 2026-12-08
 
