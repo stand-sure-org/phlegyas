@@ -373,5 +373,7 @@ again replaces the `phlegyas` entry. agy loads hooks at session start, so restar
   running as you can remove the entry.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.
+- The command runs under `/bin/dash`, whatever shell agy uses. Starting it, a SIP-protected
+  binary, drops `DYLD_*` variables, which the runtime's ad-hoc signed python would otherwise honour.
 - If the runtime is missing, the hook prints a `deny`. If the hook crashes or times out, agy
   refuses the tool call (verified: a hook that exits non-zero blocks it).

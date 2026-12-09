@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"/Library/Application Support/Phlegyas/runtime/current/bin/python\"; if [ -x \"$R\" ]; then exec \"$R\" -I -m phlegyas.agy_guard; fi; echo '{\"decision\":\"deny\",\"reason\":\"phlegyas: guard runtime missing; failing closed\"}'",
+            "command": "/bin/dash -c 'R=\"/Library/Application Support/Phlegyas/runtime/current/bin/python\"; if [ -x \"$R\" ]; then exec \"$R\" -I -m phlegyas.agy_guard; fi; echo \"{\\\"decision\\\":\\\"deny\\\",\\\"reason\\\":\\\"phlegyas: guard runtime missing; failing closed\\\"}\"'",
             "timeout": 15
           }
         ]
