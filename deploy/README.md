@@ -295,9 +295,9 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 Managed settings run:
 
 ```sh
-/bin/sh -c 'L="/Library/Application Support/Phlegyas/libexec/phlegyas-guard.sh";
+/bin/dash -c 'L="/Library/Application Support/Phlegyas/libexec/phlegyas-guard.sh";
   [ -f "$L" ] || { echo "phlegyas: guard launcher missing; failing closed" >&2; exit 2; };
-  exec /bin/sh "$L"'
+  exec /bin/dash "$L"'
 ```
 
 `phlegyas-guard.sh` then:
@@ -318,7 +318,11 @@ Every failure exits **2**, with its own message:
 
 - There's no fallback to a runtime in your home folder, and no environment variable changes
   the paths.
-- `/bin/sh` and `/usr/bin/stat` are on the sealed system volume.
+- `/bin/dash` and `/usr/bin/stat` are on the sealed system volume.
+- It uses `dash`, not `/bin/sh`. `/bin/sh` is bash, which imports functions exported in the
+  environment (`BASH_FUNC_read%%=...`), and one named `read`, `cd` or `pwd` could skip or redirect
+  the checks. `dash` imports none. Starting it, like any SIP-protected binary, also drops `DYLD_*`
+  variables, so they never reach the runtime's python.
 - A missing runtime exits **2**, which means block. A missing interpreter would give 127, which
   is non-blocking.
 - `-I` ignores `PYTHONPATH`, the user site and the cwd.

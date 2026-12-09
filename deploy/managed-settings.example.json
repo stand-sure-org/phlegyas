@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/sh -c 'L=\"/Library/Application Support/Phlegyas/libexec/phlegyas-guard.sh\"; [ -f \"$L\" ] || { echo \"phlegyas: guard launcher missing; failing closed\" >&2; exit 2; }; exec /bin/sh \"$L\"'",
+            "command": "/bin/dash -c 'L=\"/Library/Application Support/Phlegyas/libexec/phlegyas-guard.sh\"; [ -f \"$L\" ] || { echo \"phlegyas: guard launcher missing; failing closed\" >&2; exit 2; }; exec /bin/dash \"$L\"'",
             "timeout": 240,
             "onFailure": "block"
           }

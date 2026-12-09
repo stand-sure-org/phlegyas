@@ -108,7 +108,7 @@ def _fake_tree(base: Path, name: str = "0.5.0-abcdef12", python: str | None = No
 class TestLauncher:
     def _cmd(self, which: str, tmp_path: Path, owner: str | None = None) -> list[str]:
         launcher = _test_launcher(tmp_path, tmp_path / "Phlegyas", owner)
-        return ["/bin/sh", str(launcher)] if which == "file" else _managed_cmd(launcher)
+        return [str(launcher)] if which == "file" else _managed_cmd(launcher)
 
     def test_missing_runtime_exits_2(self, which, tmp_path):
         proc = _launch(self._cmd(which, tmp_path), tmp_path)
@@ -185,6 +185,41 @@ class TestLauncher:
         assert proc.returncode == 2
         assert "not root-owned or is writable by others" in proc.stderr
 
+    def test_exported_read_cannot_skip_the_owner_check(self, which, tmp_path):
+        """bash imports BASH_FUNC_*%% functions; one named `read` would end the check loop."""
+        _fake_tree(tmp_path / "Phlegyas")
+        cmd = self._cmd(which, tmp_path, owner="nobody")
+        env = _env(tmp_path) | {"BASH_FUNC_read%%": "() { return 1; }"}
+        proc = subprocess.run(
+            cmd, input=SAFE, capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60
+        )
+        assert proc.returncode == 2, proc.stderr
+        assert "not root-owned or is writable by others" in proc.stderr
+
+    def test_exported_cd_and_pwd_cannot_redirect_the_runtime(self, which, tmp_path):
+        """Functions named `cd` and `pwd` could point the launcher at another runtime."""
+        _fake_tree(tmp_path / "Phlegyas", python="#!/bin/sh\necho LEGIT\n")
+        evil = tmp_path / "evil"
+        _fake_tree(evil, python="#!/bin/sh\necho HIJACKED\n")
+        target = evil / "runtime" / "releases" / "0.5.0-abcdef12"
+        env = _env(tmp_path) | {
+            "BASH_FUNC_cd%%": "() { return 0; }",
+            "BASH_FUNC_pwd%%": f"() {{ echo '{target}'; }}",
+            "BASH_FUNC_read%%": "() { return 1; }",
+        }
+        proc = subprocess.run(
+            self._cmd(which, tmp_path),
+            input=SAFE,
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp_path,
+            timeout=60,
+        )
+        assert "HIJACKED" not in proc.stdout
+        assert proc.stdout.strip() == "LEGIT", proc.stderr
+        assert proc.returncode == 0, proc.stderr
+
     def test_home_runtime_is_never_used(self, which, tmp_path):
         """A runtime in the user's home must not be picked up as a fallback."""
         user_rt = tmp_path / "Library" / "Application Support" / "phlegyas" / "runtime"
@@ -198,8 +233,12 @@ class TestShippedLauncher:
     text = LAUNCHER.read_text()
 
     def test_uses_only_the_sealed_system_shell(self):
-        assert self.text.splitlines()[0] == "#!/bin/sh"
-        assert _managed_hook()["hook"]["command"].startswith("/bin/sh -c ")
+        """dash, not /bin/sh: bash (which /bin/sh is) imports BASH_FUNC_* functions."""
+        assert self.text.splitlines()[0] == "#!/bin/dash"
+        command = _managed_hook()["hook"]["command"]
+        assert command.startswith("/bin/dash -c ")
+        assert 'exec /bin/dash "$L"' in command
+        assert "/bin/sh" not in command
 
     def test_points_at_the_root_runtime_owned_by_root(self):
         assert f'BASE="{ROOT_BASE}"\n' in self.text
