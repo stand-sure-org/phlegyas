@@ -1,0 +1,48 @@
+{
+  "permissions": {
+    "allow": [
+      "command(/opt/mac-health/bin/mac-health-query)",
+      "command(/usr/bin/log)",
+      "command(log)",
+      "command(/bin/ps)",
+      "command(ps)",
+      "command(/usr/sbin/ioreg)",
+      "command(ioreg)",
+      "command(vm_stat)",
+      "command(uptime)",
+      "command(ls)",
+      "command(head)",
+      "command(tail)",
+      "command(grep)",
+      "command(wc)",
+      "command(cut)",
+      "command(tr)"
+    ],
+    "deny": [
+      "write_file(*)",
+      "edit_file(*)",
+      "command(curl)",
+      "command(wget)",
+      "command(nc)",
+      "command(awk)",
+      "command(sed)",
+      "command(sort)",
+      "command(find)",
+      "command(xargs)",
+      "command(python3)",
+      "command(perl)",
+      "command(ruby)",
+      "command(osascript)",
+      "command(launchctl)",
+      "command(sysctl)",
+      "command(memory_pressure)",
+      "command(logcli)",
+      "command(promtool)",
+      "command(openclaw)",
+      "command(sqlite3)",
+      "command(security)",
+      "command(gh)",
+      "command(git)"
+    ]
+  }
+}
