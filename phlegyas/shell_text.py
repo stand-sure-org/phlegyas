@@ -308,3 +308,87 @@ def inert_skeleton(command: str) -> str:
     if _EXECUTOR_RE.search(skeleton):
         return command
     return skeleton
+
+
+# --- quote-split words -----------------------------------------------------
+
+_WORD_OPS = set(";&|()<>")
+# Words after which the next word is still the command being run.
+_RUNS_NEXT = {"sudo", "env", "command", "exec", "nice", "nohup", "time", "builtin", "xargs"}
+
+
+def _raw_words(command: str) -> list[str] | None:
+    """Split like the shell, keeping each word's quotes; operators are words too."""
+    words: list[str] = []
+    cur = ""
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            cur += c
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < len(command):
+                cur += command[i + 1]
+                i += 1
+        elif c in "'\"":
+            quote = c
+            cur += c
+        elif c == "\\" and i + 1 < len(command):
+            cur += c + command[i + 1]
+            i += 1
+        elif c.isspace() or c in _WORD_OPS:
+            if cur:
+                words.append(cur)
+                cur = ""
+            if c in _WORD_OPS:
+                words.append(c)
+        else:
+            cur += c
+        i += 1
+    if quote:
+        return None
+    if cur:
+        words.append(cur)
+    return words
+
+
+def dequote_words(command: str) -> str | None:
+    """Return ``command`` with quoting undone in the names of the commands it runs.
+
+    ``r''m``, ``'rm'``, ``'r'm`` and ``r\\m`` all run ``rm``, but a regex sees none
+    of them as ``rm``. Only words in command position are dequoted: the first
+    word, a word after an operator (``;``, ``|``, ``&``, ``(``), and a word after
+    ``sudo``, ``env`` and the like (skipping ``VAR=value``). Arguments keep their
+    quotes, so a quoted search pattern or message still reads as data.
+
+    This is an extra view for Tier 1; the command as written is checked too.
+    Returns None when the command can't be split (an unbalanced quote).
+    """
+    import shlex
+
+    words = _raw_words(command)
+    if words is None:
+        return None
+    out: list[str] = []
+    command_next = True
+    for word in words:
+        if word in _WORD_OPS:
+            out.append(word)
+            command_next = word in ";&|("
+            continue
+        if command_next and "=" in word and not word.startswith(("'", '"')):
+            out.append(word)  # VAR=value before the command
+            continue
+        if command_next:
+            try:
+                parts = shlex.split(word)
+            except ValueError:
+                parts = [word]
+            name = parts[0] if len(parts) == 1 else word
+            out.append(name)
+            command_next = name in _RUNS_NEXT
+            continue
+        out.append(word)
+    return " ".join(out)

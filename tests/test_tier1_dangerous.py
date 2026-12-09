@@ -1176,3 +1176,38 @@ class TestStrippingFailsClosed:
     )
     def test_real_command_beside_stripped_text_is_blocked(self, command):
         assert _blocked(command) is True
+
+
+# --- Quote-split command names (adversarial review, 2026-12-09) ----------
+
+_R = "rm"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "r''m -rf /",
+        'r""m -rf /',
+        "r\\m -rf /",
+        f"'{_R}' -rf /",
+        f'"{_R}" -rf /',
+        "'r'm -rf /",
+        "ls ; r''m -rf /",
+        "ls;r''m -rf /",
+        "g''it push --force origin main",
+    ],
+)
+def test_quote_split_command_names_are_still_dangerous(command):
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is True
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f'git commit -m "drop {_R} -rf usage"',
+        "git commit -m 'stop forcing pushes to main'",
+        "ls 'my folder'",
+    ],
+)
+def test_quoted_messages_stay_inert(command):
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is False

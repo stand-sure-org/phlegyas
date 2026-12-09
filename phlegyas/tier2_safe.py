@@ -383,7 +383,8 @@ class SafeOperationDetector:
         re.compile(r"^sort(\s+|$)", re.IGNORECASE),
         re.compile(r"^uniq(\s+|$)", re.IGNORECASE),
         re.compile(r"^cut\s+", re.IGNORECASE),
-        re.compile(r"^awk\s+", re.IGNORECASE),
+        # awk is not here: awk 'BEGIN{system(...)}' runs any command.
+        re.compile(r"^(?!)awk\s+", re.IGNORECASE),
         re.compile(r"^sed\s+-n\s+(?!.*-i)", re.IGNORECASE),
         re.compile(r"^basename\s+", re.IGNORECASE),
         re.compile(r"^dirname\s+", re.IGNORECASE),
@@ -456,8 +457,23 @@ class SafeOperationDetector:
 
     # Dangerous curl/wget flags that bypass safe research auto-approve
     DANGEROUS_CURL_WGET = re.compile(
-        r"-X\s*(DELETE|POST|PUT|PATCH)\b|--data\b|-d\s|-F\s|--upload-file\b|--form\b|--delete\b",
+        r"-X\s*(DELETE|POST|PUT|PATCH)\b|--data\b|-d\s|-F\s|--upload-file\b|--form\b|--delete\b"
+        r"|--output\b|--remote-name|--config\b|--post-(data|file)\b|--directory-prefix\b",
         re.IGNORECASE,
+    )
+    # Short-option clusters that write a file or read a config: curl -o/-O/-K/-T,
+    # wget -O/-P, also inside clusters such as -sSLo. Case-sensitive on purpose.
+    DANGEROUS_SHORT_FLAGS = re.compile(r"(?<!\S)-[A-Za-z]*[oOKTP]")
+
+    # Text that chains, substitutes or redirects; none of it is auto-approved.
+    # Pipes are handled separately (every stage must be safe on its own).
+    _ALLOWED_REDIRECTS = re.compile(r"\s*(?:2>&1|[12]?>\s*/dev/null)(?=\s|$|\|)")
+    _UNSAFE_SHELL = re.compile(r"[;&<>`\n\r]|\$\(|\|\|")
+    # The one substitution allowed: "$(cat <<'EOF' ... EOF)", how commit and PR
+    # messages are passed. A quoted delimiter keeps the body literal, so the
+    # substitution only runs cat. The whole thing must sit inside double quotes.
+    _QUOTED_HEREDOC_CAT = re.compile(
+        r'"\$\(cat\s+<<-?\s*([\'"])(\w+)\1\n.*?\n[ \t]*\2[ \t]*\n[ \t]*\)"', re.DOTALL
     )
 
     # Built-in safe write directories
@@ -552,6 +568,23 @@ class SafeOperationDetector:
         # Strip safe prefixes (venv activation, cd) before pattern matching
         command = self._SAFE_PREFIXES.sub("", command).strip()
 
+        # A safe prefix says nothing about what follows it: `ls ; anything`.
+        # Refuse chaining, substitution and redirects (other than to /dev/null),
+        # and require every stage of a pipeline to be safe by itself.
+        bare = self._QUOTED_HEREDOC_CAT.sub("MESSAGE", command)
+        bare = self._ALLOWED_REDIRECTS.sub(" ", bare)
+        if self._UNSAFE_SHELL.search(bare):
+            return False, None
+        stages = [stage.strip() for stage in bare.split("|")]
+        if not all(stages):
+            return False, None
+        results = [self._check_simple_command(stage) for stage in stages]
+        if not all(ok for ok, _ in results):
+            return False, None
+        return results[0]
+
+    def _check_simple_command(self, command: str) -> tuple[bool, str | None]:
+        """Check one command with no chaining, substitution or redirect."""
         # Check git operations
         for pattern in self.SAFE_GIT_PATTERNS:
             if pattern.search(command):
@@ -596,7 +629,9 @@ class SafeOperationDetector:
         for pattern in self.SAFE_RESEARCH_PATTERNS:
             if pattern.search(command):
                 # Only safe if not using dangerous flags
-                if not self.DANGEROUS_CURL_WGET.search(command):
+                if not self.DANGEROUS_CURL_WGET.search(command) and not (
+                    self.DANGEROUS_SHORT_FLAGS.search(command)
+                ):
                     return True, "web research"
 
         # Check user-defined bash patterns

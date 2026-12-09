@@ -301,7 +301,6 @@ def safe_info_commands() -> list[str]:
         "sort names.txt",
         "uniq",
         "cut -d: -f1 /etc/passwd",
-        "awk '{print $1}' file.txt",
         "sed -n '1,10p' file.txt",
         "basename /path/to/file.txt",
         "dirname /path/to/file.txt",
