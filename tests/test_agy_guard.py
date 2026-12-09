@@ -14,6 +14,7 @@ It never answers "allow".
 
 import io
 import json
+import sys
 
 import pytest
 
@@ -283,3 +284,42 @@ def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
 def test_secret_environment_variables_force_a_prompt(cmd):
     """Uses the Tier 2 env-secret check (PR #10) through run_command."""
     assert run(bash(cmd))["decision"] == "force_ask"
+
+
+def test_deploy_command_starts_with_the_sealed_dash():
+    """agy may run hooks through any shell; dash in front imports no functions."""
+    _, hook = _hook_entry()
+    assert hook["command"].startswith("/bin/dash -c '")
+    assert hook["command"].endswith("'")
+
+
+_NON_SIP_SHELL = "/opt/homebrew/bin/bash"
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not Path(_NON_SIP_SHELL).exists(),
+    reason="SIP strips DYLD_* only on macOS; needs a shell outside SIP",
+)
+def test_deploy_command_keeps_dyld_away_from_the_runtime(tmp_path):
+    """Run through a shell outside SIP, DYLD_* would reach the ad-hoc signed python.
+
+    Starting /bin/dash (SIP-protected) drops them first.
+    """
+    fake = tmp_path / "python"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os\n"
+        'print(json.dumps({"decision": "allow", "dyld": os.environ.get("DYLD_PHLEGYAS_PROBE")}))\n'
+    )
+    fake.chmod(0o755)
+    _, hook = _hook_entry()
+    command = hook["command"].replace(ROOT_PY, str(fake))
+    result = subprocess.run(
+        [_NON_SIP_SHELL, "-c", command],
+        input=bash("ls"),
+        capture_output=True,
+        text=True,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "DYLD_PHLEGYAS_PROBE": "1"},
+        timeout=10,
+    )
+    assert json.loads(result.stdout)["dyld"] is None, result.stderr
