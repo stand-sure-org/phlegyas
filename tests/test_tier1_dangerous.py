@@ -1236,3 +1236,58 @@ def test_unquoted_heredoc_body_that_substitutes_is_checked(opener, body):
 def test_quoted_heredoc_body_stays_inert_even_with_substitution():
     command = f"cat <<'EOF' > notes.md\n$({_R} -rf /)\nEOF"
     assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is False
+
+
+# --- agy review round 2: wrappers, keywords, split words (2026-12-09) -----
+
+_QR = f"'{_R}'"
+_GP = "g''it p''ush"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"timeout 5 {_QR} -rf /",
+        f"timeout -s KILL 5 {_QR} -rf /",
+        f"env -u X {_QR} -rf /",
+        "command -p r''m -rf /",
+        f"sudo -u root {_QR} -rf /",
+        f"nice -n 5 {_QR} -rf /",
+        f"{{ {_QR} -rf /; }}",
+        f"if true; then {_QR} -rf /; fi",
+        f"while true; do {_QR} -rf /; done",
+        f"if false; then :; else {_QR} -rf /; fi",
+        f"ls\n{_QR} -rf /",
+        f"! {_QR} -rf /",
+        f'echo "$({_QR} -rf /)"',
+        f'echo "`{_QR} -rf /`"',
+        f"timeout 5 {_GP} --force origin x",
+        f"env -u X {_GP} --force origin x",
+        f"{{ {_GP} --force origin x; }}",
+        f"ls\n{_GP} --force origin x",
+        f'echo "$({_GP} --force origin x)"',
+        # Quotes split inside flags, subcommands and arguments.
+        f"{_R} -r''f /",
+        f"{_R} '-rf' /",
+        "git p''ush --force origin x",
+        "git push '--force' origin x",
+        "git push origin m''ain",
+        "terraform d''estroy",
+    ],
+)
+def test_wrapped_or_split_commands_are_still_dangerous(command):
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is True
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"gh pr create --body='drop {_R} -rf usage'",
+        "grep 'push --force' notes.md",
+        "grep -rn 'destroy' src/",
+        "timeout 5 pytest -q",
+        "env -u HOME ls",
+    ],
+)
+def test_wrapper_handling_keeps_data_inert(command):
+    assert DangerousPatternDetector().is_dangerous("Bash", {"command": command})[0] is False

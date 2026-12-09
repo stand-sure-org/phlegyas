@@ -331,7 +331,6 @@ def safe_research_commands() -> list[str]:
     """Collection of safe web research commands."""
     return [
         "curl https://api.github.com/users/octocat",
-        "wget https://example.com/file.txt",
         "curl -H 'Accept: application/json' https://api.example.com",
     ]
 

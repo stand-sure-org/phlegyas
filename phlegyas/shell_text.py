@@ -26,6 +26,7 @@ against the full text.
 from __future__ import annotations
 
 import re
+import shlex
 
 
 class _Unparseable(Exception):
@@ -317,9 +318,33 @@ def inert_skeleton(command: str) -> str:
 
 # --- quote-split words -----------------------------------------------------
 
-_WORD_OPS = set(";&|()<>")
+_WORD_OPS = set(";&|()<>\n")
+# Operators after which the next word is a command.
+_COMMAND_OPS = set(";&|(\n")
 # Words after which the next word is still the command being run.
-_RUNS_NEXT = {"sudo", "env", "command", "exec", "nice", "nohup", "time", "builtin", "xargs"}
+_RUNS_NEXT = {
+    "sudo",
+    "env",
+    "command",
+    "exec",
+    "nice",
+    "nohup",
+    "time",
+    "timeout",
+    "builtin",
+    "xargs",
+}
+# Reserved words that start a command list; the word after them is a command.
+_KEYWORDS = {"{", "!", "if", "then", "do", "else", "elif", "while", "until"}
+# Options of those wrappers that take the next word as their value.
+_WRAPPER_ARG_OPTIONS = {
+    "sudo": {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-T"},
+    "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
+    "nice": {"-n", "--adjustment"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S"},
+    "exec": {"-a"},
+}
 
 
 def _raw_words(command: str) -> list[str] | None:
@@ -359,41 +384,118 @@ def _raw_words(command: str) -> list[str] | None:
     return words
 
 
+def _unquote(word: str) -> str | None:
+    """The word as the shell sees it, or None when it isn't one plain word."""
+    try:
+        parts = shlex.split(word)
+    except ValueError:
+        return None
+    return parts[0] if len(parts) == 1 else None
+
+
+def _dequote_argument(word: str) -> str:
+    """Undo quoting that splits an argument, but keep quoted data as written.
+
+    ``-r''f``, ``p''ush`` and ``m''ain`` are one plain word to the shell, so they
+    are dequoted. A word that is wholly one quoted string (``'needle'``) is data
+    and keeps its quotes, unless it is a flag (``'--force'``). Anything whose
+    value holds whitespace (``--body='a message'``) keeps its quotes too.
+    """
+    if not any(c in word for c in "'\"\\"):
+        return word
+    value = _unquote(word)
+    if value is None or any(c.isspace() for c in value):
+        return word
+    wholly_quoted = word[0] in "'\"" and word[-1] == word[0] and value == word[1:-1]
+    if wholly_quoted and not value.startswith("-"):
+        return word
+    return value
+
+
+def _substitutions(word: str) -> list[str]:
+    """The text of each ``$(...)`` and backtick substitution in a word.
+
+    Inside double quotes these still run; a single-quoted word is literal.
+    """
+    if word.startswith("'"):
+        return []
+    found: list[str] = []
+    i = 0
+    while (start := word.find("$(", i)) != -1:
+        depth = 0
+        for j in range(start + 1, len(word)):
+            if word[j] == "(":
+                depth += 1
+            elif word[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    found.append(word[start + 2 : j])
+                    break
+        i = start + 2
+    ticks = word.split("`")
+    found.extend(ticks[1:-1:2])
+    return found
+
+
 def dequote_words(command: str) -> str | None:
-    """Return ``command`` with quoting undone in the names of the commands it runs.
+    """Return ``command`` with the quoting that hides what it runs undone.
 
     ``r''m``, ``'rm'``, ``'r'm`` and ``r\\m`` all run ``rm``, but a regex sees none
-    of them as ``rm``. Only words in command position are dequoted: the first
-    word, a word after an operator (``;``, ``|``, ``&``, ``(``), and a word after
-    ``sudo``, ``env`` and the like (skipping ``VAR=value``). Arguments keep their
-    quotes, so a quoted search pattern or message still reads as data.
+    of them as ``rm``. Words in command position are dequoted: the first word, a
+    word after an operator or newline, after a reserved word (``{``, ``!``,
+    ``then``, ``do``...), and after ``sudo``, ``env``, ``timeout`` and the like
+    (skipping their options, ``VAR=value`` and timeout's duration). Arguments
+    lose quotes only where the quotes split one word (``-r''f``, ``m''ain``) or
+    wrap a flag; a quoted search pattern or message still reads as data.
+    Substitutions inside double quotes are dequoted too and appended.
 
     This is an extra view for Tier 1; the command as written is checked too.
     Returns None when the command can't be split (an unbalanced quote).
     """
-    import shlex
-
     words = _raw_words(command)
     if words is None:
         return None
     out: list[str] = []
+    nested: list[str] = []
     command_next = True
+    wrapper: str | None = None
+    option_value_next = False
+    duration_next = False
     for word in words:
         if word in _WORD_OPS:
             out.append(word)
-            command_next = word in ";&|("
+            command_next = word in _COMMAND_OPS
+            wrapper, option_value_next, duration_next = None, False, False
+            continue
+        for inner in _substitutions(word):
+            view = dequote_words(inner)
+            if view is not None:
+                nested.append(view)
+        if option_value_next:
+            out.append(word)
+            option_value_next = False
+            continue
+        if wrapper and word.startswith("-"):
+            flag = _dequote_argument(word)
+            out.append(flag)
+            option_value_next = flag in _WRAPPER_ARG_OPTIONS.get(wrapper, ())
+            continue
+        if duration_next:
+            out.append(word)
+            duration_next = False
             continue
         if command_next and "=" in word and not word.startswith(("'", '"')):
             out.append(word)  # VAR=value before the command
             continue
+        if command_next and word in _KEYWORDS:
+            out.append(word)
+            continue
         if command_next:
-            try:
-                parts = shlex.split(word)
-            except ValueError:
-                parts = [word]
-            name = parts[0] if len(parts) == 1 else word
+            name = _unquote(word) or word
             out.append(name)
             command_next = name in _RUNS_NEXT
+            wrapper = name if command_next else None
+            duration_next = name == "timeout"
             continue
-        out.append(word)
-    return " ".join(out)
+        out.append(_dequote_argument(word))
+    return " ".join(out + [f"; {view}" for view in nested])

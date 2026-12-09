@@ -8,10 +8,53 @@ No AI evaluation needed - these are always approved.
 import json
 import logging
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# The one substitution Tier 2 allows: "$(cat <<'EOF' ... EOF)", how commit and
+# PR messages are passed. A quoted delimiter keeps the body literal, so the
+# substitution only runs cat. The opener line must end right after the quoted
+# delimiter, so a second heredoc or extra argument never matches.
+_HEREDOC_OPENER = re.compile(r"\"\$\(cat\s+<<(-?)\s*(['\"])(\w+)\2\n")
+_HEREDOC_CLOSER = re.compile(r"[ \t\n]*\)\"")
+
+
+def _blank_quoted_heredoc_messages(command: str) -> str:
+    """Replace each literal quoted-heredoc message with ``MESSAGE``.
+
+    The body ends where bash ends it: at the first line exactly equal to the
+    delimiter (``<<-`` strips leading tabs only). Lines are split on ``\\n``
+    alone, as bash does. Only whitespace may follow before ``)"``. Anything else
+    is left in place, so its ``$(`` makes the command unsafe.
+    """
+    out: list[str] = []
+    pos = 0
+    while match := _HEREDOC_OPENER.search(command, pos):
+        strip_tabs, delimiter = match.group(1) == "-", match.group(3)
+        line_start = match.end()
+        body_end = None
+        while (newline := command.find("\n", line_start)) != -1:
+            line = command[line_start:newline]
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                body_end = newline + 1
+                break
+            line_start = newline + 1
+        if body_end is None:
+            break
+        closer = _HEREDOC_CLOSER.match(command, body_end)
+        if closer is None:
+            out.append(command[pos:body_end])
+            pos = body_end
+            continue
+        out.append(command[pos : match.start()])
+        out.append("MESSAGE")
+        pos = closer.end()
+    out.append(command[pos:])
+    return "".join(out)
+
 
 # Default store location - matches the ~/.claude/ convention
 DEFAULT_SAFE_PATTERNS_PATH = Path.home() / ".claude" / "safe-patterns.json"
@@ -272,10 +315,10 @@ class SafeOperationDetector:
     # Git operations that are read-only or safe
     SAFE_GIT_PATTERNS = [
         re.compile(r"^git\s+status", re.IGNORECASE),
-        re.compile(r"^git\s+log", re.IGNORECASE),
-        re.compile(r"^git\s+diff", re.IGNORECASE),
+        re.compile(r"^git\s+log(?!.*--output\b)", re.IGNORECASE),
+        re.compile(r"^git\s+diff(?!.*--output\b)", re.IGNORECASE),
         re.compile(r"^git\s+branch(\s+-[av])?$", re.IGNORECASE),
-        re.compile(r"^git\s+show", re.IGNORECASE),
+        re.compile(r"^git\s+show(?!.*--output\b)", re.IGNORECASE),
         re.compile(r"^git\s+checkout\s+-b\s+feature/", re.IGNORECASE),
         re.compile(r"^git\s+checkout\s+-b\s+fix/", re.IGNORECASE),
         re.compile(r"^git\s+checkout\s+-b\s+feat/", re.IGNORECASE),
@@ -384,8 +427,8 @@ class SafeOperationDetector:
         re.compile(r"^uniq(\s+|$)", re.IGNORECASE),
         re.compile(r"^cut\s+", re.IGNORECASE),
         # awk is not here: awk 'BEGIN{system(...)}' runs any command.
-        re.compile(r"^(?!)awk\s+", re.IGNORECASE),
-        re.compile(r"^sed\s+-n\s+(?!.*-i)", re.IGNORECASE),
+        # sed only for print ranges: its w and e commands write files and run code.
+        re.compile(r"""^sed\s+-n\s+(['"]?)\d+(,(\d+|\$))?p\1(\s+[^\s'"-][^\s'"]*)+$"""),
         re.compile(r"^basename\s+", re.IGNORECASE),
         re.compile(r"^dirname\s+", re.IGNORECASE),
         re.compile(r"^realpath\s+", re.IGNORECASE),
@@ -449,32 +492,45 @@ class SafeOperationDetector:
         re.compile(r"^cargo\s+build", re.IGNORECASE),  # Rust build includes deps
     ]
 
-    # Web research tools (for Task agents doing research)
-    SAFE_RESEARCH_PATTERNS = [
-        re.compile(r"^curl\s+", re.IGNORECASE),
-        re.compile(r"^wget\s+", re.IGNORECASE),
-    ]
-
-    # Dangerous curl/wget flags that bypass safe research auto-approve
-    DANGEROUS_CURL_WGET = re.compile(
-        r"-X\s*(DELETE|POST|PUT|PATCH)\b|--data\b|-d\s|-F\s|--upload-file\b|--form\b|--delete\b"
-        r"|--output\b|--remote-name|--config\b|--post-(data|file)\b|--directory-prefix\b",
-        re.IGNORECASE,
+    # Web research: curl only as a plain read printed to stdout. Every option
+    # must be on this list and every other word an http(s) URL; anything else
+    # (data, uploads, output or trace files, configs, @file reads, variables)
+    # goes to Tier 3. A denylist missed too much. wget is never Tier 2: it
+    # saves to the working directory by default.
+    _CURL_SHORT_FLAGS = frozenset("sSLIifv")
+    _CURL_LONG_FLAGS = frozenset(
+        {
+            "--silent",
+            "--show-error",
+            "--location",
+            "--head",
+            "--include",
+            "--fail",
+            "--fail-with-body",
+            "--verbose",
+            "--compressed",
+        }
     )
-    # Short-option clusters that write a file or read a config: curl -o/-O/-K/-T,
-    # wget -O/-P, also inside clusters such as -sSLo. Case-sensitive on purpose.
-    DANGEROUS_SHORT_FLAGS = re.compile(r"(?<!\S)-[A-Za-z]*[oOKTP]")
+    _NUMBER = re.compile(r"^\d+(\.\d+)?$")
+    _CURL_ARG_OPTIONS: dict[str, re.Pattern[str]] = {
+        "-H": re.compile(r"^[^@]"),
+        "--header": re.compile(r"^[^@]"),
+        "-A": re.compile(r"^[^@]"),
+        "--user-agent": re.compile(r"^[^@]"),
+        # %output{file} in a write-out format writes a file.
+        "-w": re.compile(r"^(?!@)(?!.*output\{)", re.IGNORECASE),
+        "--write-out": re.compile(r"^(?!@)(?!.*output\{)", re.IGNORECASE),
+        "-m": _NUMBER,
+        "--max-time": _NUMBER,
+        "--connect-timeout": _NUMBER,
+        "--retry": _NUMBER,
+    }
+    _CURL_URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
     # Text that chains, substitutes or redirects; none of it is auto-approved.
     # Pipes are handled separately (every stage must be safe on its own).
     _ALLOWED_REDIRECTS = re.compile(r"\s*(?:2>&1|[12]?>\s*/dev/null)(?=\s|$|\|)")
     _UNSAFE_SHELL = re.compile(r"[;&<>`\n\r]|\$\(|\|\|")
-    # The one substitution allowed: "$(cat <<'EOF' ... EOF)", how commit and PR
-    # messages are passed. A quoted delimiter keeps the body literal, so the
-    # substitution only runs cat. The whole thing must sit inside double quotes.
-    _QUOTED_HEREDOC_CAT = re.compile(
-        r'"\$\(cat\s+<<-?\s*([\'"])(\w+)\1\n.*?\n[ \t]*\2[ \t]*\n[ \t]*\)"', re.DOTALL
-    )
 
     # Built-in safe write directories
     _BUILTIN_SAFE_WRITE_DIRS = [
@@ -556,9 +612,11 @@ class SafeOperationDetector:
 
         return False, None
 
-    # Prefixes that are safe setup boilerplate and can be stripped for matching
+    # Prefixes that are safe setup boilerplate and can be stripped for matching.
+    # The cd target is a plain path only: no $, backtick, quote or other shell
+    # text, which would run before the rest of the command is checked.
     _SAFE_PREFIXES = re.compile(
-        r"^(?:source\s+\.?\.?/?\.?venv/bin/activate\s*&&\s*|cd\s+\S+\s*&&\s*)+",
+        r"^(?:source\s+(?:\.\.?/)?\.?venv/bin/activate\s*&&\s*|cd\s+[\w./~+-]+\s*&&\s*)+",
         re.IGNORECASE,
     )
 
@@ -571,7 +629,7 @@ class SafeOperationDetector:
         # A safe prefix says nothing about what follows it: `ls ; anything`.
         # Refuse chaining, substitution and redirects (other than to /dev/null),
         # and require every stage of a pipeline to be safe by itself.
-        bare = self._QUOTED_HEREDOC_CAT.sub("MESSAGE", command)
+        bare = _blank_quoted_heredoc_messages(command)
         bare = self._ALLOWED_REDIRECTS.sub(" ", bare)
         if self._UNSAFE_SHELL.search(bare):
             return False, None
@@ -626,13 +684,8 @@ class SafeOperationDetector:
                 return True, "package installation"
 
         # Check web research
-        for pattern in self.SAFE_RESEARCH_PATTERNS:
-            if pattern.search(command):
-                # Only safe if not using dangerous flags
-                if not self.DANGEROUS_CURL_WGET.search(command) and not (
-                    self.DANGEROUS_SHORT_FLAGS.search(command)
-                ):
-                    return True, "web research"
+        if self._is_plain_curl_read(command):
+            return True, "web research"
 
         # Check user-defined bash patterns
         for compiled, category in self._user_bash_patterns:
@@ -640,6 +693,39 @@ class SafeOperationDetector:
                 return True, category
 
         return False, None
+
+    def _is_plain_curl_read(self, command: str) -> bool:
+        """True for curl with only allow-listed options and http(s) URLs."""
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            return False
+        if len(words) < 2 or words[0] != "curl" or "$" in command:
+            return False
+        urls = 0
+        i = 1
+        while i < len(words):
+            word = words[i]
+            name, eq, value = word.partition("=") if word.startswith("--") else (word, "", "")
+            if name in self._CURL_ARG_OPTIONS:
+                if not eq:
+                    i += 1
+                    if i == len(words):
+                        return False
+                    value = words[i]
+                if not self._CURL_ARG_OPTIONS[name].search(value):
+                    return False
+            elif word in self._CURL_LONG_FLAGS:
+                pass
+            elif word.startswith("-") and not word.startswith("--"):
+                if len(word) < 2 or not set(word[1:]) <= self._CURL_SHORT_FLAGS:
+                    return False
+            elif self._CURL_URL.match(word):
+                urls += 1
+            else:
+                return False
+            i += 1
+        return urls > 0
 
     def _check_write_operation(self, file_path: str) -> tuple[bool, str | None]:
         """Check if write operation is to a safe directory."""
