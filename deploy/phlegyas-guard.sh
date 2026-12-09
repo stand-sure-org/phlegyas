@@ -9,6 +9,8 @@
 #   - that release has an executable bin/python
 #   - the Phlegyas folder, runtime/, releases/, the release, and its bin/ and
 #     python/ are all owned by root and not writable by group or others
+#   - so is every folder above Phlegyas, up to /
+#   - none of them has an access control list
 #     (the installer locked down everything below them)
 # Anything else exits 2, which Claude Code treats as a block, with a message
 # naming the reason. There is no fallback to a runtime in the user's home, and
@@ -37,25 +39,50 @@ case "$D" in
 esac
 [ -x "$D/bin/python" ] || fail "guard runtime missing"
 
-S=$(/usr/bin/stat -f '%Su %Sp %N' "$BASE" "$R" "$R/releases" "$D" "$D/bin" "$D/python" 2>/dev/null) \
-    || fail "guard runtime missing"
-# A here-document, not a pipe or $(...): no subshell, and bash 3.2 (/bin/sh)
-# mis-parses `case` patterns inside $(...).
-bad=
-while read -r user mode name; do
-    if [ "$user" != "$OWNER" ]; then
-        bad=$name
-        break
-    fi
-    case "$mode" in
-        ?????w* | ????????w*)
+# check ALSO PATH...: each PATH is owned by $OWNER (or by ALSO), is not writable
+# by group or others, and has no access control list (an ACL can grant write
+# access that the mode bits don't show).
+check() {
+    also=$1
+    shift
+    S=$(/usr/bin/stat -f '%Su %Sp %N' "$@" 2>/dev/null) || fail "guard runtime missing"
+    # A here-document, not a pipe: no subshell, so `bad` survives the loop.
+    bad=
+    while read -r user mode name; do
+        if [ "$user" != "$OWNER" ] && [ "$user" != "$also" ]; then
             bad=$name
             break
-            ;;
-    esac
-done <<EOF
+        fi
+        case "$mode" in
+            ?????w* | ????????w*)
+                bad=$name
+                break
+                ;;
+        esac
+    done <<EOF
 $S
 EOF
-[ -z "$bad" ] || fail "guard runtime is not root-owned or is writable by others ($bad)"
+    [ -z "$bad" ] || fail "guard runtime is not root-owned or is writable by others ($bad)"
+    A=$(/bin/ls -lde "$@" 2>/dev/null) || fail "guard runtime missing"
+    case "$A" in
+        *"
+ 0: "*) fail "guard runtime has an access control list" ;;
+    esac
+}
+
+check "$OWNER" "$R" "$R/releases" "$D" "$D/bin" "$D/python"
+
+# The Phlegyas folder and every folder above it, up to /. Whoever can write one
+# of them can rename what is below and put something else in its place. Above
+# Phlegyas, root may own them too (it is $OWNER except in the tests).
+B=$(cd -P "$BASE" 2>/dev/null && pwd -P) || fail "guard runtime missing"
+set -- "$B"
+p=$B
+while [ "$p" != / ]; do
+    p=${p%/*}
+    [ -n "$p" ] || p=/
+    set -- "$@" "$p"
+done
+check root "$@"
 
 exec "$D/bin/python" -I -m phlegyas.guard

@@ -303,8 +303,12 @@ Managed settings run:
 `phlegyas-guard.sh` then:
 - resolves `runtime/current`, which must be a release directly under `runtime/releases/`
 - requires an executable `bin/python`
-- with one `/usr/bin/stat` call, requires the Phlegyas folder, `runtime/`, `releases/`, the
-  release, and its `bin/` and `python/` to be owned by root and not writable by group or others
+- requires the Phlegyas folder, `runtime/`, `releases/`, the release, and its `bin/` and `python/`
+  to be owned by root and not writable by group or others
+- requires the same of every folder above Phlegyas, up to `/`: whoever can write one of them can
+  rename what's below and put another runtime in its place
+- requires that none of those folders has an access control list, which can grant write access
+  that the mode bits don't show (checked with `/bin/ls -lde`)
 - then runs `bin/python -I -m phlegyas.guard`
 
 Every failure exits **2**, with its own message:
@@ -314,11 +318,12 @@ Every failure exits **2**, with its own message:
 | `guard launcher missing` | `libexec/phlegyas-guard.sh` isn't installed |
 | `guard runtime missing` | no `runtime/current`, it dangles, or there's no executable `bin/python` |
 | `guard runtime is not a release under …` | `current` points somewhere other than one release folder |
-| `guard runtime is not root-owned or is writable by others (…)` | ownership or permissions changed; reinstall with `install-runtime.sh` |
+| `guard runtime is not root-owned or is writable by others (…)` | ownership or permissions changed, on the runtime or a folder above it; reinstall with `install-runtime.sh`, or fix the named folder |
+| `guard runtime has an access control list` | one of those folders has an ACL; list them with `ls -lde`, remove with `sudo chmod -N <folder>` |
 
 - There's no fallback to a runtime in your home folder, and no environment variable changes
   the paths.
-- `/bin/dash` and `/usr/bin/stat` are on the sealed system volume.
+- `/bin/dash`, `/usr/bin/stat` and `/bin/ls` are on the sealed system volume.
 - It uses `dash`, not `/bin/sh`. `/bin/sh` is bash, which imports functions exported in the
   environment (`BASH_FUNC_read%%=...`), and one named `read`, `cd` or `pwd` could skip or redirect
   the checks. `dash` imports none. Starting it, like any SIP-protected binary, also drops `DYLD_*`

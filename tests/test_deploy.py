@@ -178,6 +178,32 @@ class TestLauncher:
         assert proc.returncode == 2, part
         assert "not root-owned or is writable by others" in proc.stderr
 
+    @pytest.mark.parametrize("mode", [0o775, 0o757])
+    def test_writable_folder_above_the_base_exits_2(self, which, tmp_path, mode):
+        """Whoever can write a folder above Phlegyas can rename it and put another in its place."""
+        _fake_tree(tmp_path / "Phlegyas")
+        tmp_path.chmod(mode)
+        try:
+            proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        finally:
+            tmp_path.chmod(0o700)
+        assert proc.returncode == 2
+        assert f"not root-owned or is writable by others ({tmp_path.resolve()})" in proc.stderr
+
+    @pytest.mark.parametrize("part", ["above", "", "runtime", "REL", "REL/bin"])
+    def test_access_control_list_exits_2(self, which, tmp_path, part):
+        """An ACL can grant write access that the mode bits don't show."""
+        base = tmp_path / "Phlegyas"
+        rel = _fake_tree(base)
+        if part == "above":
+            path = tmp_path
+        else:
+            path = rel / part[4:] if part.startswith("REL") else base / part
+        subprocess.run(["/bin/chmod", "+a", "everyone allow add_file", str(path)], check=True)
+        proc = _launch(self._cmd(which, tmp_path), tmp_path)
+        assert proc.returncode == 2, part
+        assert "has an access control list" in proc.stderr
+
     def test_wrong_owner_exits_2(self, which, tmp_path):
         _fake_tree(tmp_path / "Phlegyas")
         cmd = self._cmd(which, tmp_path, owner="nobody")
