@@ -84,7 +84,12 @@ def _strip_sink_heredocs(text: str) -> str:
 
         owner = _heredoc_command(line[: m.start()])
         piped = "|" in line[m.end() :]
-        if _HEREDOC_SINK_RE.match(owner) and not piped:
+        # With an unquoted delimiter the shell expands the body, and $(...) or
+        # `...` in it runs, whatever command reads the text. Keep such a body.
+        quoted = m.group(2) != ""
+        body = "\n".join(lines[i:end])
+        expands = not quoted and ("$(" in body or "`" in body)
+        if _HEREDOC_SINK_RE.match(owner) and not piped and not expands:
             i = end  # drop the body; the terminator line is kept
     return "\n".join(out)
 
