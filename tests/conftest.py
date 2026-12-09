@@ -301,7 +301,6 @@ def safe_info_commands() -> list[str]:
         "sort names.txt",
         "uniq",
         "cut -d: -f1 /etc/passwd",
-        "awk '{print $1}' file.txt",
         "sed -n '1,10p' file.txt",
         "basename /path/to/file.txt",
         "dirname /path/to/file.txt",
@@ -332,7 +331,6 @@ def safe_research_commands() -> list[str]:
     """Collection of safe web research commands."""
     return [
         "curl https://api.github.com/users/octocat",
-        "wget https://example.com/file.txt",
         "curl -H 'Accept: application/json' https://api.example.com",
     ]
 

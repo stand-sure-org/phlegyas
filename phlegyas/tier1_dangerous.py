@@ -8,7 +8,7 @@ No AI evaluation needed - these are always blocked.
 import re
 from typing import Any
 
-from phlegyas.shell_text import inert_skeleton
+from phlegyas.shell_text import dequote_words, inert_skeleton
 
 # --- Protected-branch building blocks -------------------------------------
 # `git` plus any global options before the subcommand (-C <dir>, -c k=v,
@@ -225,10 +225,23 @@ class DangerousPatternDetector:
         return stripped
 
     def _check_bash_command(self, command: str) -> tuple[bool, str | None]:
-        """Check if bash command matches dangerous patterns."""
+        """Check if bash command matches dangerous patterns.
+
+        Checks the command as written, then with quoting inside words undone
+        (``r''m`` is ``rm`` to the shell), so splitting a name can't hide it.
+        """
         if command is None:
             return False, None
+        found = self._check_command_text(command)
+        if found[0]:
+            return found
+        dequoted = dequote_words(inert_skeleton(command))
+        if dequoted is not None and dequoted != command:
+            return self._check_command_text(dequoted)
+        return False, None
 
+    def _check_command_text(self, command: str) -> tuple[bool, str | None]:
+        """Match one view of a bash command against the dangerous patterns."""
         # Blank text that only feeds a file or a message (heredoc bodies,
         # commit messages, PR bodies) so a *mention* of a destructive command
         # is not treated as running it. Returns the command unchanged when
