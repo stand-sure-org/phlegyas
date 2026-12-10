@@ -46,6 +46,14 @@ class Match:
     category: str
     paths: list[str]
     write_paths: list[str]
+    # Paths (or the cwd, when none) that must lie inside the project or /tmp:
+    # recursive reads, git diff operands (git falls back to --no-index outside
+    # the work tree) and test/lint/build runs (project code is trusted only in
+    # the project).
+    confined: list[str] = field(default_factory=list)
+    confine_cwd: bool = False
+    # git: only operands that are absolute or name an existing path count.
+    confine_existing_only: bool = False
 
 
 def _fs(*names: str) -> frozenset[str]:
@@ -117,7 +125,9 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
     rest = list(argv[1:])
     if spec is None:
         exact = EXACT.get(tuple(argv))
-        return Match(exact, [], []) if exact else None
+        if not exact:
+            return None
+        return Match(exact, [], [], confine_cwd=exact in _PROJECT_CODE)
     while spec.subcommands is not None:
         if not rest or rest[0] not in spec.subcommands:
             return None
@@ -138,13 +148,28 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
         paths = [p for p in pos[start:] if p != "-"]
     if argv[0] in ("mkdir", "touch"):
         writes = list(pos)
-    return Match(spec.category, paths, writes)
+    match = Match(spec.category, paths, writes)
+    if argv[0] in _GREPS and "-r" in seen:
+        match.confined = list(paths)
+        match.confine_cwd = not paths
+    if argv[0] == "git" and len(argv) > 1 and argv[1] in ("diff", "show", "log"):
+        match.confined = list(pos)
+        match.confine_existing_only = True
+    if spec.category in _PROJECT_CODE:
+        match.confined = [p.split("::", 1)[0] for p in pos]
+        match.confine_cwd = True
+    return match
+
+
+_PROJECT_CODE = ("test command", "linting/formatting", "build command")
 
 
 # ---- checks ---------------------------------------------------------------
 
 _SED_PRINT = re.compile(r"\d+(,(\d+|\$))?p")
-_JQ_ENV = re.compile(r"(?<![\w$])env(?!\w)|\$ENV(?!\w)|\$__prog_args|input_filename")
+_JQ_ENV = re.compile(
+    r"(?<![\w$])(?:env|import|include)(?!\w)|\$ENV(?!\w)|\$__prog_args|input_filename"
+)
 _EXPORT_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(=.*)?", re.DOTALL)
 _VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_MAIN = re.compile(r"(?!(?:main|master)$)[\w./-]+")
@@ -187,7 +212,8 @@ def _no_dash_positional(seen: set[str], pos: list[str]) -> bool:
 
 _GREPS = ("grep", "egrep", "fgrep")
 _GREP = Spec(
-    flags=_fs(*(f"-{c}" for c in "nrRlLciveFwxohHsqIE")),
+    # No -R: it follows symlinks met while recursing.
+    flags=_fs(*(f"-{c}" for c in "nrlLciveFwxohHsqIE")),
     valued={
         "-A": _INT,
         "-B": _INT,
@@ -487,7 +513,7 @@ HEADS: dict[str, Spec] = {
     "stat": Spec(flags=_fs("-L"), min_pos=1, paths_from=0),
     "du": Spec(flags=_fs("-s", "-h", "-k", "-c"), valued={"-d": _INT}, paths_from=0),
     "df": Spec(flags=_fs("-h", "-k")),
-    "diff": Spec(flags=_fs("-u", "-r", "-q", "-N", "--brief"), min_pos=2, max_pos=2, paths_from=0),
+    "diff": Spec(flags=_fs("-u", "-q", "--brief"), min_pos=2, max_pos=2, paths_from=0),
     "md5": Spec(min_pos=1, paths_from=0),
     "shasum": Spec(valued={"-a": _INT}, min_pos=1, paths_from=0),
     "sha256sum": Spec(min_pos=1, paths_from=0),

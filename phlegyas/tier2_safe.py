@@ -654,7 +654,28 @@ class SafeOperationDetector:
         for path in match.write_paths:
             if path.startswith("-") or not self._plain_new_path(path, cwd, user_sensitive):
                 return None
+        for path in match.confined:
+            full = self._absolute(path, cwd)
+            if full is None:
+                return None
+            if match.confine_existing_only and not (os.path.isabs(path) or os.path.lexists(full)):
+                continue  # a revision, not a path
+            if not self._readable(path, cwd, user_sensitive) or not self._confined(full):
+                return None
+        if match.confine_cwd and (cwd is None or not self._confined(cwd)):
+            return None
         return match.category
+
+    def _confined(self, path: str) -> bool:
+        """Inside the project or /tmp, after following symlinks."""
+        try:
+            resolved = _fold(os.path.realpath(path))
+            bases = [os.path.realpath("/tmp")]
+        except (OSError, ValueError):
+            return False
+        if self._project:
+            bases.append(self._project)
+        return any(_parts_below(resolved, _fold(base)) is not None for base in bases)
 
     def _user_bash_category(self, words: tuple[str, ...]) -> str | None:
         """User safe_bash patterns match the canonical (dequoted) argv."""

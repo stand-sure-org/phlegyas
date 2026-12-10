@@ -58,8 +58,11 @@ def _read_word(text: str, i: int) -> tuple[str, int]:
     start = i
     while i < n:
         c = text[i]
-        if c.isspace() or c in _OPERATOR_CHARS:
+        if c in " \t" or c in _OPERATOR_CHARS:
             break
+        if c.isspace():
+            # Bash splits on space and tab only; anything else is suspicious.
+            raise _Refuse("unusual whitespace")
         if c == "'":
             end = text.find("'", i + 1)
             if end == -1:
@@ -132,7 +135,10 @@ def _tokens(text: str) -> list[tuple[str, str]]:
             else:
                 raise _Refuse(f"operator {c!r}")
             continue
-        word, i = _read_word(text, i)
+        word, end = _read_word(text, i)
+        if end <= i:
+            raise _Refuse("no progress")  # never loop on input we don't understand
+        i = end
         tokens.append(("w", word))
     return tokens
 

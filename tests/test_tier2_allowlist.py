@@ -174,9 +174,15 @@ SAFE = [
 ]
 
 
+def _repo(path):
+    (path / ".git").mkdir()
+    (path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    return path
+
+
 @pytest.fixture
 def detector(tmp_path):
-    return SafeOperationDetector(project_root=str(tmp_path))
+    return SafeOperationDetector(project_root=str(_repo(tmp_path)))
 
 
 @pytest.mark.parametrize("command", NOT_SAFE)
@@ -292,3 +298,57 @@ def test_former_tier2_commands_go_to_the_judge(detector, command):
 )
 def test_quoted_operators_are_data(detector, command):
     assert detector.is_safe("Bash", {"command": command})[0] is True
+
+
+# --- advisor review of the first cut ----------------------------------------
+
+
+@pytest.mark.parametrize("ch", ["\x0b", "\x0c", "\x1c", "\x1f", "\xa0", "\u2028", "\u3000"])
+def test_unusual_whitespace_is_refused_without_hanging(ch):
+    from phlegyas.argv import parse
+
+    assert parse(f"ls{ch}x") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn oauth_token ~/.config",
+        "grep -rn PRIVATE ~",
+        "grep -R foo .",
+        "diff -r /tmp/empty ~",
+        "git diff /dev/null ~/notes.txt",
+        "jq -n 'import \"x\" as y; 1'",
+        "jq -n 'include \"x\"; 1'",
+    ],
+)
+def test_reads_that_reach_outside_the_project_are_not_safe(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+def test_git_diff_of_a_symlinked_secret_is_not_safe(secret_tree):
+    project, _ = secret_tree
+    detector = SafeOperationDetector(project_root=str(_repo(project)))
+    for command in ("git diff /dev/null link_ssh/config", "git diff -- alias.txt plain.txt"):
+        assert detector.is_safe("Bash", {"command": command}) == (False, None), command
+
+
+def test_git_diff_revisions_stay_safe(detector):
+    assert detector.is_safe("Bash", {"command": "git diff main..HEAD"})[0] is True
+    assert detector.is_safe("Bash", {"command": "git log --oneline origin/main"})[0] is True
+
+
+def test_recursive_grep_in_the_project_stays_safe(detector):
+    assert detector.is_safe("Bash", {"command": "grep -rn foo ."})[0] is True
+    assert detector.is_safe("Bash", {"command": "grep -rn foo"})[0] is True
+
+
+def test_project_code_runs_only_in_the_project(tmp_path):
+    outside = tmp_path / "not_a_repo"
+    outside.mkdir()
+    detector = SafeOperationDetector(project_root=str(outside))
+    # Outside any project (and outside /tmp), test/lint/build go to the judge.
+    if str(outside.resolve()).startswith(os.path.realpath("/tmp")):
+        pytest.skip("tmp_path is under /tmp, a confined base")
+    for command in ("pytest -q", "npm test", "ruff check", "go test"):
+        assert detector.is_safe("Bash", {"command": command}) == (False, None), command

@@ -141,8 +141,10 @@ log holds about one day, so rare heads are under-counted.
 **Decided 2026-12-10 (maintainer accepted the recommendations):**
 
 - Drop installs, `git commit`, and `git stash push`/`pop`.
-- Drop the unused info heads listed above. Any of them can come back as a spec
-  when the data shows use.
+- Drop the unused info heads listed above. This was Claude's reading of an
+  ambiguous answer (that option was not marked recommended), so confirm it.
+  Any of them can come back as a spec, such as `remindctl list/show` or
+  `icalBuddy`.
 - Keep `openclaw` broad. It is the only broad head, documented in code as an
   exception, and still subject to §1.
 - Reject unquoted globs (§1).
@@ -220,6 +222,14 @@ log holds about one day, so rare heads are under-counted.
 - **Not added.**
   - `jq --arg`: it takes two values, and no measured use.
   - `gh … diff`: it was not in 0.6.2.
+- **Review fixes.**
+  - The parser refuses whitespace other than space and tab. Without that, it
+    looped forever on characters like `\x0b` or NBSP.
+  - Recursive grep, `git diff`/`show`/`log` path operands and test, lint and
+    build runs must stay inside the project or `/tmp`.
+  - Dropped `grep -R` and `diff -r`/`-N`, which follow symlinks while
+    recursing.
+  - jq filters may not use `import` or `include`.
 - **Deferred.** `agy_rules` still has its own tokenizer. Tier 2 no longer
   depends on it. Moving `agy_rules` onto `argv.py` is a follow-up.
 
