@@ -69,7 +69,7 @@ Tell the user: the tier, the rule (list name and pattern), and what in their cal
 {"regex": "^make (test|lint)$", "category": "build command", "description": "make test and lint only"}
 ```
 
-`^make\s+` would also approve `make x; <anything>`. Check the regex against the payload and against a compound variant before handing it over. The file is user-writable and loosens the guard, so the agent drafts the entry and the human adds it. Format: `safe-patterns.example.json`.
+`^make\s+` would also approve `make x; <anything>`. Check the regex against the payload and against a compound variant before handing it over. The file loosens the guard, so it only counts when root-owned: the agent drafts the entry, and the human installs the file with `sudo install -o root -g wheel -m 644 <draft> ~/.claude/safe-patterns.json`. Format: `safe-patterns.example.json`.
 
 **C. Pin the script in the trust store.** When the call is a plain invocation of a reviewed script. Use the `phlegyas-trust` skill.
 

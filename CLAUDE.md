@@ -195,7 +195,7 @@ ruff check --fix phlegyas/ tests/
 
 2. **Tier 2: SafeOperationDetector** (phlegyas/tier2_safe.py:12)
    - Regex-based pattern matching for immediate approval
-   - Checks: read-only tools, safe bash commands (git/test/lint/build/info), safe directories
+   - Checks: read-only tools, safe bash commands (git/test/lint/build/info), Edit/Write inside the project or `/tmp/` (resolved; no dot-directories or launchd folders)
    - Never approves a call that names a credential location (`~/.ssh`, `~/.aws`, `.env`, token/auth/secret files, keys); those fall through to Tier 3
    - Returns: `(is_safe: bool, category: str | None)`
 
@@ -333,6 +333,12 @@ phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install 
 
 `SafePatternStore` (`phlegyas/tier2_safe.py`) loads project- or user-specific safe patterns from `~/.claude/safe-patterns.json` and merges them into Tier 2's built-in defaults. User patterns augment — they never replace — the built-in pattern sets.
 
+**Root-owned to loosen.** An agent can write `~/.claude`, so `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when the file is a regular file (not a symlink) owned by root and not writable by group or others. Otherwise only `sensitive_files`, which can only tighten, is used. The agent drafts the file; the human installs it:
+
+```bash
+sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json ~/.claude/safe-patterns.json
+```
+
 ### Schema (version 1)
 
 ```json
@@ -357,7 +363,7 @@ phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install 
 **Pattern types:**
 - `safe_bash` — Extra bash command patterns to auto-approve; each entry needs `regex`, optional `category`, `description`, and `flags` (valid values: `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`, `ASCII`, `UNICODE`)
 - `safe_tools` — Additional MCP tool names to treat as read-only (always approved)
-- `safe_write_dirs` — Absolute or relative directory prefixes where Write operations are safe
+- `safe_write_dirs` — Extra directories (absolute, or relative to the project) where Edit and Write are safe. Tier 2 already approves Edit/Write inside the project and `/tmp/`, after resolving symlinks and `..`, and never below a dot-directory or a LaunchAgents/LaunchDaemons folder. A session started in the home directory or `/` has no project.
 - `sensitive_files` — Filename substrings that block auto-approval for Write/Edit operations, and for reads, searches and shell commands that name them
 
 **Note:** Invalid regex patterns are skipped with a warning; unrecognised flag names are also skipped. A missing or malformed file is silently ignored (falls through to Tier 3).

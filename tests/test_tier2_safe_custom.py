@@ -5,9 +5,21 @@ Tests SafePatternStore loading/validation and SafeOperationDetector merging beha
 """
 
 import json
+import os
 import re
 
+import pytest
+
+from phlegyas import tier2_safe
 from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
+
+
+@pytest.fixture(autouse=True)
+def store_owned_by_test_user(monkeypatch):
+    """These files are written by the test user; treat that user as the owner
+    the store requires (root when deployed, see test_tier2_write_scope.py)."""
+    monkeypatch.setattr(tier2_safe, "SAFE_PATTERNS_REQUIRED_UID", os.getuid())
+
 
 # ---------------------------------------------------------------------------
 # SafePatternStore tests
