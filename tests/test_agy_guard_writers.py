@@ -64,6 +64,9 @@ def empty_trust_store(monkeypatch):
         "gawk -i inplace '{ print }' f",
         "gawk --include lib data",
         "gawk -E prog.awk",
+        # gawk indirect call: the function name is only a string.
+        'gawk \'BEGIN { f = "system"; @f("id") }\'',
+        'gawk \'BEGIN { f = "system"; @ f ("id") }\'',
         # Reached through a pipeline, a wrapper or a nested shell.
         "ps -Ao comm | awk '{ system($1) }'",
         "log show --last 5m | grep x | awk 'BEGIN{system(\"id\")}'",

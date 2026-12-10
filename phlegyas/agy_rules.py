@@ -54,6 +54,7 @@ _AWK_PROGRAM = (
     re.compile(r"(?<!\|)\|(?!\|)"),  # print | "cmd", "cmd" | getline, |& ; not ||
     re.compile(r"\bprintf?\b[^;{}\n]*>"),  # print > "file", print >> "file"
     re.compile(r"@\s*(?:load|include)\b"),  # gawk extensions and includes
+    re.compile(r"@\s*\w+\s*\("),  # gawk indirect call: f = "system"; @f(...)
 )
 # awk options that load program text or code from elsewhere.
 _AWK_OPTIONS = ("-f", "-i", "-E", "-l", "--file", "--include", "--exec", "--load")
