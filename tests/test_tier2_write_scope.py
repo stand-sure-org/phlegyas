@@ -29,6 +29,7 @@ def project(tmp_path):
     root = tmp_path / "proj"
     (root / "src").mkdir(parents=True)
     (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     return root
 
 
@@ -172,6 +173,7 @@ def test_a_symlink_out_of_the_project_is_not_safe(tmp_not_safe, project, tmp_pat
 def test_project_root_through_a_symlink(tmp_path, tool):
     real = tmp_path / "real"
     (real / ".git").mkdir(parents=True)
+    (real / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (tmp_path / "alias").symlink_to(real)
     d = SafeOperationDetector(project_root=str(tmp_path / "alias"))
     assert safe(d, tool, "src/app.py")
@@ -318,5 +320,6 @@ def test_a_project_in_a_system_location_has_no_project(tool, root, target):
 def test_a_project_under_a_launchd_folder_has_no_project(tmp_path, tool):
     root = tmp_path / "LaunchAgents" / "proj"
     (root / ".git").mkdir(parents=True)
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     d = SafeOperationDetector(project_root=str(root))
     assert not safe(d, tool, "src/app.py")

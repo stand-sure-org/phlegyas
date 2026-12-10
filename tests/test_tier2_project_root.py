@@ -33,6 +33,7 @@ def safe(detector, tool, path):
 
 def make_repo(path: Path) -> Path:
     (path / ".git" / "hooks").mkdir(parents=True)
+    (path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (path / ".github" / "workflows").mkdir(parents=True)
     (path / ".claude").mkdir()
     (path / ".vscode").mkdir()
@@ -290,3 +291,98 @@ def test_hardlinked_store_only_tightens(tmp_path, monkeypatch):
     store = SafePatternStore(store_path=link)
     assert store.bash_patterns == []
     assert store.sensitive_files == ["prod.yaml"]
+
+
+# --- agy round 2: a .git that Tier 2's own touch/mkdir can make -----------
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "kind", ["empty file", "empty dir", "dir with empty HEAD", "dir with bad HEAD"]
+)
+def test_a_fake_git_does_not_make_a_project(tmp_path, tool, kind):
+    root = tmp_path / "Repos"
+    (root / "other").mkdir(parents=True)
+    if kind == "empty file":
+        (root / ".git").write_text("")
+    else:
+        (root / ".git").mkdir()
+        if kind == "dir with empty HEAD":
+            (root / ".git" / "HEAD").write_text("")
+        elif kind == "dir with bad HEAD":
+            (root / ".git" / "HEAD").write_text("hello\n")
+    d = SafeOperationDetector(project_root=str(root))
+    assert not safe(d, tool, root / "other" / "app.py")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_detached_head_repo_is_a_project(tmp_path, tool):
+    root = tmp_path / "repo"
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "HEAD").write_text("a" * 40 + "\n")
+    d = SafeOperationDetector(project_root=str(root))
+    assert safe(d, tool, root / "app.py")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["touch /x/.git", "mkdir /x/.git", "mkdir -p /x/.git/refs", "touch a .git", "mkdir -p x/.git"],
+)
+def test_touch_and_mkdir_of_a_git_path_are_not_auto_approved(command):
+    assert not SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
+
+
+@pytest.mark.parametrize("command", ["touch notes.txt", "mkdir -p build/out", "mkdir .github-x"])
+def test_ordinary_touch_and_mkdir_still_approved(command):
+    assert SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_worktree_directly_in_a_dot_claude_is_not_a_project(fake_home, tool):
+    wt = fake_home / ".claude" / "worktrees" / "x"
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /nowhere\n")
+    d = SafeOperationDetector(project_root=str(wt))
+    assert not safe(d, tool, wt / "evil.py")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_worktree_under_a_non_repo_is_not_a_project(tmp_path, tool):
+    wt = tmp_path / "Repos" / ".claude" / "worktrees" / "x"
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /nowhere\n")
+    d = SafeOperationDetector(project_root=str(wt))
+    assert not safe(d, tool, wt / "evil.py")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("name", ["LaunchAgents", "launchdaemons"])
+def test_a_worktree_named_like_a_launchd_folder_is_not_a_project(repo, tool, name):
+    wt = repo / ".claude" / "worktrees" / name
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: ../../../.git/worktrees/x\n")
+    d = SafeOperationDetector(project_root=str(wt))
+    assert not safe(d, tool, wt / "com.x.plist")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("sub", ["at", "root", "db", "run", "tmp"])
+def test_system_folders_under_private_var_are_not_projects(tmp_path, monkeypatch, tool, sub):
+    """Real /private/var/at etc. can't hold a test repo; check the listed roots."""
+    assert f"/private/var/{sub}" in tier2_safe._SYSTEM_ROOTS
+    sysroot = make_repo(tmp_path / sub)
+    monkeypatch.setattr(tier2_safe, "_SYSTEM_ROOTS", (str(sysroot),))
+    d = SafeOperationDetector(project_root=str(sysroot))
+    assert not safe(d, tool, sysroot / "x")
+
+
+# --- agy round 2: Read through a symlink to a secret ----------------------
+
+
+@pytest.mark.parametrize("secret", ["id_rsa", "server.pem", "oauth_token.json"])
+def test_read_through_a_symlink_to_a_secret_is_not_auto_approved(repo, secret):
+    (repo / secret).write_text("x")
+    (repo / "alias.txt").symlink_to(repo / secret)
+    d = SafeOperationDetector(project_root=str(repo))
+    assert not d.is_safe("Read", {"file_path": str(repo / "alias.txt")})[0]
+    assert d.is_safe("Read", {"file_path": str(repo / "src")})[0]

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **An empty `.git` made a project.** Tier 2 approves `touch` and `mkdir`, so `touch /Volumes/Repos/.git` followed by `cd /Volumes/Repos` made every repository below it one project, and `~/services`, `~/go/bin` or `/var/tmp` could be made projects the same way. A project now needs a real repository: a `.git` directory whose `HEAD` is a ref or a commit hash, or a `.git` file starting `gitdir: `. Tier 2 no longer approves `touch` or `mkdir` of a `.git` path. Found in review by agy.
+- **The worktree exception was too wide.** `~/.claude/worktrees/<name>` (no repository before `.claude`), a worktree path under a folder that isn't a repository, and a worktree named `LaunchAgents` all counted as projects. A worktree now counts only below a real repository, and its name gets the launchd check. Found in review by agy.
+- **Folders under `/private/var` could be projects.** `/private/var/at`, `/db`, `/root`, `/run` and `/tmp` are now system locations. Found in review by agy.
+- **Read through a symlink to a key file was auto-approved.** Path inputs of Read and other path tools are now also checked after following symlinks. Found in review by agy.
+
 ## [0.6.2] - 2026-12-10
 
 ### Upgrading
