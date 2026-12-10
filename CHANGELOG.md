@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-10
+
+### Upgrading
+
+- **Build and install this release** (`deploy/README.md`, sections 1 and "Install the release root-owned"). None of the fixes below take effect until the guard runs from a 0.6.1 runtime.
+- **Reinstall the launcher** (`deploy/phlegyas-guard.sh` to `libexec/phlegyas-guard.sh`) and make sure the managed hook command runs it under `/bin/dash`, as in `deploy/managed-settings.example.json`, if you haven't since these fixes landed.
+- **Re-run `deploy/install-agy-hook.sh`** and restart agy sessions.
+- **If you use `~/.claude/safe-patterns.json`**, it now loosens Tier 2 only when root-owned. Install it with `sudo install -o root -g wheel -m 644`, or its `safe_bash`, `safe_tools` and `safe_write_dirs` are ignored.
+- **Expect more Tier 3 reviews** for edits to dot-files in the project (`.gitignore`, `.github/workflows/…`, `.pre-commit-config.yaml`) and, in a session started in your home folder, for any edit outside `/tmp/`.
+
 ### Security
 
 - **The guard launcher could be bypassed through the environment.** It ran under `/bin/sh`, which on macOS is bash, and bash imports functions exported in the environment. A function named `read` ended the launcher's ownership check before it started, so a runtime that wasn't root-owned would still run. Anything able to set Claude Code's environment, such as a line in `~/.bashrc`, could use this. The launcher and the managed hook command now use `/bin/dash`, which imports no functions. Reinstall `libexec/phlegyas-guard.sh` and update the hook command in `managed-settings.json` (see `deploy/README.md`). Found in review by agy.
@@ -21,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`~/.claude/safe-patterns.json` could loosen the guard, and an agent can write it.** Its `safe_bash`, `safe_tools` and `safe_write_dirs` now apply only when the file is root-owned, not a symlink, and not writable by group or others; otherwise only `sensitive_files` applies. If you use one, install it with `sudo install -o root -g wheel -m 644`.
 - **agy's hook now denies awk and sort calls that an allowlist would let through.** agy matches `command(awk)` and `command(sort)` by prefix, and only a pipeline's first command has to be allow-listed. So an allowlist meant for reading and filtering could still run an awk program that calls `system()`, `getline` or a pipe, writes with `print >`, calls a function indirectly (`@f()`), or loads code with `-f`/`@include`, or a `sort -o`/`--compress-program`. These are now denied, including after `xargs`/`env`/`find` and inside `sh -c`. Read-only awk, comparisons such as `$3 > 500`, and `||` still defer to agy.
 - **agy's hook now denies a pinned script that changed.** If a call runs a Tier 2.5 pinned script whose content (or a pinned dependency) no longer matches, or is missing, the hook answers `deny` instead of deferring to agy's allowlist.
+
+### Added
+
+- **`mac-health-query`** (`tools/mac_health_query.py`): a read-only query tool for the headless agy triage agent that the macOS health exporter starts on a Grafana alert. It's the agent's only network access: GET to `127.0.0.1` on Loki, Prometheus and the exporter's ports only, a Loki selector it builds itself, structured flags with no URL or output path, and capped windows and output. `deploy/agy-triage-settings.json` is the permission set for that run (`agy --settings`), and `deploy/mac-health-query.md` covers the root-owned install.
 
 ## [0.6.0] - 2026-12-08
 
@@ -231,6 +245,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.6.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.1
 [0.6.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.0
 [0.5.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.5.0
 [0.4.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.4.0
