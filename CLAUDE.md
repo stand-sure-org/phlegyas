@@ -461,9 +461,9 @@ Edit `phlegyas/tier1_dangerous.py`:
 2. Add test case to `tests/test_tier1_dangerous.py`
 
 ### Adding Safe Patterns
-Edit `phlegyas/tier2_safe.py`:
-1. Add regex pattern to appropriate constant (e.g., `SAFE_GIT_PATTERNS`)
-2. Add test case to `tests/test_tier2_safe.py`
+Tier 2 Bash is allow-only (`.specify/features/tier2-allowlist/DESIGN.md`):
+1. Add or extend a `Spec` in `phlegyas/tier2_bash.py` (`HEADS` or `EXACT`). List exact flags; never add a negative lookahead or deny-list.
+2. Add red and green cases to `tests/test_tier2_allowlist.py`
 
 ### Modifying AI Evaluation
 Edit `phlegyas/tier3_ai.py`:
@@ -597,7 +597,9 @@ phlegyas/
   __main__.py              # python -m phlegyas entry point
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
-  tier2_safe.py            # Tier 2: Safe operation detection (regex-based)
+  tier2_safe.py            # Tier 2: Safe operation detection (tools, paths, project scope)
+  tier2_bash.py            # Tier 2 Bash allow-list: heads, subcommands, flags, positionals
+  argv.py                  # Bash -> dequoted argv per pipeline stage; fails closed
   tier2_5_trust.py         # Tier 2.5: Script trust store (TOFU + content hashing)
   tier3_ai.py              # Tier 3: AI evaluation with Claude (Haiku/Sonnet)
   file_queue.py            # File-based pending approval queue (~/.claude/pending-approvals/)
@@ -615,6 +617,7 @@ tests/
   conftest.py                  # Shared fixtures and test data
   test_tier1_dangerous.py      # Tier 1 tests
   test_tier2_safe.py           # Tier 2 tests
+  test_tier2_allowlist.py      # Tier 2 Bash allow-only: red-team inputs, kept shapes, path facts
   test_tier2_safe_custom.py    # Custom safe patterns tests
   test_tier2_5_trust.py        # Tier 2.5 tests
   test_tier3_ai.py             # Tier 3 tests

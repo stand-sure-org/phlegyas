@@ -16,49 +16,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from phlegyas import argv, tier2_bash
+
 logger = logging.getLogger(__name__)
-
-# The one substitution Tier 2 allows: "$(cat <<'EOF' ... EOF)", how commit and
-# PR messages are passed. A quoted delimiter keeps the body literal, so the
-# substitution only runs cat. The opener line must end right after the quoted
-# delimiter, so a second heredoc or extra argument never matches.
-_HEREDOC_OPENER = re.compile(r"\"\$\(cat\s+<<(-?)\s*(['\"])(\w+)\2\n")
-_HEREDOC_CLOSER = re.compile(r"[ \t\n]*\)\"")
-
-
-def _blank_quoted_heredoc_messages(command: str) -> str:
-    """Replace each literal quoted-heredoc message with ``MESSAGE``.
-
-    The body ends where bash ends it: at the first line exactly equal to the
-    delimiter (``<<-`` strips leading tabs only). Lines are split on ``\\n``
-    alone, as bash does. Only whitespace may follow before ``)"``. Anything else
-    is left in place, so its ``$(`` makes the command unsafe.
-    """
-    out: list[str] = []
-    pos = 0
-    while match := _HEREDOC_OPENER.search(command, pos):
-        strip_tabs, delimiter = match.group(1) == "-", match.group(3)
-        line_start = match.end()
-        body_end = None
-        while (newline := command.find("\n", line_start)) != -1:
-            line = command[line_start:newline]
-            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
-                body_end = newline + 1
-                break
-            line_start = newline + 1
-        if body_end is None:
-            break
-        closer = _HEREDOC_CLOSER.match(command, body_end)
-        if closer is None:
-            out.append(command[pos:body_end])
-            pos = body_end
-            continue
-        out.append(command[pos : match.start()])
-        out.append("MESSAGE")
-        pos = closer.end()
-    out.append(command[pos:])
-    return "".join(out)
-
 
 # Default store location - matches the ~/.claude/ convention
 DEFAULT_SAFE_PATTERNS_PATH = Path.home() / ".claude" / "safe-patterns.json"
@@ -543,188 +503,6 @@ class SafeOperationDetector:
             self._merged_sensitive_files.extend(user_store.sensitive_files)
             self._user_bash_patterns = list(user_store.bash_patterns)
 
-    # Git operations that are read-only or safe
-    SAFE_GIT_PATTERNS = [
-        re.compile(r"^git\s+status", re.IGNORECASE),
-        re.compile(r"^git\s+log(?!.*--output\b)", re.IGNORECASE),
-        re.compile(r"^git\s+diff(?!.*--output\b)", re.IGNORECASE),
-        re.compile(r"^git\s+branch(\s+-[av])?$", re.IGNORECASE),
-        re.compile(r"^git\s+show(?!.*--output\b)", re.IGNORECASE),
-        re.compile(r"^git\s+checkout\s+-b\s+feature/", re.IGNORECASE),
-        re.compile(r"^git\s+checkout\s+-b\s+fix/", re.IGNORECASE),
-        re.compile(r"^git\s+checkout\s+-b\s+feat/", re.IGNORECASE),
-        re.compile(r"^git\s+add", re.IGNORECASE),
-        re.compile(r"^git\s+commit", re.IGNORECASE),
-        re.compile(r"^git\s+stash", re.IGNORECASE),
-        re.compile(r"^git\s+fetch", re.IGNORECASE),
-        re.compile(r"^git\s+pull\s+origin\s+(?!main|master)", re.IGNORECASE),
-    ]
-
-    # Test commands (always safe)
-    SAFE_TEST_PATTERNS = [
-        re.compile(r"^npm\s+test", re.IGNORECASE),
-        re.compile(r"^npm\s+run\s+test", re.IGNORECASE),
-        re.compile(r"^yarn\s+test", re.IGNORECASE),
-        re.compile(r"^pnpm\s+test", re.IGNORECASE),
-        re.compile(r"^dotnet\s+test", re.IGNORECASE),
-        re.compile(r"^pytest", re.IGNORECASE),
-        re.compile(r"^python\s+-m\s+pytest", re.IGNORECASE),
-        re.compile(r"^cargo\s+test", re.IGNORECASE),
-        re.compile(r"^go\s+test", re.IGNORECASE),
-        re.compile(r"^mvn\s+test", re.IGNORECASE),
-        re.compile(r"^gradle\s+test", re.IGNORECASE),
-    ]
-
-    # Linting and formatting (always safe)
-    SAFE_LINT_PATTERNS = [
-        re.compile(r"^npm\s+run\s+lint", re.IGNORECASE),
-        re.compile(r"^eslint", re.IGNORECASE),
-        re.compile(r"^dotnet\s+format", re.IGNORECASE),
-        re.compile(r"^black\s+", re.IGNORECASE),
-        re.compile(r"^ruff\s+", re.IGNORECASE),
-        re.compile(r"^prettier\s+", re.IGNORECASE),
-        re.compile(r"^rustfmt\s+", re.IGNORECASE),
-    ]
-
-    # Build commands (safe, no side effects)
-    SAFE_BUILD_PATTERNS = [
-        re.compile(r"^npm\s+(run\s+)?build", re.IGNORECASE),
-        re.compile(r"^yarn\s+build", re.IGNORECASE),
-        re.compile(r"^pnpm\s+build", re.IGNORECASE),
-        re.compile(r"^dotnet\s+build", re.IGNORECASE),
-        re.compile(r"^cargo\s+build", re.IGNORECASE),
-        re.compile(r"^go\s+build", re.IGNORECASE),
-        re.compile(r"^mvn\s+compile", re.IGNORECASE),
-        re.compile(r"^gradle\s+build", re.IGNORECASE),
-    ]
-
-    # Info/list commands (read-only)
-    SAFE_INFO_PATTERNS = [
-        re.compile(r"^ls(\s+|$)", re.IGNORECASE),
-        re.compile(r"^pwd$", re.IGNORECASE),
-        re.compile(r"^echo\s+", re.IGNORECASE),
-        re.compile(r"^cat\s+", re.IGNORECASE),
-        re.compile(r"^head\s+", re.IGNORECASE),
-        re.compile(r"^tail\s+", re.IGNORECASE),
-        re.compile(r"^grep\s+", re.IGNORECASE),
-        # find removed from auto-approve — dangerous variants (find -exec) fall through to Tier 3
-        re.compile(r"^tree\s+", re.IGNORECASE),
-        re.compile(r"^ps\s+", re.IGNORECASE),
-        # Bare `env` / `printenv` dump every variable, secrets included: Tier 3.
-        # Named variables are fine unless the name looks secret (see
-        # _SECRET_VAR_NAME, checked before any allow rule).
-        re.compile(r"^printenv(\s+[A-Za-z_][A-Za-z0-9_]*)+\s*$", re.IGNORECASE),
-        re.compile(r"^which\s+", re.IGNORECASE),
-        re.compile(r"^whereis\s+", re.IGNORECASE),
-        re.compile(r"^file\s+", re.IGNORECASE),
-        re.compile(r"^stat\s+", re.IGNORECASE),
-        re.compile(r"^wc\s+", re.IGNORECASE),
-        re.compile(r"^diff\s+", re.IGNORECASE),
-        re.compile(r"^icalBuddy\s+", re.IGNORECASE),
-        re.compile(r"^remindctl\s+", re.IGNORECASE),
-        re.compile(r"^uname(\s+|$)", re.IGNORECASE),
-        re.compile(r"^hostname$", re.IGNORECASE),
-        re.compile(r"^whoami$", re.IGNORECASE),
-        re.compile(r"^id(\s+|$)", re.IGNORECASE),
-        re.compile(r"^date(\s+|$)", re.IGNORECASE),
-        re.compile(r"^uptime$", re.IGNORECASE),
-        re.compile(r"^df(\s+|$)", re.IGNORECASE),
-        re.compile(r"^du\s+", re.IGNORECASE),
-        re.compile(r"^free(\s+|$)", re.IGNORECASE),
-        re.compile(r"^top\s+-[bl]", re.IGNORECASE),
-        re.compile(r"^pip\s+list", re.IGNORECASE),
-        re.compile(r"^pip\s+show\s+", re.IGNORECASE),
-        re.compile(r"^pip\s+freeze", re.IGNORECASE),
-        re.compile(r"^npm\s+list", re.IGNORECASE),
-        re.compile(r"^npm\s+ls", re.IGNORECASE),
-        re.compile(r"^npm\s+outdated", re.IGNORECASE),
-        re.compile(r"^dotnet\s+--list-(sdks|runtimes)", re.IGNORECASE),
-        re.compile(r"^dotnet\s+--version", re.IGNORECASE),
-        re.compile(r"^dotnet\s+--info", re.IGNORECASE),
-        re.compile(r"^python3?\s+--version", re.IGNORECASE),
-        re.compile(r"^node\s+--version", re.IGNORECASE),
-        re.compile(r"^ruby\s+--version", re.IGNORECASE),
-        re.compile(r"^java\s+--version", re.IGNORECASE),
-        re.compile(r"^sw_vers", re.IGNORECASE),
-        re.compile(r"^xcodebuild\s+-version", re.IGNORECASE),
-        re.compile(r"^brew\s+(list|info|search|outdated)", re.IGNORECASE),
-        re.compile(r"^gh\s+(pr|issue|run|repo)\s+(list|view|status|checks)", re.IGNORECASE),
-        re.compile(
-            r"^gh\s+api\s+(?!.*(-X\s+(POST|PUT|PATCH|DELETE)|--method\s+(POST|PUT|PATCH|DELETE)))",
-            re.IGNORECASE,
-        ),
-        re.compile(r"^jq\s+", re.IGNORECASE),
-        re.compile(r"^sort(\s+|$)", re.IGNORECASE),
-        re.compile(r"^uniq(\s+|$)", re.IGNORECASE),
-        re.compile(r"^cut\s+", re.IGNORECASE),
-        # awk is not here: awk 'BEGIN{system(...)}' runs any command.
-        # sed only for print ranges: its w and e commands write files and run code.
-        re.compile(r"""^sed\s+-n\s+(['"]?)\d+(,(\d+|\$))?p\1(\s+[^\s'"-][^\s'"]*)+$"""),
-        re.compile(r"^basename\s+", re.IGNORECASE),
-        re.compile(r"^dirname\s+", re.IGNORECASE),
-        re.compile(r"^realpath\s+", re.IGNORECASE),
-        re.compile(r"^readlink\s+", re.IGNORECASE),
-        re.compile(r"^md5(sum)?\s+", re.IGNORECASE),
-        re.compile(r"^sha256sum\s+", re.IGNORECASE),
-        re.compile(r"^shasum\s+", re.IGNORECASE),
-        # Shell builtins and misc
-        re.compile(r"^(true|false|:)\s*$", re.IGNORECASE),
-        re.compile(r"^sleep\s+", re.IGNORECASE),
-        re.compile(r"^test\s+", re.IGNORECASE),
-        re.compile(r"^\[\s+", re.IGNORECASE),  # [ -d /tmp ] but not [[ expressions
-        re.compile(r"^type\s+", re.IGNORECASE),
-        re.compile(r"^command\s+-v\s+", re.IGNORECASE),
-        # `export -p` prints every exported variable: Tier 3.
-        re.compile(r"^export\s+(?!-p\b)", re.IGNORECASE),
-        # macOS utilities
-        re.compile(r"^say\s+", re.IGNORECASE),
-        # Only a URL: `open` also runs .app, .command and .terminal files.
-        re.compile(r"^open\s+https?://\S+$", re.IGNORECASE),
-        re.compile(r"^pbcopy", re.IGNORECASE),
-        re.compile(r"^pbpaste", re.IGNORECASE),
-        # VibeTunnel
-        re.compile(r"^vt\s+", re.IGNORECASE),
-        # Process management (read-only)
-        re.compile(r"^lsof\s+", re.IGNORECASE),
-        re.compile(r"^pgrep\s+", re.IGNORECASE),
-        # OpenClaw CLI — broad allow is intentional. Used by AI agents to
-        # manage openclaw upgrades (update/doctor/status/etc), which has
-        # been flaky due to breaking changes. Tier 1 still blocks any
-        # destructive shell wrappers around openclaw invocations.
-        re.compile(r"^openclaw(\s+|$)", re.IGNORECASE),
-    ]
-
-    # Filesystem operations (non-destructive, no data exfiltration risk)
-    # NOTE: cp, mv, chmod, ln deliberately excluded — all can expose sensitive
-    # files (cp/mv exfiltrate, chmod makes world-readable, ln creates symlinks
-    # to credentials). These fall through to Tier 3 for AI evaluation.
-    SAFE_FILESYSTEM_PATTERNS = [
-        # Never a `.git`: an empty one would mark a fake project root.
-        re.compile(r"^mkdir\s+(?!.*(?:^|[\s/'\"])\.git(?:$|[\s/'\"]))", re.IGNORECASE),
-        re.compile(r"^touch\s+(?!.*(?:^|[\s/'\"])\.git(?:$|[\s/'\"]))", re.IGNORECASE),
-    ]
-
-    # Safe kubectl reads (Tier 1 already blocks kubectl delete/apply/scale)
-    # NOTE: use-context/set-context deliberately excluded — they mutate state
-    # (switch active context), potentially widening blast radius. Fall to Tier 3.
-    SAFE_KUBECTL_PATTERNS = [
-        re.compile(r"^kubectl\s+(get|describe|logs|top|explain)\b", re.IGNORECASE),
-        re.compile(
-            r"^kubectl\s+(version|cluster-info|api-resources|api-versions)\b", re.IGNORECASE
-        ),
-        re.compile(r"^kubectl\s+config\s+(current-context|get-contexts|view)\b", re.IGNORECASE),
-    ]
-
-    # Package installation (generally safe in dev environments)
-    SAFE_INSTALL_PATTERNS = [
-        re.compile(r"^npm\s+install", re.IGNORECASE),
-        re.compile(r"^yarn\s+(add|install)", re.IGNORECASE),
-        re.compile(r"^pnpm\s+install", re.IGNORECASE),
-        re.compile(r"^pip\s+install", re.IGNORECASE),
-        re.compile(r"^dotnet\s+restore", re.IGNORECASE),
-        re.compile(r"^cargo\s+build", re.IGNORECASE),  # Rust build includes deps
-    ]
-
     # Web research: curl only as a plain read printed to stdout. Every option
     # must be on this list and every other word an http(s) URL; anything else
     # (data, uploads, output or trace files, configs, @file reads, variables)
@@ -759,11 +537,6 @@ class SafeOperationDetector:
         "--retry": _NUMBER,
     }
     _CURL_URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
-
-    # Text that chains, substitutes or redirects; none of it is auto-approved.
-    # Pipes are handled separately (every stage must be safe on its own).
-    _ALLOWED_REDIRECTS = re.compile(r"\s*(?:2>&1|[12]?>\s*/dev/null)(?=\s|$|\|)")
-    _UNSAFE_SHELL = re.compile(r"[;&<>`\n\r]|\$\(|\|\|")
 
     # Built-in safe write directories
     # (Edit and Write are also safe anywhere inside the project.)
@@ -843,95 +616,79 @@ class SafeOperationDetector:
 
         return False, None
 
-    # Prefixes that are safe setup boilerplate and can be stripped for matching.
-    # The cd target is a plain path only: no $, backtick, quote or other shell
-    # text, which would run before the rest of the command is checked.
-    _SAFE_PREFIXES = re.compile(
-        r"^(?:source\s+(?:\.\.?/)?\.?venv/bin/activate\s*&&\s*|cd\s+[\w./~+-]+\s*&&\s*)+",
-        re.IGNORECASE,
-    )
-
     def _check_bash_command(self, command: str) -> tuple[bool, str | None]:
-        """Check if bash command is in a safe category."""
+        """Allow-only: every pipeline stage must be a listed argv shape.
 
-        # Strip safe prefixes (venv activation, cd) before pattern matching
-        command = self._SAFE_PREFIXES.sub("", command).strip()
-
-        # A safe prefix says nothing about what follows it: `ls ; anything`.
-        # Refuse chaining, substitution and redirects (other than to /dev/null),
-        # and require every stage of a pipeline to be safe by itself.
-        bare = _blank_quoted_heredoc_messages(command)
-        bare = self._ALLOWED_REDIRECTS.sub(" ", bare)
-        if self._UNSAFE_SHELL.search(bare):
+        See phlegyas/argv.py for the parse and phlegyas/tier2_bash.py for the
+        allow-list. Anything unlisted goes to the next layer.
+        """
+        parsed = argv.parse(command)
+        if parsed is None or not parsed.stages:
             return False, None
-        stages = [stage.strip() for stage in bare.split("|")]
-        if not all(stages):
+        user_sensitive = self._user_store.sensitive_files if self._user_store else []
+        cwd = argv.effective_cwd(self._cwd, parsed.cd_targets)
+        if cwd is not None and text_names_secret(cwd, user_sensitive):
             return False, None
-        results = [self._check_simple_command(stage) for stage in stages]
-        if not all(ok for ok, _ in results):
-            return False, None
-        return results[0]
+        categories = []
+        for stage in parsed.stages:
+            category = self._check_stage(stage.argv, cwd, user_sensitive)
+            if category is None:
+                return False, None
+            categories.append(category)
+        return True, categories[0]
 
-    def _check_simple_command(self, command: str) -> tuple[bool, str | None]:
-        """Check one command with no chaining, substitution or redirect."""
-        # Check git operations
-        for pattern in self.SAFE_GIT_PATTERNS:
-            if pattern.search(command):
-                return True, "safe git operation"
+    def _check_stage(
+        self, words: tuple[str, ...], cwd: str | None, user_sensitive: list[str]
+    ) -> str | None:
+        """The stage's category if it is allow-listed, else None."""
+        if words[0] in tier2_bash.PYTHON_PYTEST and words[1:3] == ("-m", "pytest"):
+            words = ("pytest", *words[3:])
+        match = tier2_bash.match_stage(words)
+        if match is None:
+            if self._is_plain_curl_read(words):
+                return "web research"
+            return self._user_bash_category(words)
+        for path in match.paths:
+            if not self._readable(path, cwd, user_sensitive):
+                return None
+        for path in match.write_paths:
+            if path.startswith("-") or not self._plain_new_path(path, cwd, user_sensitive):
+                return None
+        return match.category
 
-        # Check test commands
-        for pattern in self.SAFE_TEST_PATTERNS:
-            if pattern.search(command):
-                return True, "test command"
-
-        # Check linting/formatting
-        for pattern in self.SAFE_LINT_PATTERNS:
-            if pattern.search(command):
-                return True, "linting/formatting"
-
-        # Check build commands
-        for pattern in self.SAFE_BUILD_PATTERNS:
-            if pattern.search(command):
-                return True, "build command"
-
-        # Check info/list commands
-        for pattern in self.SAFE_INFO_PATTERNS:
-            if pattern.search(command):
-                return True, "read-only info command"
-
-        # Check filesystem operations (mkdir, touch, chmod, ln — NOT cp/mv)
-        for pattern in self.SAFE_FILESYSTEM_PATTERNS:
-            if pattern.search(command):
-                return True, "safe filesystem operation"
-
-        # Check safe kubectl reads (Tier 1 already blocks destructive kubectl)
-        for pattern in self.SAFE_KUBECTL_PATTERNS:
-            if pattern.search(command):
-                return True, "kubectl read-only command"
-
-        # Check package installation
-        for pattern in self.SAFE_INSTALL_PATTERNS:
-            if pattern.search(command):
-                return True, "package installation"
-
-        # Check web research
-        if self._is_plain_curl_read(command):
-            return True, "web research"
-
-        # Check user-defined bash patterns
+    def _user_bash_category(self, words: tuple[str, ...]) -> str | None:
+        """User safe_bash patterns match the canonical (dequoted) argv."""
+        canonical = shlex.join(words)
         for compiled, category in self._user_bash_patterns:
-            if compiled.search(command):
-                return True, category
+            if compiled.search(canonical):
+                return category
+        return None
 
-        return False, None
+    def _absolute(self, path: str, cwd: str | None) -> str | None:
+        if os.path.isabs(path):
+            return path
+        return None if cwd is None else os.path.join(cwd, path)
 
-    def _is_plain_curl_read(self, command: str) -> bool:
-        """True for curl with only allow-listed options and http(s) URLs."""
-        try:
-            words = shlex.split(command)
-        except ValueError:
+    def _readable(self, path: str, cwd: str | None, user_sensitive: list[str]) -> bool:
+        """A path a read head may open: not a secret, before or after symlinks."""
+        full = self._absolute(path, cwd)
+        if full is None or text_names_secret(path, user_sensitive):
             return False
-        if len(words) < 2 or words[0] != "curl" or "$" in command:
+        try:
+            resolved = os.path.realpath(full)
+        except (OSError, ValueError):
+            return False
+        return not text_names_secret(resolved, user_sensitive)
+
+    def _plain_new_path(self, path: str, cwd: str | None, user_sensitive: list[str]) -> bool:
+        """mkdir/touch target: never a `.git` (it would mark a fake project root)."""
+        if not self._readable(path, cwd, user_sensitive):
+            return False
+        return all(part.casefold() != ".git" for part in path.replace("\\", "/").split("/"))
+
+    def _is_plain_curl_read(self, words: tuple[str, ...]) -> bool:
+        """True for curl with only allow-listed options and http(s) URLs."""
+        if len(words) < 2 or words[0] != "curl":
             return False
         urls = 0
         i = 1

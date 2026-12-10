@@ -384,8 +384,6 @@ class TestValidateOperationIntegration:
             ("Bash", {"command": "git status"}, "approved"),
             # Run tests
             ("Bash", {"command": "pytest tests/"}, "approved"),
-            # Commit changes
-            ("Bash", {"command": "git commit -m 'test'"}, "approved"),
         ]
 
         for tool_name, input_data, expected_status in scenarios:

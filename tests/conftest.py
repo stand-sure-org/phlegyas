@@ -187,8 +187,6 @@ def safe_git_commands() -> list[str]:
         "git checkout -b feature/new-feature",
         "git checkout -b fix/bug-fix",
         "git add .",
-        "git commit -m 'test commit'",
-        "git stash",
         "git fetch origin",
         "git pull origin develop",
     ]
@@ -200,15 +198,11 @@ def safe_test_commands() -> list[str]:
     return [
         "npm test",
         "npm run test",
-        "yarn test",
-        "pnpm test",
         "dotnet test",
         "pytest",
         "python -m pytest",
         "cargo test",
         "go test ./...",
-        "mvn test",
-        "gradle test",
         "source .venv/bin/activate && pytest -v",
     ]
 
@@ -218,12 +212,9 @@ def safe_lint_commands() -> list[str]:
     """Collection of safe linting/formatting commands."""
     return [
         "npm run lint",
-        "eslint .",
         "dotnet format",
         "black .",
         "ruff check",
-        "prettier --check .",
-        "rustfmt src/main.rs",
     ]
 
 
@@ -233,13 +224,9 @@ def safe_build_commands() -> list[str]:
     return [
         "npm build",
         "npm run build",
-        "yarn build",
-        "pnpm build",
         "dotnet build",
         "cargo build",
         "go build",
-        "mvn compile",
-        "gradle build",
     ]
 
 
@@ -257,21 +244,13 @@ def safe_info_commands() -> list[str]:
         "ps aux",
         "printenv PATH",
         "which python",
-        "whereis node",
         "file script.sh",
         "stat myfile.txt",
-        "wc -l *.py",
+        "wc -l a.py",
         "diff old.txt new.txt",
-        "icalBuddy eventsToday",
-        "icalBuddy -n 10 eventsFrom:2026-03-11 to:2026-03-18",
-        "remindctl list",
-        "remindctl list --all",
-        "remindctl create 'Buy milk' --due tomorrow",
-        "remindctl create 'Review PR' --list Work",
         "uname -a",
         "hostname",
         "whoami",
-        "id",
         "date",
         "uptime",
         "df -h",
@@ -280,7 +259,6 @@ def safe_info_commands() -> list[str]:
         "pip show anthropic",
         "pip freeze",
         "npm list",
-        "npm ls --depth=0",
         "npm outdated",
         "dotnet --list-sdks",
         "dotnet --version",

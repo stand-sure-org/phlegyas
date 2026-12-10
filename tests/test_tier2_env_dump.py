@@ -43,13 +43,15 @@ SECRET_VARIABLES = [
 STILL_SAFE = [
     "printenv HOME",
     "printenv PATH SHELL",
-    "echo $HOME",
-    'echo "${PWD}"',
     "export FOO=bar",
     "echo hello",
+]
+
+# Tier 2 never approves an expansion (allow-only, 0.6.3): the judge sees these.
+EXPANDED = [
+    "echo $HOME",
+    'echo "${PWD}"',
     "echo $TOKENIZER_MODEL_DIR",
-    "echo $KEYBOARD_LAYOUT",
-    "echo $PASSENGER_COUNT",
 ]
 
 
@@ -63,6 +65,11 @@ def test_environment_dump_is_not_auto_approved(detector, command):
 def test_secret_variable_is_not_auto_approved(detector, command):
     is_safe, category = detector.is_safe("Bash", {"command": command})
     assert is_safe is False, f"{command!r} -> {category}"
+
+
+@pytest.mark.parametrize("command", EXPANDED)
+def test_expansions_go_to_the_next_layer(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
 
 
 @pytest.mark.parametrize("command", STILL_SAFE)

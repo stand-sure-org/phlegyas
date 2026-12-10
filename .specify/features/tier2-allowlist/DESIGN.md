@@ -1,0 +1,225 @@
+# Design: allow-only Tier 2 Bash
+
+**Version:** 0.3 (as built)
+**Date:** 2026-12-10
+**Changes:** As-built notes (§9): invariant refined for quoted operators, replay result, deferred items.
+
+## Goal
+
+A Bash command is approved by Tier 2 only when every pipeline stage is a parsed
+argv whose head, subcommand, flags and positional arguments are all on an
+allow-list. The rules contain no negative lookaheads and no deny-lists. There is
+one narrow exception: the jq `env` builtins, described in the jq section below.
+
+**Invariant:** for every input, the new Tier 2 approves a subset of what 0.6.2
+approves. Allow-only never widens.
+
+## 1. Parsing (`phlegyas/argv.py`, new)
+
+One tokenizer, used by both Tier 2 and `agy_rules`. Today the two diverge, and
+that divergence was itself a red-team finding.
+
+```
+parse(command) -> Parsed | None
+Parsed.cwd_prefixes: list[str]        # targets of leading `cd X &&`
+Parsed.stages: list[Stage]            # split on unquoted `|` only
+Stage.argv: list[str]                 # fully dequoted (shlex, POSIX)
+Stage.raw:  list[str]                 # each word as written, quotes kept
+```
+
+`parse` returns None, which means the command goes to the next layer, when any
+of the following holds:
+
+- **Quoting.** A quote is unbalanced, or the line ends in a backslash.
+- **Operators.** It contains any unquoted operator other than `|`: `;`, `&`,
+  `&&`, `||`, `(`, `)`, `<`, `>`, a newline, a backtick, `$(` or `<(`. Two
+  exceptions apply:
+  - Redirects to /dev/null: `2>&1`, `>/dev/null`, `2>/dev/null`, `&>/dev/null`.
+  - The leading prefixes `cd PATH &&` and `source .venv/bin/activate &&`. PATH
+    must be plain: no expansion characters.
+- **Expansion characters.** Any word contains, outside single quotes, one of
+  `$`, a backtick, `{`, `}`, `*`, `?` or `[`. Brace expansion, globs and
+  variables can all turn one written word into other argv, including a flag:
+  a file named `--output=x` matched by a glob becomes a flag. A leading `~/`
+  in a path is allowed and expanded by `parse`.
+- **Environment assignments.** A stage starts with `NAME=value`, which covers
+  `GIT_PAGER=`, `GIT_SSH_COMMAND=`, `GIT_EXTERNAL_DIFF=`, `PAGER=` and
+  `LESSOPEN=`. The regex era rejected these by accident; the parser must reject
+  them on purpose.
+- **The head is not a bare name.** For example `/usr/bin/x`, `./x`, or a
+  wrapper such as `env`, `sudo`, `timeout`, `xargs`, `nice`, `command` (other
+  than `command -v`) or `exec`.
+
+Unquoted globs: rejecting them costs some `ls *.py` and `grep … src/*.py`. The
+corpus replay (§6) measures how much, and the judge handles those calls.
+
+## 2. Matching argv against a head spec
+
+```python
+@dataclass(frozen=True)
+class Spec:
+    flags: frozenset[str]            # boolean flags, e.g. {"-n", "-r", "--stat"}
+    valued: dict[str, Pattern]       # flags that take a value -> value shape
+    positionals: tuple[int, int|None]  # min, max count
+    positional_kind: Callable | None # e.g. path check, "no .git component"
+    subcommands: dict[str, Spec] | None
+```
+
+Matching rules:
+
+- **Exact flag names.** git and GNU getopt accept unambiguous prefixes of long
+  options (`--out` means `--output`). Matching is exact, so a prefix is unknown
+  and falls through. Nothing is matched with `startswith`.
+- **Short-flag bundles.** `-rn` expands to `-r -n` when every letter is a
+  boolean flag in the spec. An attached value (`-A3`, `-n20`) is accepted only
+  for a valued short flag whose value matches its pattern.
+- **Long-flag values.** `--x=y` and `--x y` are both accepted for valued long
+  flags.
+- **`--`.** It ends flag parsing; everything after it is positional.
+- **No recognised value.** If a flag spelled `-…` is in neither `flags` nor
+  `valued`, the call goes to the next layer.
+- **Numeric shorthand.** Bare numeric flags (`head -30`) are listed per head.
+
+## 3. Allowed heads (initial list)
+
+All of these come from the 0.6.2 list, narrowed. The counts are from the guard
+log, 2026-12-09 21:00 to 2026-12-10 19:40 (547 `tier2_safe` Bash calls). The
+log holds about one day, so rare heads are under-counted.
+
+| Head | Allowed shape | Notes |
+|------|---------------|-------|
+| `grep` `egrep` `fgrep` (449) | flags `-n -r -R -l -L -c -i -v -E -F -w -x -o -h -H -s -q -I`; valued `-A -B -C -m` (digits), `-e PAT`, `--include= --exclude= --exclude-dir=`, `--color=never` | First positional is the pattern unless `-e` is given; the rest are paths (§4). No `-f`. |
+| `head` `tail` (411) | `-N`, `-n N`, `-c N`, `-q` | Paths (§4). No `-f`/`-F`. |
+| `sed` (283) | exactly `-n`, then one script matching `^\d+(,(\d+\|\$))?p$`, then ≥1 path | Same as today, but on argv. |
+| `cat` (99) | `-n` | Paths (§4). |
+| `cut` (29) | valued `-c -f -b` (list), `-d` (one char), `-s` | Paths. |
+| `wc` (21) | `-l -w -c -m` | Paths. |
+| `ls` | short flags from `laAdhRrtSF1G` | Paths. |
+| `sort` | `-u -n -r -f -h -V -b`, valued `-k` (key), `-t` (one char) | **No `-o`, `--output`, `--compress-program`, `-T`.** Paths. |
+| `uniq` | `-c -d -u -i` | **At most one positional.** A second one is an output file. |
+| `echo` | `-n -e`; any positionals | Expansion is already rejected by §1. |
+| `git` (≈ 240) | **No global options** (`-C`, `-c`, `--git-dir`, `--work-tree`, `--exec-path`, `--config-env`, `-p`, …). Subcommands below. | Every subcommand is its own spec. |
+| … `status` | `-s --short -b --branch --porcelain --ignored -uno -unormal -uall` | |
+| … `log` | `--oneline --graph --decorate --first-parent --all --stat --name-only --name-status -p -i`, `-N`, valued `-n --format= --pretty= --grep= --since= --until= --author=`; revisions and `-- paths` | No `--output`, `--ext-diff`, `--textconv`. |
+| … `diff` | `--stat --cached --staged --name-only --name-status --no-ext-diff`, valued `--diff-filter= -U`; revisions and `-- paths` | |
+| … `show` | `--stat --oneline --name-only -s --no-patch`, valued `--format= --pretty=`; revisions and `-- paths` | |
+| … `branch` | `-a -v -vv -r --list --show-current`; **no positionals** (a positional creates a branch) | |
+| … `add` | `-A -u --all`; `-- paths` | |
+| … `fetch` | `-q --prune --all --tags`; remote and refspec | No `--upload-pack`/`-u` (runs a command). |
+| … `checkout -b` | `-b (feature\|feat\|fix)/NAME` | Same as today. |
+| … `pull` | `-q --ff-only --rebase`; `origin BRANCH`, BRANCH not main/master | Same as today. |
+| … `stash` | `list`, `show` only | **Narrowed:** push and pop go to the judge. |
+| … `commit` | **dropped** | Commits go through the agent-git wrapper (Tier 2.5). |
+| `gh` (85) | `pr\|issue\|run\|repo` × `list\|view\|status\|checks\|diff`; valued `--json --jq -q --state --limit -L --repo -R --head --base --author --label --search --interval`, `--watch --fail-fast --log --log-failed` | No `--web`. |
+| `gh api` (18) | one endpoint positional; `--jq -q --paginate -i --include` | **No `-f -F --field --raw-field --input -X --method`.** gh switches to POST when fields are present. |
+| `jq` | `-r -c -e -s -S -n -M`, valued `--arg NAME VAL`; filter, then paths | Filter must not contain the `env` builtin or `$ENV`. This is the one deny check, on a data language, documented. No `--rawfile`/`--slurpfile`. |
+| `curl` | the existing allow-list parser, unchanged | Already allow-only. |
+| `say` | valued `-v VOICE`, `-r RATE`; text | No `-o`/`-f`. |
+| `vt` | `vt title TEXT…` only | `vt CMD` runs CMD. |
+| `mkdir` / `touch` | `-p` (mkdir only); paths with no component that casefolds to `.git` | Quoting and braces are already handled by §1. |
+| `tree` | `-a -d -f --noreport`, valued `-L N`, `-I PAT` | No `-o`. |
+| `file` | `-b -I -L --mime` | No `-C`, `-m`. |
+| `kubectl` | `get describe logs top explain version cluster-info api-resources api-versions`, `config current-context\|get-contexts\|view`; valued `-n -o -l -c --context --tail --since`, `-A --all-namespaces --previous` | No `--kubeconfig`, `-f`, `--raw`. Secrets stay Tier 2 (k8s Secrets are not treated as sensitive). |
+| info heads | `pwd hostname whoami uptime sw_vers true false :` (no args); `uname -a/-m/-r/-s`; `date [+FMT]`; `which type basename dirname realpath readlink(-f) stat(-L) wc du(-s -h -d N -k) df(-h -k) ps lsof pgrep md5 shasum sha256sum diff(-u -r -q -N) test [ sleep printenv NAME…` (names that are not secret) | Each one still gets a flag list. |
+| version heads | `python3/node/ruby/java --version`, `dotnet --version/--info/--list-sdks/--list-runtimes`, `xcodebuild -version`, `pip list/show/freeze`, `npm list/ls/outdated`, `brew list/info/search/outdated` | |
+| `export` | `NAME=value` words only; no flags | |
+| `open` | one http(s) URL | Same as today. |
+| `pbcopy` `pbpaste` | no args | |
+| tests / lint / build | `pytest`, `python -m pytest`, `npm test`, `npm run test\|lint\|build`, `dotnet test\|build\|format`, `cargo test\|build`, `go test\|build`, `ruff`, `black` | Running project code is accepted: the agent can edit the project anyway. pytest: **no `--basetemp`**, since pytest deletes that directory. |
+
+**Dropped (to the judge):**
+
+- `npm/yarn/pnpm/pip install` and `dotnet restore`: these run third-party code
+  from the network.
+- `git commit`, and `git stash push`/`pop`.
+- `icalBuddy`, `remindctl`, `top`, `free`, `whereis`, `command -v`, `prettier`,
+  `eslint`, `rustfmt`, `mvn`, `gradle`, `yarn`/`pnpm` test and build.
+
+  None of these appeared in the window. They can return later as specs, but
+  only when the data shows use.
+
+**Decided 2026-12-10 (maintainer accepted the recommendations):**
+
+- Drop installs, `git commit`, and `git stash push`/`pop`.
+- Drop the unused info heads listed above. Any of them can come back as a spec
+  when the data shows use.
+- Keep `openclaw` broad. It is the only broad head, documented in code as an
+  exception, and still subject to §1.
+- Reject unquoted globs (§1).
+
+## 4. Path facts (fixes Bash reads through symlinks and a secret cwd)
+
+- **Effective cwd.** Start from the guard's cwd, then apply each `cd X` prefix
+  in order.
+- **Secret cwd.** If the effective cwd names a secret (`text_names_secret`, or
+  after `realpath`), no Tier 2 for any head that takes paths.
+- **Path positionals.** Every path positional of a read head is resolved
+  against the effective cwd with `os.path.realpath`. The resolved path goes
+  through the existing secret check. Symlinks are therefore followed: `cat
+  alias.txt` pointing at `~/.ssh/config` is refused.
+- **Path flag values.** Values of path-taking flags (`--include` is a glob, not
+  a path) do not need this. No allowed flag takes a file path.
+
+## 5. User `safe_bash` patterns
+
+- **What they match.** They match `shlex.join(stage.argv)`, the canonical
+  dequoted argv, one stage at a time. The raw text is never used.
+- **What still applies.** They are still subject to §1 (operators, expansion,
+  assignments, head shape) and §4.
+- **Ownership.** They apply only from the root-owned store (unchanged).
+
+## 6. Acceptance
+
+1. **Red-team inputs.** Every input from the three red-team rounds is a red
+   test first. The inputs are kept in work-state, not in the repo, until this
+   merges.
+2. **Corpus replay** (local only; log contents are never committed):
+   - Replay every `tier2_safe` Bash input from `guard.jsonl` through the new
+     detector.
+   - Assert that newly approved ⊆ previously approved.
+   - Report the retention percentage and the top commands that fell to the
+     judge, so we can decide which specs to add.
+3. **Existing tests.**
+   - Run the full suite. Tests that asserted the old broad approvals (for
+     example `git commit`, `npm install`) are updated to expect fall-through,
+     each with a one-line reason.
+   - Run the Linux-CI-shaped tier-2 tests with `--basetemp=/tmp/...` locally,
+     because CI's tmp is under `/tmp`, which is a safe write dir.
+4. **Live check.** After the human installs the release, run the scratchpad
+   live check with the root runtime: `python -I`.
+
+## 7. Out of scope here (same release, separate commits)
+
+- Read/Grep/Glob secret checks for relative paths, a secret cwd, list-valued
+  `paths` and Glob `pattern`. Share the helper with `agy_guard._names_secret`.
+- Walking nested `.claude/worktrees` and validating each level.
+
+## 8. Later
+
+- A Tier 3 Bash judge upgrade: a stronger model, fed deterministic facts from
+  `argv.py` (files written, redirects, exec-capable flags, resolved paths) as
+  well as the raw command. C3 injection hardening is kept.
+- Moving `safe-patterns.json` to `/Library/Application Support/Phlegyas/`.
+
+## 9. As built (2026-12-10)
+
+- **Invariant, refined.** The new Tier 2 approves a subset of what 0.6.2
+  approved, with one exception. Quoted `|` and `>` inside an argument, as in
+  `grep -n "a\|b"` and `grep "f() -> bool"`, are data. 0.6.2 refused them only
+  because it did not parse quotes.
+- **Replay result.** 1,342 unique Bash inputs from the guard log were replayed.
+  - 115 of 116 earlier approvals are kept. The one lost is `git stash drop`,
+    which was intended.
+  - 43 commands are newly approved. Each is one of the quoted-operator cases
+    above.
+- **`cd` targets.** They keep 0.6.2's character set (`[\w./+-]+`), so no
+  widening comes in through prefixes.
+- **Kept from 0.6.2.**
+  - `tail -f` and `kubectl logs -f`, because following a file is still a read.
+  - `pip show` and `brew info`/`search`, as specs.
+- **Not added.**
+  - `jq --arg`: it takes two values, and no measured use.
+  - `gh … diff`: it was not in 0.6.2.
+- **Deferred.** `agy_rules` still has its own tokenizer. Tier 2 no longer
+  depends on it. Moving `agy_rules` onto `argv.py` is a follow-up.
+
