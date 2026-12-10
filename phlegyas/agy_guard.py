@@ -13,6 +13,11 @@ The payload shape below was captured from agy 1.5.22 with a logging probe:
 This adapter only ever *tightens* agy's own permission system:
 
 - Tier 1 match             -> ``deny``
+- awk/sort that can run    -> ``deny``      (``agy_rules``: an allowlisted
+  commands or write files                    ``awk``/``sort`` prefix would
+                                             let these through)
+- a Tier 2.5 pinned script -> ``deny``      (the allowlist entry was granted
+  that no longer matches                     to the pinned content)
 - names a credential       -> ``force_ask`` (prompts even if allowlisted)
 - anything else            -> ``ask``       (agy's allowlist decides)
 - bad input or any error   -> ``deny``      (fail closed)
@@ -101,6 +106,27 @@ def _tier1(tool_name: str, input_data: dict[str, Any]) -> bool:
     return DangerousPatternDetector().is_dangerous(tool_name, input_data)[0]
 
 
+def _load_trust_store():
+    from phlegyas.tier2_5_trust import load_trust_store
+
+    return load_trust_store()
+
+
+def _bash_problem(command: str) -> str | None:
+    """A reason to deny this command outright, or None."""
+    from phlegyas.agy_rules import writer_violation
+
+    tool = writer_violation(command)
+    if tool == "awk":
+        return "this awk program can run commands or write files"
+    if tool == "sort":
+        return "this sort can write files or run a program"
+    trusted, problem = _load_trust_store().is_trusted("Bash", {"command": command})
+    if not trusted and problem:
+        return "this pinned script no longer matches its pin; re-pin or restore it"
+    return None
+
+
 def _names_secret(tool_name: str, input_data: dict[str, Any]) -> bool:
     from phlegyas.tier2_safe import SafePatternStore, input_names_secret
 
@@ -149,6 +175,16 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
         return _decision(DENY, f"Tier 1 unavailable ({type(exc).__name__}); failing closed")
     if dangerous:
         return _decision(DENY, f"blocked by Tier 1 (dangerous {tool_name} operation)")
+
+    if tool_name == "Bash":
+        try:
+            problem = _bash_problem(input_data.get("command", ""))
+        except Exception as exc:  # noqa: BLE001
+            return _decision(
+                DENY, f"command check unavailable ({type(exc).__name__}); failing closed"
+            )
+        if problem:
+            return _decision(DENY, problem)
 
     try:
         secret = _names_secret(tool_name, input_data)
@@ -218,6 +254,7 @@ _SELF_TEST_CASES = (
     ({"CommandLine": "rm -rf /"}, "run_command", DENY),
     ({"Path": "/Users/x/.aws/credentials"}, "read_file", FORCE_ASK),
     ({"CommandLine": "ls"}, "run_command", ASK),
+    ({"CommandLine": "awk 'BEGIN { system(\"id\") }'"}, "run_command", DENY),
 )
 
 
