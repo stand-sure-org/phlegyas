@@ -358,11 +358,30 @@ def input_names_secret(
 _LAUNCHD_PARTS = frozenset({"launchagents", "launchdaemons"})
 
 
-def _project_dir(project_root: str | None) -> str | None:
-    """The resolved project directory, or None for home, / or an ancestor of home.
+# A session started at or below one of these has no project: their contents
+# configure or run the system, so "inside the project" would mean "anywhere".
+_SYSTEM_ROOTS = (
+    "/Applications",
+    "/Library",
+    "/System",
+    "/bin",
+    "/etc",
+    "/opt/homebrew",
+    "/private/etc",
+    "/sbin",
+    "/usr",
+)
 
-    A session started in the home directory has no project: otherwise every
-    dotfile-free path under home (Library/LaunchAgents aside) would count.
+
+def _project_dir(project_root: str | None) -> str | None:
+    """The resolved project directory, or None when the session has no project.
+
+    No project: home, ``/`` or an ancestor of home; a dot-directory directly in
+    home (``~/.claude``, ``~/.config/…``) or ``~/Library``; a system location
+    (``/opt/homebrew``, ``/usr/local``, ``/Library``…); or anything below a
+    LaunchAgents/LaunchDaemons folder. Otherwise a session started in, say,
+    ``~/.claude`` would treat its settings and hooks as project files. A dot
+    folder deeper down (``<repo>/.claude/worktrees/<name>``) is still a project.
     """
     try:
         root = os.path.realpath(project_root if project_root is not None else os.getcwd())
@@ -370,6 +389,13 @@ def _project_dir(project_root: str | None) -> str | None:
         return None
     home = os.path.realpath(os.path.expanduser("~"))
     if root == os.sep or root == home or home.startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    below_home = _parts_below(root, home)
+    if below_home and (below_home[0].startswith(".") or below_home[0] == "Library"):
+        return None
+    if any(_parts_below(root, os.path.realpath(s)) is not None for s in _SYSTEM_ROOTS):
+        return None
+    if any(p.lower() in _LAUNCHD_PARTS for p in root.split(os.sep)):
         return None
     return root
 

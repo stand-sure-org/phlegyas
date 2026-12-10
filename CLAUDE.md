@@ -363,7 +363,7 @@ sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json ~/.claude/safe-patt
 **Pattern types:**
 - `safe_bash` — Extra bash command patterns to auto-approve; each entry needs `regex`, optional `category`, `description`, and `flags` (valid values: `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`, `ASCII`, `UNICODE`)
 - `safe_tools` — Additional MCP tool names to treat as read-only (always approved)
-- `safe_write_dirs` — Extra directories (absolute, or relative to the project) where Edit and Write are safe. Tier 2 already approves Edit/Write inside the project and `/tmp/`, after resolving symlinks and `..`, and never below a dot-directory or a LaunchAgents/LaunchDaemons folder. A session started in the home directory or `/` has no project.
+- `safe_write_dirs` — Extra directories (absolute, or relative to the project) where Edit and Write are safe. Tier 2 already approves Edit/Write inside the project and `/tmp/`, after resolving symlinks and `..`, and never below a dot-directory or a LaunchAgents/LaunchDaemons folder. A session started in the home directory, `/`, a dot-directory or `Library` directly in home (`~/.claude`), a system location (`/opt/homebrew`, `/usr`, `/Library`) or a launchd folder has no project.
 - `sensitive_files` — Filename substrings that block auto-approval for Write/Edit operations, and for reads, searches and shell commands that name them
 
 **Note:** Invalid regex patterns are skipped with a warning; unrecognised flag names are also skipped. A missing or malformed file is silently ignored (falls through to Tier 3).

@@ -268,3 +268,61 @@ def test_owned_store_write_dirs_still_skip_dot_paths(tmp_path, monkeypatch, proj
     assert safe(d, "Write", out / "report.txt")
     assert not safe(d, "Write", out / ".git" / "config")
     assert not safe(d, "Write", str(out) + "/../escape.txt")
+
+
+# --- a project root that is itself a sensitive place ----------------------
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "root, target",
+    [
+        (".claude", ".claude/settings.json"),
+        (".claude", ".claude/hooks/agent-git-guarded.sh"),
+        (".claude/projects", ".claude/projects/x/memory/MEMORY.md"),
+        (".config/fish", ".config/fish/config.fish"),
+        (".ssh", ".ssh/config"),
+        ("Library/LaunchAgents", "Library/LaunchAgents/com.x.plist"),
+        ("Library", "Library/Preferences/com.x.plist"),
+    ],
+)
+def test_a_project_in_a_home_dot_dir_or_library_has_no_project(tool, root, target):
+    home = Path.home()
+    d = SafeOperationDetector(project_root=str(home / root))
+    assert not safe(d, tool, home / target), target
+    assert not safe(d, tool, os.path.relpath(home / target, home / root)), target
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "root, target",
+    [
+        ("/opt/homebrew", "/opt/homebrew/bin/brew"),
+        ("/opt/homebrew/etc", "/opt/homebrew/etc/profile"),
+        ("/usr/local", "/usr/local/bin/tool"),
+        ("/Library/LaunchDaemons", "/Library/LaunchDaemons/x.plist"),
+        ("/Library/Application Support/Phlegyas", "/Library/Application Support/Phlegyas/p.json"),
+        ("/etc", "/etc/hosts"),
+        ("/Applications", "/Applications/X.app/Contents/Info.plist"),
+    ],
+)
+def test_a_project_in_a_system_location_has_no_project(tool, root, target):
+    d = SafeOperationDetector(project_root=root)
+    assert not safe(d, tool, target), target
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_project_under_a_launchd_folder_has_no_project(tmp_path, tool):
+    root = tmp_path / "LaunchAgents" / "proj"
+    root.mkdir(parents=True)
+    d = SafeOperationDetector(project_root=str(root))
+    assert not safe(d, tool, "src/app.py")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_worktree_under_a_repo_claude_dir_is_still_a_project(tool):
+    """Claude Code puts agent worktrees in <repo>/.claude/worktrees/<name>."""
+    root = Path.home() / "services" / "repo" / ".claude" / "worktrees" / "agent-1"
+    d = SafeOperationDetector(project_root=str(root))
+    assert safe(d, tool, "src/app.py")
+    assert not safe(d, tool, ".claude/settings.json")
