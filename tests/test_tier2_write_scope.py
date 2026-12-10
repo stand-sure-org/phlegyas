@@ -4,8 +4,9 @@ directory), never into dot-directories, LaunchAgents/LaunchDaemons or
 anything outside. Everything else falls through to Tier 3; nothing here is a
 deny.
 
-The project is the guard's working directory, resolved with symlinks. A
-session started in the home directory (or /) has no project: only the
+The project is the git repository enclosing the guard's working directory,
+resolved with symlinks (see test_tier2_project_root.py). A session in the
+home directory (or /), or outside any repository, has no project: only the
 scratch directories apply.
 
 safe-patterns.json can only loosen Tier 2 when root-owned. An agent can write
@@ -27,6 +28,7 @@ from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
 def project(tmp_path):
     root = tmp_path / "proj"
     (root / "src").mkdir(parents=True)
+    (root / ".git").mkdir()
     return root
 
 
@@ -167,18 +169,9 @@ def test_a_symlink_out_of_the_project_is_not_safe(tmp_not_safe, project, tmp_pat
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_project_under_a_dot_directory_still_works(tmp_path, tool):
-    """Only the components below the project are checked for dots."""
-    root = tmp_path / ".config" / "proj"
-    root.mkdir(parents=True)
-    d = SafeOperationDetector(project_root=str(root))
-    assert safe(d, tool, "src/app.py")
-
-
-@pytest.mark.parametrize("tool", TOOLS)
 def test_project_root_through_a_symlink(tmp_path, tool):
     real = tmp_path / "real"
-    real.mkdir()
+    (real / ".git").mkdir(parents=True)
     (tmp_path / "alias").symlink_to(real)
     d = SafeOperationDetector(project_root=str(tmp_path / "alias"))
     assert safe(d, tool, "src/app.py")
@@ -324,15 +317,6 @@ def test_a_project_in_a_system_location_has_no_project(tool, root, target):
 @pytest.mark.parametrize("tool", TOOLS)
 def test_a_project_under_a_launchd_folder_has_no_project(tmp_path, tool):
     root = tmp_path / "LaunchAgents" / "proj"
-    root.mkdir(parents=True)
+    (root / ".git").mkdir(parents=True)
     d = SafeOperationDetector(project_root=str(root))
     assert not safe(d, tool, "src/app.py")
-
-
-@pytest.mark.parametrize("tool", TOOLS)
-def test_a_worktree_under_a_repo_claude_dir_is_still_a_project(tool):
-    """Claude Code puts agent worktrees in <repo>/.claude/worktrees/<name>."""
-    root = Path.home() / "services" / "repo" / ".claude" / "worktrees" / "agent-1"
-    d = SafeOperationDetector(project_root=str(root))
-    assert safe(d, tool, "src/app.py")
-    assert not safe(d, tool, ".claude/settings.json")
