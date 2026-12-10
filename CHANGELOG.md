@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-10
+
+### Upgrading
+
+- **Build and install this release** (`deploy/README.md`, sections 1 and "Install the release root-owned"). The launcher, installer and agy hook are unchanged since 0.6.1.
+- **Expect more Tier 3 reviews** in a session outside any git repository: Edit and Write are then approved only in `/tmp/`. `open` is approved only for a single `http(s)://` URL.
+
 ### Security
 
 - **An agent could make a dot-directory its project.** The guard's working directory follows the agent's `cd`, and 0.6.1 took that directory as the project. After `cd .git/hooks`, a Write to `pre-commit` was approved as a project file; the same went for `.claude`, `.github/workflows` and `.vscode`, and for `~/bin`, `~/Applications`, `/opt`, `/private` and `/var`. On macOS, changing the case of a path (`/users/me/.claude`, `~/library`, `/opt/Homebrew`) also got past the checks. The project is now the git repository enclosing the working directory, and it is refused when it is home, in a dot-directory at any depth (except an agent worktree, `<repo>/.claude/worktrees/<name>`), in `~/Library`, `~/Applications`, `~/bin` or a launchd folder, or in, below or above a system location. On macOS the comparisons ignore case. Outside a git repository there is no project, so only `/tmp/` is approved. Found in review by agy.
@@ -252,6 +259,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.6.2]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.2
 [0.6.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.1
 [0.6.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.0
 [0.5.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.5.0
