@@ -370,6 +370,11 @@ _SYSTEM_ROOTS = (
     "/etc",
     "/opt/homebrew",
     "/private/etc",
+    "/private/var/at",
+    "/private/var/db",
+    "/private/var/root",
+    "/private/var/run",
+    "/private/var/tmp",
     "/sbin",
     "/usr",
 )
@@ -395,13 +400,34 @@ def _working_dir(project_root: str | None) -> str | None:
         return None
 
 
+_HEAD_RE = re.compile(r"(ref: refs/\S+|[0-9a-f]{40}|[0-9a-f]{64})\s*")
+
+
+def _is_repo(path: str) -> bool:
+    """True if `path` holds a real git repository: a ``.git`` directory with a
+    valid ``HEAD``, or a ``.git`` file pointing elsewhere (``gitdir: …``), as a
+    worktree or submodule has. Tier 2's own ``touch``/``mkdir`` can make an
+    empty ``.git``, but not these, and Tier 2 never approves writes below it."""
+    git = os.path.join(path, ".git")
+    try:
+        if os.path.isdir(git) and not os.path.islink(git):
+            with open(os.path.join(git, "HEAD"), "rb") as f:
+                head = f.read(200).decode("ascii", "replace")
+            return bool(_HEAD_RE.fullmatch(head))
+        if os.path.isfile(git) and not os.path.islink(git):
+            with open(git, "rb") as f:
+                return f.read(8) == b"gitdir: "
+    except OSError:
+        return False
+    return False
+
+
 def _repo_root(cwd: str) -> str | None:
-    """The nearest directory at or above `cwd` holding a ``.git`` (a directory,
-    or the file a worktree or submodule has)."""
+    """The nearest directory at or above `cwd` that holds a real repository."""
     path = cwd
     while True:
         if os.path.lexists(os.path.join(path, ".git")):
-            return path
+            return path if _is_repo(path) else None
         parent = os.path.dirname(path)
         if parent == path:
             return None
@@ -418,10 +444,12 @@ def _plain_project_parts(parts: list[str]) -> bool:
             return False
         if part.startswith("."):
             worktree = (
-                part.casefold() == ".claude"
+                i > 0
+                and part.casefold() == ".claude"
                 and i + 2 < len(parts)
                 and parts[i + 1].casefold() == "worktrees"
                 and not parts[i + 2].startswith(".")
+                and parts[i + 2].lower() not in _LAUNCHD_PARTS
             )
             if not worktree:
                 return False
@@ -460,6 +488,11 @@ def _project_dir(cwd: str | None) -> str | None:
     below_home = _parts_below(froot, fhome)
     parts = below_home if below_home is not None else froot.strip(os.sep).split(os.sep)
     if not _plain_project_parts(parts):
+        return None
+    # An agent worktree counts only below a real repository.
+    marker = os.sep + ".claude" + os.sep + "worktrees" + os.sep
+    at = froot.find(marker.casefold() if sys.platform == "darwin" else marker)
+    if at != -1 and not _is_repo(root[:at]):
         return None
     if below_home and below_home[0].lower() in _HOME_NEVER_PROJECT:
         return None
@@ -666,8 +699,9 @@ class SafeOperationDetector:
     # files (cp/mv exfiltrate, chmod makes world-readable, ln creates symlinks
     # to credentials). These fall through to Tier 3 for AI evaluation.
     SAFE_FILESYSTEM_PATTERNS = [
-        re.compile(r"^mkdir\s+", re.IGNORECASE),
-        re.compile(r"^touch\s+", re.IGNORECASE),
+        # Never a `.git`: an empty one would mark a fake project root.
+        re.compile(r"^mkdir\s+(?!.*(?:^|[\s/'\"])\.git(?:$|[\s/'\"]))", re.IGNORECASE),
+        re.compile(r"^touch\s+(?!.*(?:^|[\s/'\"])\.git(?:$|[\s/'\"]))", re.IGNORECASE),
     ]
 
     # Safe kubectl reads (Tier 1 already blocks kubectl delete/apply/scale)
@@ -777,6 +811,8 @@ class SafeOperationDetector:
         # includes lockfiles) does not.
         user_sensitive = self._user_store.sensitive_files if self._user_store else []
         if input_names_secret(tool_name, input_data or {}, user_sensitive):
+            return False, None
+        if self._resolved_path_names_secret(tool_name, input_data or {}, user_sensitive):
             return False, None
 
         # Check read-only tools (builtin + user-defined)
@@ -921,6 +957,32 @@ class SafeOperationDetector:
                 return False
             i += 1
         return urls > 0
+
+    def _resolved_path_names_secret(
+        self, tool_name: str, input_data: dict[str, Any], extra: list[str]
+    ) -> bool:
+        """The same check on each path input after following symlinks, so
+        ``alias.txt -> id_rsa`` is caught. Relative paths resolve against the
+        working directory."""
+        if tool_name == "Bash" or tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
+            return False
+        for key in _PATH_KEYS:
+            value = input_data.get(key)
+            if not isinstance(value, str) or not value or "\x00" in value:
+                continue
+            if value.startswith("~"):
+                value = os.path.expanduser(value)
+            if not os.path.isabs(value):
+                if self._cwd is None:
+                    continue
+                value = os.path.join(self._cwd, value)
+            try:
+                resolved = os.path.realpath(value)
+            except (OSError, ValueError):
+                return True
+            if resolved != value and text_names_secret(resolved, extra):
+                return True
+        return False
 
     def _check_write_operation(self, file_path: str) -> tuple[bool, str | None]:
         return self._check_file_operation(file_path, "project-relative write")
