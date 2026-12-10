@@ -5,10 +5,13 @@ Automatically approves operations in known-safe categories.
 No AI evaluation needed - these are always approved.
 """
 
+import errno
 import json
 import logging
+import os
 import re
 import shlex
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +61,10 @@ def _blank_quoted_heredoc_messages(command: str) -> str:
 
 # Default store location - matches the ~/.claude/ convention
 DEFAULT_SAFE_PATTERNS_PATH = Path.home() / ".claude" / "safe-patterns.json"
+# Only a store owned by this uid (and not group/world-writable, not a symlink)
+# may loosen Tier 2. Read at call time; tests repoint it.
+SAFE_PATTERNS_REQUIRED_UID = 0
+MAX_SAFE_PATTERNS_BYTES = 1024 * 1024
 
 # Valid regex flag names accepted in safe-patterns.json "flags" arrays
 _VALID_RE_FLAGS = frozenset(
@@ -75,6 +82,11 @@ _VALID_RE_FLAGS = frozenset(
 class SafePatternStore:
     """
     Loads user-configurable safe patterns from ~/.claude/safe-patterns.json.
+
+    An agent can write ~/.claude, so the file loosens Tier 2 (safe_bash,
+    safe_tools, safe_write_dirs) only when it is a regular file owned by root
+    and not writable by group or others. Otherwise only ``sensitive_files``,
+    which can only tighten, is applied, and ``notes`` says why.
 
     JSON schema (version 1):
     {
@@ -94,16 +106,54 @@ class SafePatternStore:
         self.tool_names: set[str] = set()
         self.write_dirs: list[str] = []
         self.sensitive_files: list[str] = []
+        self.notes: tuple[str, ...] = ()
         self._load()
+
+    def _read(self) -> tuple[bytes, bool] | None:
+        """(contents, trusted) or None. Trusted means it may loosen Tier 2."""
+        flags = os.O_RDONLY | os.O_NONBLOCK
+        followed = False
+        try:
+            fd = os.open(self._path, flags | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
+                return None
+            # A symlink: readable for tightening only.
+            try:
+                fd = os.open(self._path, flags)
+            except OSError:
+                return None
+            followed = True
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SAFE_PATTERNS_BYTES:
+                logger.warning(f"Ignoring safe-patterns store at {self._path}: not a small file")
+                return None
+            trusted = (
+                not followed
+                and st.st_uid == SAFE_PATTERNS_REQUIRED_UID
+                and not st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            )
+            return os.read(fd, MAX_SAFE_PATTERNS_BYTES + 1), trusted
+        finally:
+            os.close(fd)
 
     def _load(self) -> None:
         """Load and validate the safe-patterns.json file."""
-        if not self._path.exists():
-            return
-
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
+            read = self._read()
+        except OSError as exc:
+            logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
+            return
+        if read is None:
+            return
+        raw, trusted = read
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
             return
 
@@ -113,6 +163,20 @@ class SafePatternStore:
 
         patterns = data.get("patterns", {})
         if not isinstance(patterns, dict):
+            return
+
+        # Sensitive files only tighten, so they apply whoever owns the file.
+        for f in patterns.get("sensitive_files", []):
+            if isinstance(f, str):
+                self.sensitive_files.append(f)
+
+        if not trusted:
+            self.notes = (
+                f"safe-patterns {self._path} is not root-owned (or is a symlink, or writable "
+                "by group or others); only its sensitive_files apply",
+            )
+            if any(patterns.get(k) for k in ("safe_bash", "safe_tools", "safe_write_dirs")):
+                logger.warning(self.notes[0])
             return
 
         # Load bash patterns
@@ -145,11 +209,6 @@ class SafePatternStore:
         for d in patterns.get("safe_write_dirs", []):
             if isinstance(d, str):
                 self.write_dirs.append(d)
-
-        # Load sensitive files
-        for f in patterns.get("sensitive_files", []):
-            if isinstance(f, str):
-                self.sensitive_files.append(f)
 
 
 # ---------------------------------------------------------------------------
@@ -295,11 +354,76 @@ def input_names_secret(
     return any(text_names_secret(v, extra_substrings) for v in values)
 
 
+# Folders whose contents run at login or boot.
+_LAUNCHD_PARTS = frozenset({"launchagents", "launchdaemons"})
+
+
+# A session started at or below one of these has no project: their contents
+# configure or run the system, so "inside the project" would mean "anywhere".
+_SYSTEM_ROOTS = (
+    "/Applications",
+    "/Library",
+    "/System",
+    "/bin",
+    "/etc",
+    "/opt/homebrew",
+    "/private/etc",
+    "/sbin",
+    "/usr",
+)
+
+
+def _project_dir(project_root: str | None) -> str | None:
+    """The resolved project directory, or None when the session has no project.
+
+    No project: home, ``/`` or an ancestor of home; a dot-directory directly in
+    home (``~/.claude``, ``~/.config/…``) or ``~/Library``; a system location
+    (``/opt/homebrew``, ``/usr/local``, ``/Library``…); or anything below a
+    LaunchAgents/LaunchDaemons folder. Otherwise a session started in, say,
+    ``~/.claude`` would treat its settings and hooks as project files. A dot
+    folder deeper down (``<repo>/.claude/worktrees/<name>``) is still a project.
+    """
+    try:
+        root = os.path.realpath(project_root if project_root is not None else os.getcwd())
+    except (OSError, ValueError):
+        return None
+    home = os.path.realpath(os.path.expanduser("~"))
+    if root == os.sep or root == home or home.startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    below_home = _parts_below(root, home)
+    if below_home and (below_home[0].startswith(".") or below_home[0] == "Library"):
+        return None
+    if any(_parts_below(root, os.path.realpath(s)) is not None for s in _SYSTEM_ROOTS):
+        return None
+    if any(p.lower() in _LAUNCHD_PARTS for p in root.split(os.sep)):
+        return None
+    return root
+
+
+def _parts_below(path: str, base: str) -> list[str] | None:
+    """The components of `path` below `base`, or None if it is not below it."""
+    try:
+        if os.path.commonpath([path, base]) != base:
+            return None
+    except ValueError:
+        return None
+    rel = os.path.relpath(path, base)
+    return [] if rel == os.curdir else rel.split(os.sep)
+
+
+def _plain_parts(parts: list[str]) -> bool:
+    """No dot-file or dot-directory, no launchd folder, and not the base itself."""
+    return bool(parts) and not any(p.startswith(".") or p.lower() in _LAUNCHD_PARTS for p in parts)
+
+
 class SafeOperationDetector:
     """Detects safe operations that can be auto-approved."""
 
-    def __init__(self, user_store: SafePatternStore | None = None) -> None:
+    def __init__(
+        self, user_store: SafePatternStore | None = None, project_root: str | None = None
+    ) -> None:
         self._user_store = user_store
+        self._project = _project_dir(project_root)
         # Merge user patterns on top of builtins (augment, never replace)
         self._merged_read_only_tools = set(self.READ_ONLY_TOOLS)
         self._merged_safe_write_dirs = list(self._BUILTIN_SAFE_WRITE_DIRS)
@@ -533,12 +657,8 @@ class SafeOperationDetector:
     _UNSAFE_SHELL = re.compile(r"[;&<>`\n\r]|\$\(|\|\|")
 
     # Built-in safe write directories
-    _BUILTIN_SAFE_WRITE_DIRS = [
-        "/tmp/",
-        "docs/research/",
-        "tests/",
-        "scripts/",
-    ]
+    # (Edit and Write are also safe anywhere inside the project.)
+    _BUILTIN_SAFE_WRITE_DIRS = ["/tmp/"]
 
     # Built-in sensitive file patterns
     _BUILTIN_SENSITIVE_FILES = [".env", "secrets", "credentials", "package-lock.json", "yarn.lock"]
@@ -728,28 +848,49 @@ class SafeOperationDetector:
         return urls > 0
 
     def _check_write_operation(self, file_path: str) -> tuple[bool, str | None]:
-        """Check if write operation is to a safe directory."""
+        return self._check_file_operation(file_path, "project-relative write")
 
-        # Relative paths are generally safe in project context
-        if not file_path.startswith("/"):
-            # Check against full merged sensitive list (builtins + user-defined)
-            if any(pattern in file_path.lower() for pattern in self._merged_sensitive_files):
-                return False, None
-            return True, "project-relative write"
+    def _check_edit_operation(self, file_path: str) -> tuple[bool, str | None]:
+        return self._check_file_operation(file_path, "project file edit")
 
-        # Check absolute paths against safe directories (builtin + user-defined)
+    def _check_file_operation(self, file_path: object, category: str) -> tuple[bool, str | None]:
+        """Safe only inside the project or a safe write directory, below no
+        dot-directory or launchd folder. Symlinks and ``..`` are resolved first."""
+        if not isinstance(file_path, str) or not file_path or "\x00" in file_path:
+            return False, None
+        if file_path.startswith("~"):
+            return False, None  # the tool doesn't expand it; don't guess
+        if self._sensitive(file_path):
+            return False, None
+
+        if os.path.isabs(file_path):
+            target = file_path
+        elif self._project is not None:
+            target = os.path.join(self._project, file_path)
+        else:
+            return False, None
+        resolved = os.path.realpath(target)
+        if self._sensitive(resolved):
+            return False, None
+
+        if self._project is not None:
+            parts = _parts_below(resolved, self._project)
+            if parts is not None:
+                return (True, category) if _plain_parts(parts) else (False, None)
+
         for safe_dir in self._merged_safe_write_dirs:
-            if file_path.startswith(safe_dir):
+            if os.path.isabs(safe_dir):
+                base = os.path.realpath(safe_dir)
+            elif self._project is not None:
+                base = os.path.realpath(os.path.join(self._project, safe_dir))
+            else:
+                continue
+            parts = _parts_below(resolved, base)
+            if parts and _plain_parts(parts):
                 return True, f"write to safe directory: {safe_dir}"
 
         return False, None
 
-    def _check_edit_operation(self, file_path: str) -> tuple[bool, str | None]:
-        """Check if edit operation is to a safe file."""
-
-        # Sensitive files that shouldn't be auto-edited (builtin + user-defined)
-        if any(pattern in file_path.lower() for pattern in self._merged_sensitive_files):
-            return False, None
-
-        # Project files are generally safe to edit
-        return True, "project file edit"
+    def _sensitive(self, path: str) -> bool:
+        lowered = path.lower()
+        return any(pattern in lowered for pattern in self._merged_sensitive_files)
