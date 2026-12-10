@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **An agent could make a dot-directory its project.** The guard's working directory follows the agent's `cd`, and 0.6.1 took that directory as the project. After `cd .git/hooks`, a Write to `pre-commit` was approved as a project file; the same went for `.claude`, `.github/workflows` and `.vscode`, and for `~/bin`, `~/Applications`, `/opt`, `/private` and `/var`. On macOS, changing the case of a path (`/users/me/.claude`, `~/library`, `/opt/Homebrew`) also got past the checks. The project is now the git repository enclosing the working directory, and it is refused when it is home, in a dot-directory at any depth (except an agent worktree, `<repo>/.claude/worktrees/<name>`), in `~/Library`, `~/Applications`, `~/bin` or a launchd folder, or in, below or above a system location. On macOS the comparisons ignore case. Outside a git repository there is no project, so only `/tmp/` is approved. Found in review by agy.
+- **A symlink in the project to a key file was writable.** The credential-name check ran only on the path as given, so `alias.txt` pointing at `id_rsa`, `server.pem`, `tls.key` or `oauth_token.json` was approved. It now also runs on the resolved path. Found in review by agy.
+- **`open` was auto-approved for any argument.** It launches `.app`, `.command` and `.terminal` files, so a file written to `/tmp/` could run commands. Tier 2 now approves `open` only for a single `http(s)://` URL. Found in review by agy.
+- **A hard link could stand in for `safe-patterns.json`.** An agent able to write `~/.claude` could hard-link an older root-owned copy in its place. The store now loosens Tier 2 only when it has a single link. Found in review by agy.
+
 ## [0.6.1] - 2026-12-10
 
 ### Upgrading

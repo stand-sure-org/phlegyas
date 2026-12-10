@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +135,7 @@ class SafePatternStore:
                 return None
             trusted = (
                 not followed
+                and st.st_nlink == 1  # not a hard link to an old copy
                 and st.st_uid == SAFE_PATTERNS_REQUIRED_UID
                 and not st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
             )
@@ -373,30 +375,101 @@ _SYSTEM_ROOTS = (
 )
 
 
-def _project_dir(project_root: str | None) -> str | None:
-    """The resolved project directory, or None when the session has no project.
+# Directories directly in home that are never a project: login items, apps
+# and executables live there.
+_HOME_NEVER_PROJECT = frozenset({"library", "applications", "bin"})
 
-    No project: home, ``/`` or an ancestor of home; a dot-directory directly in
-    home (``~/.claude``, ``~/.config/…``) or ``~/Library``; a system location
-    (``/opt/homebrew``, ``/usr/local``, ``/Library``…); or anything below a
-    LaunchAgents/LaunchDaemons folder. Otherwise a session started in, say,
-    ``~/.claude`` would treat its settings and hooks as project files. A dot
-    folder deeper down (``<repo>/.claude/worktrees/<name>``) is still a project.
-    """
+# Never a project, nor any directory above them (their contents are below).
+_NEVER_PROJECT_PARENTS = ("/private/var",)
+
+
+def _fold(path: str) -> str:
+    """macOS file systems are case-insensitive: compare paths case-folded."""
+    return path.casefold() if sys.platform == "darwin" else path
+
+
+def _working_dir(project_root: str | None) -> str | None:
     try:
-        root = os.path.realpath(project_root if project_root is not None else os.getcwd())
+        return os.path.realpath(project_root if project_root is not None else os.getcwd())
     except (OSError, ValueError):
         return None
-    home = os.path.realpath(os.path.expanduser("~"))
-    if root == os.sep or root == home or home.startswith(root.rstrip(os.sep) + os.sep):
+
+
+def _repo_root(cwd: str) -> str | None:
+    """The nearest directory at or above `cwd` holding a ``.git`` (a directory,
+    or the file a worktree or submodule has)."""
+    path = cwd
+    while True:
+        if os.path.lexists(os.path.join(path, ".git")):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def _plain_project_parts(parts: list[str]) -> bool:
+    """No dot-directory or launchd folder in a project's path, except Claude
+    Code's agent worktrees: ``<repo>/.claude/worktrees/<name>``."""
+    i = 0
+    while i < len(parts):
+        part = parts[i]
+        if part.lower() in _LAUNCHD_PARTS:
+            return False
+        if part.startswith("."):
+            worktree = (
+                part.casefold() == ".claude"
+                and i + 2 < len(parts)
+                and parts[i + 1].casefold() == "worktrees"
+                and not parts[i + 2].startswith(".")
+            )
+            if not worktree:
+                return False
+            i += 3
+            continue
+        i += 1
+    return True
+
+
+def _project_dir(cwd: str | None) -> str | None:
+    """The project for a session working in `cwd`, or None.
+
+    The guard's working directory follows the agent's ``cd``, so it can be
+    almost anywhere. The project is the enclosing git repository, and not one
+    that is:
+
+    - home, ``/`` or an ancestor of home;
+    - in a dot-directory, at any depth (``.git/hooks``, ``~/.claude``), other
+      than an agent worktree (``<repo>/.claude/worktrees/<name>``), or in a
+      LaunchAgents/LaunchDaemons folder;
+    - ``~/Library``, ``~/Applications`` or ``~/bin``, or below them;
+    - a system location (``/opt/homebrew``, ``/usr``, ``/Library``…), below
+      one, or above one (``/opt``, ``/private``, ``/var``).
+
+    Paths are compared case-folded on macOS.
+    """
+    if cwd is None:
         return None
-    below_home = _parts_below(root, home)
-    if below_home and (below_home[0].startswith(".") or below_home[0] == "Library"):
+    root = _repo_root(cwd)
+    if root is None:
         return None
-    if any(_parts_below(root, os.path.realpath(s)) is not None for s in _SYSTEM_ROOTS):
+    froot = _fold(root)
+    fhome = _fold(os.path.realpath(os.path.expanduser("~")))
+    if froot == os.sep or froot == fhome or fhome.startswith(froot.rstrip(os.sep) + os.sep):
         return None
-    if any(p.lower() in _LAUNCHD_PARTS for p in root.split(os.sep)):
+    below_home = _parts_below(froot, fhome)
+    parts = below_home if below_home is not None else froot.strip(os.sep).split(os.sep)
+    if not _plain_project_parts(parts):
         return None
+    if below_home and below_home[0].lower() in _HOME_NEVER_PROJECT:
+        return None
+    for system_root in _SYSTEM_ROOTS:
+        fsys = _fold(os.path.realpath(system_root))
+        if _parts_below(froot, fsys) is not None or _parts_below(fsys, froot) is not None:
+            return None
+    for parent in _NEVER_PROJECT_PARENTS:
+        if _parts_below(_fold(os.path.realpath(parent)), froot) is not None:
+            return None
     return root
 
 
@@ -423,7 +496,8 @@ class SafeOperationDetector:
         self, user_store: SafePatternStore | None = None, project_root: str | None = None
     ) -> None:
         self._user_store = user_store
-        self._project = _project_dir(project_root)
+        self._cwd = _working_dir(project_root)
+        self._project = _project_dir(self._cwd)
         # Merge user patterns on top of builtins (augment, never replace)
         self._merged_read_only_tools = set(self.READ_ONLY_TOOLS)
         self._merged_safe_write_dirs = list(self._BUILTIN_SAFE_WRITE_DIRS)
@@ -571,7 +645,8 @@ class SafeOperationDetector:
         re.compile(r"^export\s+(?!-p\b)", re.IGNORECASE),
         # macOS utilities
         re.compile(r"^say\s+", re.IGNORECASE),
-        re.compile(r"^open\s+", re.IGNORECASE),
+        # Only a URL: `open` also runs .app, .command and .terminal files.
+        re.compile(r"^open\s+https?://\S+$", re.IGNORECASE),
         re.compile(r"^pbcopy", re.IGNORECASE),
         re.compile(r"^pbpaste", re.IGNORECASE),
         # VibeTunnel
@@ -865,12 +940,12 @@ class SafeOperationDetector:
 
         if os.path.isabs(file_path):
             target = file_path
-        elif self._project is not None:
-            target = os.path.join(self._project, file_path)
+        elif self._project is not None and self._cwd is not None:
+            target = os.path.join(self._cwd, file_path)
         else:
             return False, None
         resolved = os.path.realpath(target)
-        if self._sensitive(resolved):
+        if self._sensitive(resolved) or text_names_secret(resolved, self._merged_sensitive_files):
             return False, None
 
         if self._project is not None:
