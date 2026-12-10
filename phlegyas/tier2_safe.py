@@ -461,7 +461,7 @@ def _project_dir(cwd: str | None) -> str | None:
     parts = below_home if below_home is not None else froot.strip(os.sep).split(os.sep)
     if not _plain_project_parts(parts):
         return None
-    if below_home and below_home[0] in _HOME_NEVER_PROJECT:
+    if below_home and below_home[0].lower() in _HOME_NEVER_PROJECT:
         return None
     for system_root in _SYSTEM_ROOTS:
         fsys = _fold(os.path.realpath(system_root))
