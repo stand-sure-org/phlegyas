@@ -30,6 +30,16 @@ def project(tmp_path):
     return root
 
 
+@pytest.fixture
+def tmp_not_safe(monkeypatch):
+    """Escape tests: pytest's tmp_path is under /tmp/ on Linux, and /tmp/ is a
+    safe directory, so an escape from the project would land somewhere safe.
+    Point the built-in safe directory elsewhere so only the project counts."""
+    monkeypatch.setattr(
+        SafeOperationDetector, "_BUILTIN_SAFE_WRITE_DIRS", ["/nonexistent-scratch/"]
+    )
+
+
 def safe(detector, tool, path):
     if tool == "Write":
         return detector.is_safe("Write", {"file_path": str(path), "content": "x"})[0]
@@ -77,7 +87,7 @@ def test_scratch_tmp_is_safe(project, tool):
         "/tmp/../Users/someone/.zshrc",
     ],
 )
-def test_paths_outside_the_project_are_not_safe(project, tool, path):
+def test_paths_outside_the_project_are_not_safe(tmp_not_safe, project, tool, path):
     d = SafeOperationDetector(project_root=str(project))
     assert not safe(d, tool, path), path
 
@@ -147,7 +157,7 @@ def test_dot_paths_in_tmp_are_not_safe(project, tool):
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_a_symlink_out_of_the_project_is_not_safe(project, tmp_path, tool):
+def test_a_symlink_out_of_the_project_is_not_safe(tmp_not_safe, project, tmp_path, tool):
     outside = tmp_path / "outside"
     outside.mkdir()
     (project / "link").symlink_to(outside)
@@ -189,7 +199,7 @@ def test_unusable_paths_are_not_safe(project, tool, bad):
     assert not safe(d, tool, bad)
 
 
-def test_default_project_is_the_working_directory(project, monkeypatch):
+def test_default_project_is_the_working_directory(tmp_not_safe, project, monkeypatch):
     monkeypatch.chdir(project)
     d = SafeOperationDetector()
     assert safe(d, "Edit", "src/app.py")
@@ -257,7 +267,7 @@ def test_user_owned_store_cannot_approve_a_write(tmp_path, monkeypatch, project)
     assert not safe(d, "Write", "/opt/outputs/report.txt")
 
 
-def test_owned_store_write_dirs_still_skip_dot_paths(tmp_path, monkeypatch, project):
+def test_owned_store_write_dirs_still_skip_dot_paths(tmp_not_safe, tmp_path, monkeypatch, project):
     monkeypatch.setattr(tier2_safe, "SAFE_PATTERNS_REQUIRED_UID", os.getuid())
     out = tmp_path / "outputs"
     out.mkdir()
