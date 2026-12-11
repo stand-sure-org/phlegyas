@@ -1,8 +1,8 @@
 # Design: allow-only Tier 2 Bash
 
-**Version:** 0.3 (as built)
-**Date:** 2026-12-10
-**Changes:** As-built notes (§9): invariant refined for quoted operators, replay result, deferred items.
+**Version:** 0.4 (round 3 file tools)
+**Date:** 2026-12-11
+**Changes:** §12: Read/Grep/Glob reached paths, `grep -r` secret walk, nested worktree walk.
 
 ## Goal
 
@@ -266,3 +266,11 @@ status` in two `/var/folders` release temp dirs, which are not projects).
   `git fetch` takes remote/branch names only (no `+` or `:` refspecs);
   `_NOT_MAIN` ignores case; `icalBuddy editConfig*` goes to the judge, and an
   `any_args` spec now runs its check.
+
+## 12. Round 3 finding 1 and 4: file tools (2026-12-11)
+
+- One helper, `tier2_safe.names_secret(tool, input, cwd, extra)`, used by Tier 2 and `agy_guard` (with the payload `cwd`). It checks every path a file tool reaches: as written, joined to `cwd`, and after `realpath`. List values count. A search or listing tool (`Grep`, `Glob`, jetbrains search/list) with no path means `cwd`; other path-less tools (WebSearch, ToolSearch) are unaffected. Glob's literal prefix (components before the first `*?[{`) is anchored at its `path`, else `cwd`. Grep's `glob`/`include` are filename filters and are only checked literally.
+- Glob wildcards that *could* match a secret (`**/*`, `.env*` beyond the literal name check) are not refused: Glob returns names, not contents.
+- `grep -r` (Match.walk_secrets): each root (or `cwd`) is walked with `os.scandir`, no symlinks followed below the root, and refused on the first secret-named entry, an unreadable directory, or past `_WALK_CAP` (20,000) entries. No `--include` shortcut yet: replay showed only 3 recursive greps still reach Tier 2, none over a secret.
+- Open: Claude Code's Grep tool (ripgrep) over a project with an ignored `.env`. It never appears in `guard.jsonl`, and the probe could not run (no Grep tool in subagents). Measure before adding a walk there.
+- Worktrees: `_worktrees_below_repos` walks the unfolded path and requires `_is_repo` directly before every `.claude/worktrees/<name>`, replacing the first-marker `find` (which also mis-sliced on case-folding).

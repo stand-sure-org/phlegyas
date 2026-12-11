@@ -127,14 +127,25 @@ def _bash_problem(command: str) -> str | None:
     return None
 
 
-def _names_secret(tool_name: str, input_data: dict[str, Any]) -> bool:
-    from phlegyas.tier2_safe import SafePatternStore, input_names_secret
+def _names_secret(tool_name: str, input_data: dict[str, Any], cwd: str | None = None) -> bool:
+    """Names or reaches a credential: relative paths join agy's cwd, symlinks
+    are followed (shared with Tier 2)."""
+    from phlegyas.tier2_safe import SafePatternStore, names_secret
 
     try:
         extra = SafePatternStore().sensitive_files
     except Exception:  # noqa: BLE001 - a broken user store must not weaken the check
         extra = []
-    return input_names_secret(tool_name, input_data, extra)
+    return names_secret(tool_name, input_data, cwd or os.getcwd(), extra)
+
+
+def _payload_cwd(raw: str) -> str | None:
+    """agy's working directory from the payload, if it is an absolute path."""
+    try:
+        cwd = json.loads(raw).get("cwd")
+    except (ValueError, AttributeError):
+        return None
+    return cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd else None
 
 
 def _fail_open(env: Mapping[str, str], policy: Policy | None) -> bool:
@@ -187,7 +198,7 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
             return _decision(DENY, problem)
 
     try:
-        secret = _names_secret(tool_name, input_data)
+        secret = _names_secret(tool_name, input_data, _payload_cwd(raw))
     except Exception:  # noqa: BLE001 - unsure means ask the human
         secret = True
     if secret:

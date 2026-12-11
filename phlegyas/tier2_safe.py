@@ -316,6 +316,142 @@ def input_names_secret(
     return any(text_names_secret(v, extra_substrings) for v in values)
 
 
+# Search and listing tools that work in the working directory when no path is
+# given. Other path-less tools (WebSearch, ToolSearch) touch no files.
+_CWD_SEARCH_TOOLS = frozenset(
+    {
+        "Grep",
+        "Glob",
+        "mcp__jetbrains__find_files_by_name_keyword",
+        "mcp__jetbrains__search_in_files_by_text",
+        "mcp__jetbrains__find_files_by_glob",
+        "mcp__jetbrains__list_directory_tree",
+    }
+)
+# Filename filters, not paths: never resolved against a directory.
+_FILTER_KEYS = frozenset({"glob", "include"})
+_GLOB_META = frozenset("*?[{")
+
+
+def _glob_prefix(pattern: str) -> str:
+    """The literal leading components of a glob pattern ("" if none)."""
+    parts: list[str] = []
+    for part in pattern.split("/"):
+        if any(c in _GLOB_META for c in part):
+            break
+        parts.append(part)
+    prefix = "/".join(parts)
+    return "/" if pattern.startswith("/") and not prefix else prefix
+
+
+def _reached_paths(tool_name: str, input_data: dict[str, Any], cwd: str | None) -> list[str] | None:
+    """The absolute paths a file tool reaches, or None if one can't be known."""
+    reached: list[str] = []
+    given = False
+    base = cwd
+
+    def absolute(value: str, against: str | None) -> str | None:
+        value = os.path.expanduser(value) if value.startswith("~") else value
+        if os.path.isabs(value):
+            return value
+        return None if against is None else os.path.join(against, value)
+
+    for key in _PATH_KEYS:
+        if key in _FILTER_KEYS:
+            continue
+        raw = input_data.get(key)
+        values = raw if isinstance(raw, list) else [raw]
+        for value in values:
+            if not isinstance(value, str) or not value:
+                continue
+            given = True
+            full = absolute(value, cwd)
+            if full is None:
+                return None
+            reached.append(full)
+            if key == "path":
+                base = full
+    if tool_name == "Glob":
+        pattern = input_data.get("pattern")
+        if isinstance(pattern, str) and pattern:
+            full = absolute(_glob_prefix(pattern) or ".", base)
+            if full is None:
+                return None
+            reached.append(full)
+            given = True
+    if not given and tool_name in _CWD_SEARCH_TOOLS:
+        if cwd is None:
+            return None
+        reached.append(cwd)
+    return reached
+
+
+def names_secret(
+    tool_name: str,
+    input_data: dict[str, Any],
+    cwd: str | None,
+    extra_substrings: list[str] | None = None,
+) -> bool:
+    """True if a tool call names or reaches a credential location.
+
+    Beyond ``input_names_secret``: relative paths are joined to `cwd`, a
+    search with no path means `cwd`, Glob's literal prefix is anchored at its
+    ``path`` (or `cwd`), and every path is checked again after following
+    symlinks (``alias.txt -> id_rsa``)."""
+    if input_names_secret(tool_name, input_data, extra_substrings):
+        return True
+    if tool_name == "Bash" or tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
+        return False
+    reached = _reached_paths(tool_name, input_data, cwd)
+    if reached is None:
+        return False  # relative with no cwd: the literal check above is all we have
+    for path in reached:
+        if "\x00" in path or text_names_secret(path, extra_substrings):
+            return True
+        try:
+            resolved = os.path.realpath(path)
+        except (OSError, ValueError):
+            return True
+        if text_names_secret(resolved, extra_substrings):
+            return True
+    return False
+
+
+# A recursive grep reads hidden and ignored files too. Its root may hold no
+# secret-named file; past this many entries we stop looking and say no.
+_WALK_CAP = 20000
+
+
+def tree_holds_secret(root: str, extra_substrings: list[str] | None = None) -> bool:
+    """True if `root` (not following symlinks below it) holds a secret-named
+    entry, or is too big or unreadable to tell."""
+    extra = extra_substrings or []
+    try:
+        top = os.path.realpath(root)
+    except (OSError, ValueError):
+        return True
+    if not os.path.isdir(top):
+        return _token_is_secret(top, extra)
+    seen = 0
+    stack = [top]
+    while stack:
+        try:
+            entries = os.scandir(stack.pop())
+        except OSError:
+            return True
+        with entries:
+            for entry in entries:
+                seen += 1
+                if seen > _WALK_CAP or _token_is_secret(entry.path, extra):
+                    return True
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                except OSError:
+                    return True
+    return False
+
+
 # Folders whose contents run at login or boot.
 _LAUNCHD_PARTS = frozenset({"launchagents", "launchdaemons"})
 
@@ -419,6 +555,17 @@ def _plain_project_parts(parts: list[str]) -> bool:
     return True
 
 
+def _worktrees_below_repos(root: str) -> bool:
+    """Each agent worktree (``.claude/worktrees/<name>``) in `root`'s path,
+    nested ones included, must sit directly in a real repository."""
+    parts = root.split(os.sep)
+    for i in range(1, len(parts) - 2):
+        if parts[i].casefold() == ".claude" and parts[i + 1].casefold() == "worktrees":
+            if not _is_repo(os.sep.join(parts[:i]) or os.sep):
+                return False
+    return True
+
+
 def _project_dir(cwd: str | None) -> str | None:
     """The project for a session working in `cwd`, or None.
 
@@ -449,10 +596,7 @@ def _project_dir(cwd: str | None) -> str | None:
     parts = below_home if below_home is not None else froot.strip(os.sep).split(os.sep)
     if not _plain_project_parts(parts):
         return None
-    # An agent worktree counts only below a real repository.
-    marker = os.sep + ".claude" + os.sep + "worktrees" + os.sep
-    at = froot.find(marker.casefold() if sys.platform == "darwin" else marker)
-    if at != -1 and not _is_repo(root[:at]):
+    if not _worktrees_below_repos(root):
         return None
     if below_home and below_home[0].lower() in _HOME_NEVER_PROJECT:
         return None
@@ -586,9 +730,7 @@ class SafeOperationDetector:
         # sensitive_files also apply here; the builtin write-only list (which
         # includes lockfiles) does not.
         user_sensitive = self._user_store.sensitive_files if self._user_store else []
-        if input_names_secret(tool_name, input_data or {}, user_sensitive):
-            return False, None
-        if self._resolved_path_names_secret(tool_name, input_data or {}, user_sensitive):
+        if names_secret(tool_name, input_data or {}, self._cwd, user_sensitive):
             return False, None
 
         # Check read-only tools (builtin + user-defined)
@@ -685,6 +827,10 @@ class SafeOperationDetector:
             cwd is None or not self._confined(cwd, project_only=match.project_only)
         ):
             return None
+        if match.walk_secrets:
+            roots = [self._absolute(p, cwd) for p in match.confined] or [cwd]
+            if any(r is None or tree_holds_secret(r, user_sensitive) for r in roots):
+                return None
         return match.category
 
     def _confined(self, path: str, project_only: bool = False) -> bool:
@@ -750,32 +896,6 @@ class SafeOperationDetector:
                 return False
             i += 1
         return urls > 0
-
-    def _resolved_path_names_secret(
-        self, tool_name: str, input_data: dict[str, Any], extra: list[str]
-    ) -> bool:
-        """The same check on each path input after following symlinks, so
-        ``alias.txt -> id_rsa`` is caught. Relative paths resolve against the
-        working directory."""
-        if tool_name == "Bash" or tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
-            return False
-        for key in _PATH_KEYS:
-            value = input_data.get(key)
-            if not isinstance(value, str) or not value or "\x00" in value:
-                continue
-            if value.startswith("~"):
-                value = os.path.expanduser(value)
-            if not os.path.isabs(value):
-                if self._cwd is None:
-                    continue
-                value = os.path.join(self._cwd, value)
-            try:
-                resolved = os.path.realpath(value)
-            except (OSError, ValueError):
-                return True
-            if resolved != value and text_names_secret(resolved, extra):
-                return True
-        return False
 
     def _check_write_operation(self, file_path: str) -> tuple[bool, str | None]:
         return self._check_file_operation(file_path, "project-relative write")
