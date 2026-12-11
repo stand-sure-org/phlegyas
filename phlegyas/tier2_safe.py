@@ -523,14 +523,17 @@ class SafeOperationDetector:
         }
     )
     _NUMBER = re.compile(r"^\d+(\.\d+)?$")
+    _CURL_TEXT = re.compile(r"[^@\n\r][^\n\r]*")
+    _CURL_WRITE_OUT = re.compile(r"(?:%\{[a-z_]+\}|\\[nrt]|[^%@\\\n\r])*")
     _CURL_ARG_OPTIONS: dict[str, re.Pattern[str]] = {
-        "-H": re.compile(r"^[^@]"),
-        "--header": re.compile(r"^[^@]"),
-        "-A": re.compile(r"^[^@]"),
-        "--user-agent": re.compile(r"^[^@]"),
-        # %output{file} in a write-out format writes a file.
-        "-w": re.compile(r"^(?!@)(?!.*output\{)", re.IGNORECASE),
-        "--write-out": re.compile(r"^(?!@)(?!.*output\{)", re.IGNORECASE),
+        "-H": _CURL_TEXT,
+        "--header": _CURL_TEXT,
+        "-A": _CURL_TEXT,
+        "--user-agent": _CURL_TEXT,
+        # Variables and text only: %output{file} writes a file, %header{} etc.
+        # are not needed, and @ reads one.
+        "-w": _CURL_WRITE_OUT,
+        "--write-out": _CURL_WRITE_OUT,
         "-m": _NUMBER,
         "--max-time": _NUMBER,
         "--connect-timeout": _NUMBER,
@@ -629,6 +632,12 @@ class SafeOperationDetector:
         cwd = argv.effective_cwd(self._cwd, parsed.cd_targets)
         if cwd is not None and text_names_secret(cwd, user_sensitive):
             return False, None
+        for cds, script in parsed.sources:
+            # A venv activate script is code: the project's own only.
+            at = argv.effective_cwd(self._cwd, parsed.cd_targets[:cds])
+            full = None if at is None else os.path.join(at, script)
+            if full is None or not self._confined(full, project_only=True):
+                return False, None
         categories = []
         for stage in parsed.stages:
             category = self._check_stage(stage.argv, cwd, user_sensitive)
@@ -652,7 +661,15 @@ class SafeOperationDetector:
             if not self._readable(path, cwd, user_sensitive):
                 return None
         for path in match.write_paths:
-            if path.startswith("-") or not self._plain_new_path(path, cwd, user_sensitive):
+            # Where Write would be safe: project or /tmp, no dot-directories.
+            full = self._absolute(path, cwd)
+            if (
+                path.startswith("-")
+                or full is None
+                or not self._readable(path, cwd, user_sensitive)
+            ):
+                return None
+            if not self._check_file_operation(full, "")[0]:
                 return None
         for path in match.confined:
             full = self._absolute(path, cwd)
@@ -660,17 +677,21 @@ class SafeOperationDetector:
                 return None
             if match.confine_existing_only and not (os.path.isabs(path) or os.path.lexists(full)):
                 continue  # a revision, not a path
-            if not self._readable(path, cwd, user_sensitive) or not self._confined(full):
+            if not self._readable(path, cwd, user_sensitive):
                 return None
-        if match.confine_cwd and (cwd is None or not self._confined(cwd)):
+            if not self._confined(full, project_only=match.project_only):
+                return None
+        if match.confine_cwd and (
+            cwd is None or not self._confined(cwd, project_only=match.project_only)
+        ):
             return None
         return match.category
 
-    def _confined(self, path: str) -> bool:
-        """Inside the project or /tmp, after following symlinks."""
+    def _confined(self, path: str, project_only: bool = False) -> bool:
+        """Inside the project (or /tmp, unless project_only), after following symlinks."""
         try:
             resolved = _fold(os.path.realpath(path))
-            bases = [os.path.realpath("/tmp")]
+            bases = [] if project_only else [os.path.realpath("/tmp")]
         except (OSError, ValueError):
             return False
         if self._project:
@@ -701,12 +722,6 @@ class SafeOperationDetector:
             return False
         return not text_names_secret(resolved, user_sensitive)
 
-    def _plain_new_path(self, path: str, cwd: str | None, user_sensitive: list[str]) -> bool:
-        """mkdir/touch target: never a `.git` (it would mark a fake project root)."""
-        if not self._readable(path, cwd, user_sensitive):
-            return False
-        return all(part.casefold() != ".git" for part in path.replace("\\", "/").split("/"))
-
     def _is_plain_curl_read(self, words: tuple[str, ...]) -> bool:
         """True for curl with only allow-listed options and http(s) URLs."""
         if len(words) < 2 or words[0] != "curl":
@@ -722,7 +737,7 @@ class SafeOperationDetector:
                     if i == len(words):
                         return False
                     value = words[i]
-                if not self._CURL_ARG_OPTIONS[name].search(value):
+                if not self._CURL_ARG_OPTIONS[name].fullmatch(value):
                     return False
             elif word in self._CURL_LONG_FLAGS:
                 pass

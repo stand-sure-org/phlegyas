@@ -32,7 +32,7 @@ _HEAD_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$|^:$")
 _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 # 0.6.2 allowed only these characters in a cd target; keep it no wider.
 _CD_TARGET_RE = re.compile(r"[\w./+-]+")
-_VENV_ACTIVATE_RE = re.compile(r"^(?:\.\.?/)?\.?venv/bin/activate$")
+_VENV_ACTIVATE_RE = re.compile(r"^(?:\./)?\.?venv/bin/activate$")
 _DEV_NULL = "/dev/null"
 
 
@@ -49,6 +49,8 @@ class Stage:
 class Parsed:
     cd_targets: tuple[str, ...] = ()
     stages: tuple[Stage, ...] = field(default_factory=tuple)
+    # (number of cd prefixes before it, activate script path) per venv source.
+    sources: tuple[tuple[int, str], ...] = ()
 
 
 def _read_word(text: str, i: int) -> tuple[str, int]:
@@ -67,6 +69,8 @@ def _read_word(text: str, i: int) -> tuple[str, int]:
             end = text.find("'", i + 1)
             if end == -1:
                 raise _Refuse("unbalanced quote")
+            if "\n" in text[i + 1 : end] or "\r" in text[i + 1 : end]:
+                raise _Refuse("newline in quotes")
             out.append(text[i + 1 : end])
             i = end + 1
         elif c == '"':
@@ -78,6 +82,8 @@ def _read_word(text: str, i: int) -> tuple[str, int]:
                 if d == '"':
                     i += 1
                     break
+                if d in "\n\r":
+                    raise _Refuse("newline in quotes")
                 if d in _DQ_EXPANSION_CHARS:
                     raise _Refuse("expansion in double quotes")
                 if d == "\\" and i + 1 < n and text[i + 1] in _DQ_ESCAPABLE:
@@ -166,6 +172,7 @@ def parse(command: str) -> Parsed | None:
     try:
         segments = _split(_tokens(command.strip()), "&&")
         cd_targets: list[str] = []
+        sources: list[tuple[int, str]] = []
         for seg in segments[:-1]:
             words = _words(seg)
             if (
@@ -173,6 +180,8 @@ def parse(command: str) -> Parsed | None:
                 and words[0] == "cd"
                 and _CD_TARGET_RE.fullmatch(words[1])
                 and not words[1].startswith("-")
+                # bash cd is logical (link/.. is lexical); realpath is physical.
+                and ".." not in words[1].split("/")
             ):
                 cd_targets.append(words[1])
             elif (
@@ -180,7 +189,7 @@ def parse(command: str) -> Parsed | None:
                 and words[0] in ("source", ".")
                 and _VENV_ACTIVATE_RE.match(words[1])
             ):
-                pass
+                sources.append((len(cd_targets), words[1]))
             else:
                 raise _Refuse("only cd/venv prefixes may precede &&")
         stages = []
@@ -192,7 +201,7 @@ def parse(command: str) -> Parsed | None:
             stages.append(Stage(tuple(argv)))
     except _Refuse:
         return None
-    return Parsed(tuple(cd_targets), tuple(stages))
+    return Parsed(tuple(cd_targets), tuple(stages), tuple(sources))
 
 
 def effective_cwd(cwd: str | None, cd_targets: tuple[str, ...]) -> str | None:

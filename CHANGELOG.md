@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Tier 2 Bash is allow-only.** Deny-lookaheads and deny-lists in Tier 2 were beaten three times by quoting and unlisted writer flags. Examples: `--""output=`, `.g''it`, `sort -o`, `sort --compress-program`, `uniq IN OUT`, `git fetch --upload-pack`, `gh api -f`, `jq -n env` and `export --`. Commands are now split into dequoted argv (`phlegyas/argv.py`), and every stage must match a listed head, subcommand, flag and positional shape. Anything else goes to the judge. Found in review by agy.
+- **Round-4 review of the allow-only Tier 2 (found by gemini):**
+  - `curl -w` hid `%output{file}` after a quoted newline and wrote any file. `-w` now takes only `%{var}` and text, and no Tier 2 argument may contain a newline.
+  - `export` persists in the agent's shell, so `NODE_OPTIONS`, `GIT_CONFIG_*` or `CDPATH` turned the next approved command into code execution. `export` now goes to the judge.
+  - `cd link/..` is lexical in bash but physical in the guard, so it could land outside the folder the guard checked. `cd` targets may not contain `..`.
+  - Tests, lint, builds, venv activation and every `git` command run in Tier 2 only inside the project, never in `/tmp`, which any write can fill.
+  - `kubectl -o go-template-file=` (and `jsonpath-file=`, `template-file=`) read any file, and `kubectl get -f` read one; `-f` is now `--follow` on `logs` only.
+  - `mkdir`/`touch` are Tier 2 only where Write is (project or `/tmp`, no dot-directories, after symlinks), so `cd .git && touch hooks/x` and links to `.git` go to the judge. `pytest --cov-report` is terminal-only.
+  - `git pull origin` refuses `refs/heads/main`, `HEAD` and the like; `gh --jq` gets the same `env`/`$ENV` refusal as `jq`.
 - **Bash reads through a symlink or in a secret directory were auto-approved.** `cat alias.txt` (a link to `~/.ssh/config`) and `cd link && cat config` are now checked after following symlinks, and no Tier 2 Bash runs in a directory that names a secret. Found in review by agy.
 - **An empty `.git` made a project.** Tier 2 approves `touch` and `mkdir`, so `touch /Volumes/Repos/.git` followed by `cd /Volumes/Repos` made every repository below it one project, and `~/services`, `~/go/bin` or `/var/tmp` could be made projects the same way. A project now needs a real repository: a `.git` directory whose `HEAD` is a ref or a commit hash, or a `.git` file starting `gitdir: `. Tier 2 no longer approves `touch` or `mkdir` of a `.git` path. Found in review by agy.
 - **The worktree exception was too wide.** `~/.claude/worktrees/<name>` (no repository before `.claude`), a worktree path under a folder that isn't a repository, and a worktree named `LaunchAgents` all counted as projects. A worktree now counts only below a real repository, and its name gets the launchd check. Found in review by agy.

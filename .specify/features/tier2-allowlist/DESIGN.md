@@ -234,3 +234,23 @@ log holds about one day, so rare heads are under-counted.
 - **Deferred.** `agy_rules` still has its own tokenizer. Tier 2 no longer
   depends on it. Moving `agy_rules` onto `argv.py` is a follow-up.
 
+
+## 10. Round-4 review (2026-12-11, gemini)
+
+All seven findings fixed test-first (`tests/test_tier2_round4.py`). Rules added:
+
+- No newline or CR inside a quoted word (§1); `cd` targets have no `..`
+  component (bash `cd -L` is lexical, `realpath` physical).
+- `source`/`.` of `[./].venv/bin/activate` only, resolved against the cwd at
+  that prefix, inside the project.
+- `Match.project_only`: tests, lint, builds and all `git` run only in the
+  project; `/tmp` is a confinement base for reads and writes, never for code.
+- `mkdir`/`touch` targets pass the Write check (`_check_file_operation`).
+- `export` dropped; `kubectl -o` allow-listed (no `*-file=`), `-f` only on
+  `logs`; `--cov-report` terminal-only; `--cov` never takes an option as its
+  value; `gh --jq` checked like `jq`; `git pull` never a default-branch ref.
+- Deferred to the Read/Grep/Glob PR: `grep -r` inside the project still reads
+  a project `.env` (same class as the Grep tool; not a regression from 0.6.2).
+
+Replay: 113 of 116 0.6.2 approvals kept (losses: `git stash drop`, and `git
+status` in two `/var/folders` release temp dirs, which are not projects).

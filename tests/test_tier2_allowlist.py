@@ -162,7 +162,6 @@ SAFE = [
     "date",
     "which git",
     "printenv HOME",
-    "export FOO=bar",
     "open https://example.com",
     "git status 2>&1",
     "ls 2>/dev/null",

@@ -54,6 +54,9 @@ class Match:
     confine_cwd: bool = False
     # git: only operands that are absolute or name an existing path count.
     confine_existing_only: bool = False
+    # Code runs (tests, lint, builds, git hooks/config): the project only, never
+    # /tmp, which anyone can write.
+    project_only: bool = False
 
 
 def _fs(*names: str) -> frozenset[str]:
@@ -127,7 +130,8 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
         exact = EXACT.get(tuple(argv))
         if not exact:
             return None
-        return Match(exact, [], [], confine_cwd=exact in _PROJECT_CODE)
+        code = exact in _PROJECT_CODE
+        return Match(exact, [], [], confine_cwd=code, project_only=code)
     while spec.subcommands is not None:
         if not rest or rest[0] not in spec.subcommands:
             return None
@@ -152,12 +156,15 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
     if argv[0] in _GREPS and "-r" in seen:
         match.confined = list(paths)
         match.confine_cwd = not paths
-    if argv[0] == "git" and len(argv) > 1 and argv[1] in ("diff", "show", "log"):
-        match.confined = list(pos)
-        match.confine_existing_only = True
+    if argv[0] == "git":
+        # Repo config and hooks (core.fsmonitor, post-checkout) are code.
+        match.confine_cwd = match.project_only = True
+        if len(argv) > 1 and argv[1] in ("diff", "show", "log"):
+            match.confined = list(pos)
+            match.confine_existing_only = True
     if spec.category in _PROJECT_CODE:
         match.confined = [p.split("::", 1)[0] for p in pos]
-        match.confine_cwd = True
+        match.confine_cwd = match.project_only = True
     return match
 
 
@@ -170,12 +177,14 @@ _SED_PRINT = re.compile(r"\d+(,(\d+|\$))?p")
 _JQ_ENV = re.compile(
     r"(?<![\w$])(?:env|import|include)(?!\w)|\$ENV(?!\w)|\$__prog_args|input_filename"
 )
-_EXPORT_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(=.*)?", re.DOTALL)
 _VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_NOT_MAIN = re.compile(r"(?!(?:main|master)$)[\w./-]+")
+# A feature branch: never main/master (in any ref spelling) or HEAD.
+_NOT_MAIN = re.compile(r"(?!refs/)(?![\w./-]*(?:^|/)(?:main|master|HEAD)$)[\w./-]+")
 _BRANCH_PREFIXES = re.compile(r"(?:feature|feat|fix)/[\w./-]+")
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
-_HEADER = re.compile(r"[^@].*", re.DOTALL)
+_HEADER = re.compile(r"[^@\n\r][^\n\r]*")
+# A jq filter for gh --jq: the same env/import refusal as the jq head.
+_GH_JQ = re.compile(r"(?s)(?!.*?(?:" + _JQ_ENV.pattern + r")).*")
 
 
 def _sed_check(seen: set[str], pos: list[str]) -> bool:
@@ -184,10 +193,6 @@ def _sed_check(seen: set[str], pos: list[str]) -> bool:
 
 def _jq_check(seen: set[str], pos: list[str]) -> bool:
     return not (pos and _JQ_ENV.search(pos[0]))
-
-
-def _export_check(seen: set[str], pos: list[str]) -> bool:
-    return all(_EXPORT_WORD.fullmatch(p) for p in pos)
 
 
 def _printenv_check(seen: set[str], pos: list[str]) -> bool:
@@ -339,8 +344,8 @@ _GIT = Spec(
 _GH_VIEW_FLAGS = _fs("--watch", "--fail-fast", "--log", "--log-failed", "--comments")
 _GH_VALUED = {
     "--json": _ANY,
-    "--jq": _ANY,
-    "-q": _ANY,
+    "--jq": _GH_JQ,
+    "-q": _GH_JQ,
     "--state": _ANY,
     "--limit": _INT,
     "-L": _INT,
@@ -368,7 +373,7 @@ _GH = Spec(
         "api": Spec(
             _READ,
             flags=_fs("--paginate", "-i", "--include"),
-            valued={"--jq": _ANY, "-q": _ANY, "-H": _HEADER, "--header": _HEADER},
+            valued={"--jq": _GH_JQ, "-q": _GH_JQ, "-H": _HEADER, "--header": _HEADER},
             min_pos=1,
             max_pos=1,
             check=_no_dash_positional,
@@ -376,11 +381,17 @@ _GH = Spec(
     }
 )
 
+# No *-file= formats: go-template-file/jsonpath-file/template-file read a file.
+_KUBECTL_OUTPUT = re.compile(
+    r"(?:json|yaml|wide|name"
+    r"|(?:jsonpath|jsonpath-as-json|go-template|template|custom-columns)=.*)",
+    re.DOTALL,
+)
 _KUBECTL_VALUED = {
     "-n": _ANY,
     "--namespace": _ANY,
-    "-o": _ANY,
-    "--output": _ANY,
+    "-o": _KUBECTL_OUTPUT,
+    "--output": _KUBECTL_OUTPUT,
     "-l": _ANY,
     "--selector": _ANY,
     "-c": _ANY,
@@ -390,17 +401,20 @@ _KUBECTL_VALUED = {
     "--since": _ANY,
     "--sort-by": _ANY,
 }
-_KUBECTL_FLAGS = _fs(
-    "-A", "--all-namespaces", "--previous", "--show-labels", "-p", "-f", "--follow"
-)
+_KUBECTL_FLAGS = _fs("-A", "--all-namespaces", "--previous", "--show-labels", "-p")
 _KUBECTL_READ = Spec("kubectl read-only command", flags=_KUBECTL_FLAGS, valued=_KUBECTL_VALUED)
+# -f is --follow only on logs; on get/describe it is --filename (reads a file).
+_KUBECTL_LOGS = Spec(
+    "kubectl read-only command",
+    flags=_KUBECTL_FLAGS | _fs("-f", "--follow"),
+    valued=_KUBECTL_VALUED,
+)
 _KUBECTL = Spec(
     subcommands={
         **dict.fromkeys(
             (
                 "get",
                 "describe",
-                "logs",
                 "top",
                 "explain",
                 "version",
@@ -410,6 +424,7 @@ _KUBECTL = Spec(
             ),
             _KUBECTL_READ,
         ),
+        "logs": _KUBECTL_LOGS,
         "config": Spec(
             subcommands={
                 "current-context": Spec("kubectl read-only command", max_pos=0),
@@ -417,7 +432,7 @@ _KUBECTL = Spec(
                 "view": Spec(
                     "kubectl read-only command",
                     flags=_fs("--minify"),
-                    valued={"-o": _ANY, "--output": _ANY},
+                    valued={"-o": _KUBECTL_OUTPUT, "--output": _KUBECTL_OUTPUT},
                     max_pos=0,
                 ),
             }
@@ -450,8 +465,10 @@ _PYTEST = Spec(
         "--maxfail": _INT,
         "--durations": _INT,
         "-n": re.compile(r"\d+|auto"),
-        "--cov": _ANY,
-        "--cov-report": _ANY,
+        # A source path; never the next option (pytest --cov takes an optional value).
+        "--cov": re.compile(r"[^-].*"),
+        # Terminal reports only: xml/html/json/lcov/annotate write files.
+        "--cov-report": re.compile(r"term(?:-missing)?(?::skip-covered)?"),
         "-W": _ANY,
     },
 )
@@ -540,7 +557,6 @@ HEADS: dict[str, Spec] = {
     "lsof": Spec(flags=_fs("-n", "-P"), valued={"-i": _ANY, "-p": _INT}, max_pos=0),
     "pgrep": Spec(flags=_fs("-f", "-l", "-a", "-x", "-i"), min_pos=1, max_pos=1),
     "printenv": Spec(min_pos=1, check=_printenv_check),
-    "export": Spec(min_pos=1, check=_export_check),
     "open": Spec(min_pos=1, max_pos=1, check=_open_check),
     "pbcopy": Spec(max_pos=0),
     "pbpaste": Spec(max_pos=0),

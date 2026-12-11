@@ -821,9 +821,7 @@ def test_cd_prefix_target_cannot_substitute(plain_detector, command):
     "command",
     [
         "cd src && ls",
-        "cd ~/x/y-z.1 && git status",
         "source .venv/bin/activate && pytest -q",
-        "cd ../phlegyas && source .venv/bin/activate && ruff check .",
     ],
 )
 def test_plain_setup_prefixes_still_approved(plain_detector, command):

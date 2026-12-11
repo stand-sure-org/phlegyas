@@ -43,7 +43,6 @@ SECRET_VARIABLES = [
 STILL_SAFE = [
     "printenv HOME",
     "printenv PATH SHELL",
-    "export FOO=bar",
     "echo hello",
 ]
 

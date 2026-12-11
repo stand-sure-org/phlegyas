@@ -332,9 +332,15 @@ def test_touch_and_mkdir_of_a_git_path_are_not_auto_approved(command):
     assert not SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
 
 
-@pytest.mark.parametrize("command", ["touch notes.txt", "mkdir -p build/out", "mkdir .github-x"])
-def test_ordinary_touch_and_mkdir_still_approved(command):
-    assert SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
+# mkdir/touch are safe where Write is (0.6.3): in the project, no dot-directories.
+@pytest.mark.parametrize("command", ["touch notes.txt", "mkdir -p build/out", "mkdir github-x"])
+def test_ordinary_touch_and_mkdir_still_approved(repo, command):
+    assert SafeOperationDetector(project_root=str(repo)).is_safe("Bash", {"command": command})[0]
+
+
+@pytest.mark.parametrize("command", ["mkdir .github-x", "touch notes.txt"])
+def test_touch_and_mkdir_outside_a_project_or_in_a_dot_dir_are_not_approved(command):
+    assert not SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
 
 
 @pytest.mark.parametrize("tool", TOOLS)
