@@ -143,6 +143,7 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
             reason=verdict.reason,
             judged_as=seen.get("judged_as"),
             context=seen.get("ctx"),
+            notes=seen.get("notes"),
         )
     except BaseException:  # noqa: BLE001 - logging must never change a decision
         pass
@@ -197,7 +198,10 @@ def _judge(
 
         is_safe, category = False, None
         if clean:
-            is_safe, category = SafeOperationDetector(user_store=SafePatternStore()).is_safe(
+            store = SafePatternStore()
+            if store.notes:
+                seen["notes"] = store.notes
+            is_safe, category = SafeOperationDetector(user_store=store).is_safe(
                 judged_name, judged_input
             )
     except Exception:  # noqa: BLE001

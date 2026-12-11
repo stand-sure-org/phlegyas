@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+
+- **`safe-patterns.json` moved to `/Library/Application Support/Phlegyas/`.** If you have `~/.claude/safe-patterns.json`, its `safe_bash`, `safe_tools` and `safe_write_dirs` stop applying, even if it is root-owned. Review it, then install it at the new path:
+  `sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json "/Library/Application Support/Phlegyas/safe-patterns.json"`
+  The old file's `sensitive_files` still apply, so you can leave it in place or remove it.
+
+### Security
+
+- **`safe-patterns.json` could be swapped by rename.** It loosened Tier 2 when the file was root-owned, but it lived in `~/.claude`, which an agent can write, so a root-owned copy could be replaced. It now lives beside `policy.json`, and its directory must be root-owned and not group- or world-writable too.
+
+### Added
+
+- `guard.jsonl` records a `notes` field when the safe-patterns store is ignored or only tightens (`safe_patterns_unprotected`, `safe_patterns_legacy`).
+
 ## [0.6.4] - 2026-12-11
 
 ### Upgrading

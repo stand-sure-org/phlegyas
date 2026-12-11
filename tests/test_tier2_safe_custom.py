@@ -178,12 +178,16 @@ class TestSafePatternStore:
 
         assert "CustomTool" in store.tool_names
 
-    def test_default_path(self):
-        """Default path should be ~/.claude/safe-patterns.json."""
-        store = SafePatternStore()
+    def test_default_paths(self):
+        """The store lives beside policy.json; ~/.claude is the legacy copy."""
         from pathlib import Path
 
-        assert store._path == Path.home() / ".claude" / "safe-patterns.json"
+        assert tier2_safe.DEFAULT_SAFE_PATTERNS_PATH == Path(
+            "/Library/Application Support/Phlegyas/safe-patterns.json"
+        )
+        assert tier2_safe.DEFAULT_LEGACY_SAFE_PATTERNS_PATH == (
+            Path.home() / ".claude" / "safe-patterns.json"
+        )
 
     def test_missing_patterns_key_gives_empty(self, tmp_path):
         """Should handle version=1 with missing patterns key gracefully."""
@@ -399,3 +403,184 @@ class TestSafeOperationDetectorWithUserPatterns:
 
         is_safe, _ = detector.is_safe("Write", {"file_path": "package-lock.json"})
         assert is_safe is False
+
+
+# ---------------------------------------------------------------------------
+# Store location: /Library/Application Support/Phlegyas (DESIGN §17)
+# ---------------------------------------------------------------------------
+
+LOOSE = {
+    "version": 1,
+    "patterns": {
+        "safe_bash": [{"regex": r"^make\s+build$", "category": "build"}],
+        "safe_tools": ["mcp__custom__read"],
+        "safe_write_dirs": ["/opt/outputs/"],
+        "sensitive_files": ["prod.yaml"],
+    },
+}
+
+
+def _write(path, data=LOOSE):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    os.chmod(path, 0o644)
+    return path
+
+
+@pytest.fixture
+def locations(tmp_path, monkeypatch):
+    """Point both default paths into tmp; returns (store dir, legacy file)."""
+    store_dir = tmp_path / "Phlegyas"
+    store_dir.mkdir(mode=0o755)
+    os.chmod(store_dir, 0o755)
+    legacy = tmp_path / "home" / ".claude" / "safe-patterns.json"
+    monkeypatch.setattr(tier2_safe, "SAFE_PATTERNS_PATH", store_dir / "safe-patterns.json")
+    monkeypatch.setattr(tier2_safe, "LEGACY_SAFE_PATTERNS_PATH", legacy)
+    return store_dir, legacy
+
+
+class TestStoreLocation:
+    def test_new_path_loosens(self, locations):
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json")
+        store = SafePatternStore()
+        assert [c for _, c in store.bash_patterns] == ["build"]
+        assert store.tool_names == {"mcp__custom__read"}
+        assert store.write_dirs == ["/opt/outputs/"]
+        assert store.sensitive_files == ["prod.yaml"]
+        assert store.notes == ()
+
+    @pytest.mark.parametrize("mode", [0o775, 0o757])
+    def test_writable_directory_only_tightens(self, locations, mode):
+        """A root-owned file in a writable directory can be swapped by rename."""
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json")
+        os.chmod(store_dir, mode)
+        store = SafePatternStore()
+        assert store.bash_patterns == []
+        assert store.tool_names == set()
+        assert store.write_dirs == []
+        assert store.sensitive_files == ["prod.yaml"]
+        assert any("directory" in n for n in store.notes)
+
+    def test_directory_owned_by_someone_else_only_tightens(self, locations, monkeypatch):
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json")
+        real_lstat = os.lstat
+
+        class _St:
+            def __init__(self, st):
+                self._st = st
+
+            def __getattr__(self, name):
+                if name == "st_uid":
+                    return os.getuid() + 1
+                return getattr(self._st, name)
+
+        def fake_lstat(path, *a, **kw):
+            st = real_lstat(path, *a, **kw)
+            return _St(st) if os.fspath(path) == os.fspath(store_dir) else st
+
+        monkeypatch.setattr(os, "lstat", fake_lstat)
+        store = SafePatternStore()
+        assert store.bash_patterns == []
+        assert store.sensitive_files == ["prod.yaml"]
+
+    def test_symlink_at_new_path_only_tightens(self, locations, tmp_path):
+        store_dir, _ = locations
+        real = _write(tmp_path / "elsewhere" / "sp.json")
+        (store_dir / "safe-patterns.json").symlink_to(real)
+        store = SafePatternStore()
+        assert store.bash_patterns == []
+        assert store.sensitive_files == ["prod.yaml"]
+
+    def test_hard_link_at_new_path_only_tightens(self, locations):
+        store_dir, _ = locations
+        real = _write(store_dir / "old.json")
+        os.link(real, store_dir / "safe-patterns.json")
+        store = SafePatternStore()
+        assert store.bash_patterns == []
+        assert store.sensitive_files == ["prod.yaml"]
+
+    def test_legacy_file_never_loosens_even_when_owned(self, locations):
+        """The old ~/.claude copy only tightens, whoever owns it, and says so."""
+        _, legacy = locations
+        _write(legacy)
+        store = SafePatternStore()
+        assert store.bash_patterns == []
+        assert store.tool_names == set()
+        assert store.write_dirs == []
+        assert store.sensitive_files == ["prod.yaml"]
+        assert any("safe_patterns_legacy" in n for n in store.notes)
+
+    def test_legacy_without_loosening_keys_is_quiet(self, locations):
+        _, legacy = locations
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": ["a.yaml"]}})
+        store = SafePatternStore()
+        assert store.sensitive_files == ["a.yaml"]
+        assert store.notes == ()
+
+    def test_sensitive_files_from_both_are_unioned(self, locations):
+        store_dir, legacy = locations
+        _write(store_dir / "safe-patterns.json")
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": ["a.yaml", "prod.yaml"]}})
+        store = SafePatternStore()
+        assert [c for _, c in store.bash_patterns] == ["build"]
+        assert store.sensitive_files == ["prod.yaml", "a.yaml"]
+
+    def test_explicit_store_path_skips_legacy(self, locations, tmp_path):
+        _, legacy = locations
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": ["a.yaml"]}})
+        store = SafePatternStore(store_path=tmp_path / "missing.json")
+        assert store.sensitive_files == []
+
+    def test_legacy_loosening_does_not_reach_detector(self, locations):
+        _, legacy = locations
+        _write(legacy)
+        detector = SafeOperationDetector(user_store=SafePatternStore(), project_root="/tmp")
+        assert not detector.is_safe("Bash", {"command": "make build"})[0]
+        assert not detector.is_safe("mcp__custom__read", {})[0]
+
+    def test_agy_still_sees_legacy_sensitive_files(self, locations, tmp_path):
+        from phlegyas import agy_guard
+
+        _, legacy = locations
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": ["prod.yaml"]}})
+        assert agy_guard._names_secret(
+            "read_file", {"file_path": str(tmp_path / "prod.yaml")}, str(tmp_path)
+        )
+
+
+class TestGuardLogsStoreNotes:
+    def test_legacy_note_reaches_guard_log(self, locations, tmp_path):
+        import io
+
+        from phlegyas import guard
+        from phlegyas.policy import DEFAULT_POLICY
+
+        _, legacy = locations
+        _write(legacy)
+        home = tmp_path / "h"
+        home.mkdir()
+        raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pwd"}})
+        assert (
+            guard.main(stdin=io.StringIO(raw), env={"HOME": str(home)}, policy=DEFAULT_POLICY) == 0
+        )
+        log = home / "Library/Logs/phlegyas/guard.jsonl"
+        (rec,) = [json.loads(line) for line in log.read_text().splitlines()]
+        assert rec["decision"] == "allow"
+        assert "safe_patterns_legacy" in rec["notes"]
+
+    def test_no_notes_field_without_notes(self, locations, tmp_path):
+        import io
+
+        from phlegyas import guard
+        from phlegyas.policy import DEFAULT_POLICY
+
+        home = tmp_path / "h"
+        home.mkdir()
+        raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pwd"}})
+        guard.main(stdin=io.StringIO(raw), env={"HOME": str(home)}, policy=DEFAULT_POLICY)
+        log = home / "Library/Logs/phlegyas/guard.jsonl"
+        (rec,) = [json.loads(line) for line in log.read_text().splitlines()]
+        assert "notes" not in rec
