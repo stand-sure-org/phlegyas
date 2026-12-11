@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **agy: an awk or sort with a computed name slipped past the writer check.** For example, `cat x | $'\x61wk' 'BEGIN{system("id")}'`, `$A` or `${X:-awk}`. agy only needs the first pipeline stage on its allowlist, so such a call ran. When a command name contains `$`, a backtick, a brace or a glob character, the whole command is now held to the awk and sort rules.
+- **agy: two credential-path checks missed nested shapes.** Sequential `cd`s now build on each other (`cd a; cd b; cat x`), and a word with an escaped space inside nested braces (`{a\ b,{.ssh,x}}/f`) now counts as reaching a secret. Found in review by agy.
+- **agy: a leading `!`, `if`/`then`/`do`/`while` or `{` hid a plain awk or sort**, `cd -P`, `cd --` and `pushd` were not followed, and a quoted alternative inside unquoted nested braces passed for quoting. Found in review by agy.
+
 ## [0.7.0] - 2026-12-11
 
 ### Upgrading

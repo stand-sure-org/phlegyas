@@ -337,3 +337,26 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
    - `_read` opens the directory with `O_DIRECTORY | O_NOFOLLOW`, checks it with `fstat`, and opens the file relative to it (`dir_fd`). The directory checked is therefore the one read, with no rename window.
    - The size is rechecked after `read`, in case the file grew after `fstat`.
 
+## 18. agy: hidden command names, and two `bash_reaches_secret` corners (2026-12-11)
+
+**Not ported onto `argv.parse`.** `parse()` refuses anything that isn't a plain pipeline, and `agy_rules` exists to inspect exactly those commands. A port would either deny every `;`, `&&` or substitution through the mention fallback, or stop looking inside them. Both are wrong for a deny-detector. `agy_rules` keeps its lenient `shlex` reading. The one idea taken from `argv.py` is that a name you can't know statically is unsafe.
+
+- **Hidden heads.** Some segment heads contain `$`, a backtick, a brace or a glob character: `$'\x61wk'`, `${X:-awk}`, `A=awk; … $A`, `` `echo awk` ``, `$(echo awk)`, `{awk,x}`, `aw?`. None of these was caught. agy needs only the first pipeline stage allow-listed, so `cat x | $'\x61wk' 'BEGIN{system("id")}'` ran. Now, when any head is hidden, every word of the command is held to both the awk and the sort rules. That denies `$X 'BEGIN{system(...)}'` and `${S:-sort} -o f`, while `$HOME/bin/tool file` and `${EDITOR:-vi} notes.md` are left to agy.
+  - Residual: words after a wrapper (`xargs $X …`, `env $X …`) are not treated as hidden heads, because `xargs -I{}` and `find -name '*.py'` would start being denied.
+- **Sequential `cd`s.** `cd a; cd b; cat z` resolved each target against the starting cwd only. Targets are now resolved against every directory reachable before them. Earlier directories stay candidates, since a `cd` can fail or sit behind `||`. Capped at 32 candidates; past the cap, the call counts as reaching a secret.
+- **Escaped space in nested braces.** `_word_reaches_secret` reads whitespace in a dequoted word as quoting, under which bash expands no braces. `shlex` turns `\ ` into a plain space, so `{a\ b,{.ssh,x}}/f` skipped the check, although bash expands it. Now, if the command has a backslash followed by whitespace, a copy is lexed with a placeholder in its place. Any word that holds the placeholder and has balanced nested braces counts as reaching a secret.
+- `bash_reaches_secret` is only used by `agy_guard`, so the Claude guard is unchanged.
+
+### 18.1 Gemini review of #57 (2026-12-11)
+
+1. **False denials.** `[`, `[[` and `{` counted as hidden heads, and one hidden head held every word in the command to the rules. Now:
+   - test builtins and group words are not hidden;
+   - only the hidden command's own arguments count (or what follows it, for a `$(...)` or backtick name);
+   - awk-program and `--compress-program` patterns always apply;
+   - the other awk and sort rules apply only when the name mentions awk or sort, or is a plain glob matching one (`sor?`). So `$KUBECTL get pods -o json` is left to agy.
+
+   Residual: `$'\x73ort' -o f`, a sort that writes a file rather than one that runs code.
+2. **Keyword prefixes.** `!`, `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `coproc` and `{` hid even a plain `awk` or `sort`. They are now skipped, as assignments are, for every check.
+3. **Quoted alternative in unquoted nested braces** (`{x,{f,'a b'}}`). The escaped-space check was replaced by `_unquoted_nested_brace`, a quote-aware scan of the raw command. Braces inside quotes and `${...}` don't count.
+4. **`cd -P`, `cd --`, `pushd`.** Options are skipped to reach the target, and `pushd` is followed like `cd`.
+

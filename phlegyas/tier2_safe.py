@@ -739,6 +739,44 @@ def _word_reaches_secret(word: str, at: str | None, extra: list[str] | None) -> 
     return False
 
 
+_CD_CANDIDATE_CAP = 32
+
+
+def _unquoted_nested_brace(command: str) -> bool:
+    """An unquoted ``{`` inside another unquoted ``{`` in one word.
+
+    Bash brace-expands such a word even when an alternative is quoted
+    (``{x,{f,'a b'}}``) or holds an escaped space, and we can't model it:
+    say it may reach a secret. Quoted braces (inline code) and ``${...}``
+    parameter expansion don't count."""
+    depth = 0
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif c == "{" and not (i and command[i - 1] == "$"):
+            depth += 1
+            if depth > 1:
+                return True
+        elif c == "}" and depth:
+            depth -= 1
+        elif c.isspace() or c in ";&|()<>":
+            depth = 0
+        i += 1
+    return False
+
+
 def _shell_words(command: str) -> list[str]:
     """Words of a command the parser refused: quote-aware (``'a'lias``
     is ``alias``) with operators split off, plus the coarse punctuation
@@ -768,15 +806,28 @@ def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None =
     if parsed is None:
         at = cwd
         words = _shell_words(command)
-        # `cd x; cat y`: y may be below any directory a `cd` names.
+        if _unquoted_nested_brace(command):
+            return True
+        # `cd x; cd y; cat z`: z may be below any directory the `cd`s reach,
+        # each resolved against every directory reachable before it (a `cd`
+        # can fail or sit behind `||`, so earlier ones stay candidates).
+        dirs: list[str | None] = [cwd]
         for i, word in enumerate(words[:-1]):
-            if word == "cd":
-                target = _absolute_input(words[i + 1], cwd)
-                if target is not None and _path_names_secret(target, extra):
+            if word not in ("cd", "pushd"):
+                continue
+            j = i + 1
+            while j < len(words) - 1 and words[j].startswith("-") and words[j] != "-":
+                j += 1  # -L, -P, -e, -@, --
+            for base in list(dirs):
+                target = _absolute_input(words[j], base)
+                if target is None or target in dirs:
+                    continue
+                if _path_names_secret(target, extra):
                     return True
-                if target is not None and any(
-                    _word_reaches_secret(w, target, extra) for w in words[:_BASH_WORD_CAP]
-                ):
+                if any(_word_reaches_secret(w, target, extra) for w in words[:_BASH_WORD_CAP]):
+                    return True
+                dirs.append(target)
+                if len(dirs) > _CD_CANDIDATE_CAP:
                     return True
     else:
         at = argv.effective_cwd(cwd, parsed.cd_targets)
