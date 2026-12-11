@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-11
+
 ### Upgrading
 
 - **`safe-patterns.json` moved to `/Library/Application Support/Phlegyas/`.** If you have `~/.claude/safe-patterns.json`, its `safe_bash`, `safe_tools` and `safe_write_dirs` stop applying, even if it is root-owned. Review it, then install it at the new path:
@@ -357,6 +359,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.7.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.0
 [0.6.4]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.4
 [0.6.3]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.3
 [0.6.2]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.2
