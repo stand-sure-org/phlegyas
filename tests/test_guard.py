@@ -312,12 +312,13 @@ class TestSelfTest:
         assert guard.run(["--self-test"]) == 0
         assert "ok" in capsys.readouterr().out
 
-    def test_self_test_passes_outside_a_repository(self, tmp_path, monkeypatch):
+    def test_self_test_passes_outside_a_repository(self, tmp_path, monkeypatch, capsys):
         # install-runtime.sh runs it as `nobody` from `/`, with HOME=/var/empty: its
         # safe sample must be safe in any cwd (git is project-only since 0.6.3).
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("HOME", str(tmp_path))
         assert guard.run(["--self-test"]) == 0
+        assert "ok" in capsys.readouterr().out
 
     def test_self_test_fails_when_tier1_misses(self, monkeypatch):
         from phlegyas import tier1_dangerous
