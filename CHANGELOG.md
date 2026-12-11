@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Glob prefixes missed backslash escapes (`link\_ssh/*`) and wildcards in directory components (`.ss?/*`, `link_ss[h]/*`). Wildcard directory components are now matched against the real directory entries, and each match is followed. A brace in a directory component goes to the judge.
   - The Grep tool and JetBrains text search now walk their roots like `grep -r`, skipping what ripgrep skips: hidden entries, and secret-named files git reports as ignored. A committed or untracked `id_rsa` or `oauth_token.json` sends the search to the judge, but `.env` and `.venv` certificates don't (maintainer decision 2026-12-11).
   - The agy adapter now force-asks `run_command` calls that run in a secret directory, or whose existing path arguments resolve to one (`cat alias.txt`, `cd link_ssh && cat config`).
+- **Round-8 review of the file-tool checks (found by gemini):**
+  - Measured with ripgrep 16: any `-g` glob overrides ripgrep's hidden and gitignore rules, so `Grep` with `glob: ".en?"` read an ignored `.env`. With a `glob`/`include`, the walk now covers everything, and a secret counts when the glob matches its name: `*.py` stays Tier 2, while `.en?`, `*.env` and `*` don't.
+  - The git ignore check no longer trusts a repository's own `core.excludesFile` (ripgrep reads only the global one). A `.rgignore` or `.ignore` in or above the tree, which can un-ignore files, turns the ignore skip off.
+  - JetBrains text search reads ignored files, so it walks everything.
+  - agy: a command the parser refuses (`cat config;`, `cat alias*`) is still checked, with its working directory checked first, its tokens split on shell punctuation and its globs expanded. `--flag=path` values are checked too.
+  - Glob: braces are expanded before anything else, wildcard last components are matched against real entries, and `**` walks the tree for credential directories and symlinks to secrets. Names of plain files in a listing are fine. `[!]]` and invalid classes such as `[z-a]` no longer raise; they go to the judge.
 
 ## [0.6.2] - 2026-12-10
 

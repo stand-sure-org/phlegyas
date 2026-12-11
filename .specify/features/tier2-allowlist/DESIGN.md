@@ -1,8 +1,8 @@
 # Design: allow-only Tier 2 Bash
 
-**Version:** 0.5 (round 7 file tools)
+**Version:** 0.6 (round 8 file tools)
 **Date:** 2026-12-11
-**Changes:** §13: round-7 fixes; Grep tool walk skips hidden and gitignored entries.
+**Changes:** §14: ripgrep's glob override, ignore trust, agy fallback, Glob braces/last/`**`.
 
 ## Goal
 
@@ -283,3 +283,12 @@ status` in two `/var/folders` release temp dirs, which are not projects).
 - Content searches (`Grep`, jetbrains `search_in_files_by_text`) walk their roots with `skip_ignored=True`. Maintainer decision 2026-12-11: mirror ripgrep's defaults. Hidden entries are not entered. A secret-named candidate is skipped only when `git -c core.fsmonitor=false check-ignore -q --no-index` says it is ignored (at most 32 candidates, 2-second timeout; any failure counts it). Bash `grep -r` walks everything.
   - Known limit: ignored *directories* that aren't hidden (`node_modules`) are still walked, so a huge tree hits `_WALK_CAP` and goes to the judge.
 - agy only: `bash_reaches_secret` tries every word of a parseable command as a path from the effective cwd, and checks the cwd and `cd` target, all after realpath. It's coarse (grep patterns count), which is fine for `force_ask` but not for Tier 2, which keeps its exact path facts.
+
+## 14. Round 8 (2026-12-11, gemini)
+
+- Measured with ripgrep 16.0.0: `-g '*'`, `-g '*.env'` and `-g '.en?'` all print an ignored, hidden `.env`. Any glob overrides the hidden and ignore rules. `search_filter(glob)` returns None (no filter: ripgrep rules, `skip_ignored`), a name regex (walk everything, and count a secret file only if its basename matches; credential directories always count), or True (`!neg`, a `/` after stripping leading `**/`, nested braces, a bad class: everything counts).
+- `_git_ignores` adds `-c core.excludesFile=`. A `.rgignore`/`.ignore` in or above the root, which can re-include files, makes every ignore-skipped secret count again.
+- JetBrains `search_in_files_by_text` reads ignored files (gemini), so it walks with filter True.
+- agy `bash_reaches_secret`: cwd first; unparseable commands are split with `_TOKEN_SPLIT`; each word's `=` pieces are tried; globs are expanded (`glob.glob`, up to 64 matches). Word cap 2,000; past it, force_ask. The agy replay flips nothing; the 6 ask→force_ask entries come from the maintainer's newer `sensitive_files` entry.
+- Glob: `_expand_braces` runs first (no nesting, at most 64 alternatives). Wildcard components, the last included, match real entries; directory and symlink matches are checked after realpath, plain-file matches aren't (Glob lists names). `**` runs `_double_star_hits`: credential directories (`_SECRET_PATH_PATTERNS`) and symlinks resolving to a secret, no symlinks followed, capped at `_WALK_CAP`. So `**/*.py` goes to the judge in a tree holding a link to `~/.ssh`.
+- `_glob_component_regex` handles `[!]...]`/`[]...]`, and raises ValueError on a class that won't compile, which means "can't tell".

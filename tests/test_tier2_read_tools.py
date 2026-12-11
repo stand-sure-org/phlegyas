@@ -293,10 +293,15 @@ class TestRound7GlobEscapesAndWildcards:
         det = SafeOperationDetector(project_root=str(repo7))
         assert det.is_safe("Glob", {"pattern": "link_{ssh,x}/*"})[0] is False
 
-    @pytest.mark.parametrize("pattern", ["**/*.py", "src/*.py", "s?c/*.py", "*.md"])
+    @pytest.mark.parametrize("pattern", ["src/*.py", "s?c/*.py", "*.md"])
     def test_ordinary_globs_ok(self, repo7, pattern):
         det = SafeOperationDetector(project_root=str(repo7))
         assert det.is_safe("Glob", {"pattern": pattern})[0] is True
+
+    def test_double_star_refused_when_tree_links_to_secret(self, repo7):
+        """Round 8: `**` may walk through link_ssh -> ~/.ssh."""
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe("Glob", {"pattern": "**/*.py"})[0] is False
 
 
 class TestRound7GrepToolWalk:
