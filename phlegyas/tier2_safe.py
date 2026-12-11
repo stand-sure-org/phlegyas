@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -223,6 +224,9 @@ _PATH_KEYS = (
     "paths",
     "dir_path",
     "pathInProject",
+    "directoryPath",
+    "directoryToSearch",
+    "subDirectoryRelativePath",
     "glob",
     "include",
 )
@@ -305,7 +309,7 @@ def input_names_secret(
         return text_names_secret(command, extra_substrings) or command_exposes_secret_env(command)
     keys = list(_PATH_KEYS)
     if tool_name != "Grep":
-        keys.append("pattern")
+        keys.extend(("pattern", "globPattern"))
     values: list[str] = []
     for key in keys:
         v = input_data.get(key)
@@ -328,34 +332,114 @@ _CWD_SEARCH_TOOLS = frozenset(
         "mcp__jetbrains__list_directory_tree",
     }
 )
+# Tools that read file contents below a root: walked like `grep -r`.
+_CONTENT_SEARCH_TOOLS = frozenset({"Grep", "mcp__jetbrains__search_in_files_by_text"})
 # Filename filters, not paths: never resolved against a directory.
 _FILTER_KEYS = frozenset({"glob", "include"})
+# The key holding a glob pattern, for tools whose pattern is a path.
+_GLOB_PATTERN_KEYS = {"Glob": "pattern", "mcp__jetbrains__find_files_by_glob": "globPattern"}
+# Keys naming the directory a search or glob runs in.
+_BASE_DIR_KEYS = ("path", "directoryPath", "directoryToSearch", "subDirectoryRelativePath")
 _GLOB_META = frozenset("*?[{")
+# Directory entries one glob component may match before we stop and say no.
+_GLOB_MATCH_CAP = 2000
 
 
-def _glob_prefix(pattern: str) -> str:
-    """The literal leading components of a glob pattern ("" if none)."""
-    parts: list[str] = []
-    for part in pattern.split("/"):
-        if any(c in _GLOB_META for c in part):
-            break
-        parts.append(part)
-    prefix = "/".join(parts)
-    return "/" if pattern.startswith("/") and not prefix else prefix
+def _glob_component_regex(part: str) -> re.Pattern | None:
+    """A regex for one glob component (``\\x`` escapes, ``*``, ``?``,
+    ``[...]``), or None if it has no unescaped wildcard."""
+    out: list[str] = []
+    wild = False
+    i = 0
+    while i < len(part):
+        c = part[i]
+        if c == "\\" and i + 1 < len(part):
+            out.append(re.escape(part[i + 1]))
+            i += 2
+            continue
+        if c == "*":
+            out.append(".*")
+            wild = True
+        elif c == "?":
+            out.append(".")
+            wild = True
+        elif c == "[":
+            end = part.find("]", i + 2)
+            if end == -1:
+                out.append(re.escape(c))
+            else:
+                body = part[i + 1 : end]
+                if body[:1] == "!":
+                    body = "^" + body[1:]
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                wild = True
+                i = end
+        else:
+            out.append(re.escape(c))
+        i += 1
+    if not wild:
+        return None
+    flags = re.IGNORECASE if sys.platform == "darwin" else 0
+    return re.compile("".join(out), flags | re.DOTALL)
 
 
-def _reached_paths(tool_name: str, input_data: dict[str, Any], cwd: str | None) -> list[str] | None:
-    """The absolute paths a file tool reaches, or None if one can't be known."""
+def _unescape(part: str) -> str:
+    return re.sub(r"\\(.)", r"\1", part)
+
+
+def _glob_targets(cur: str, parts: list[str], budget: list[int]) -> list[str] | None:
+    """Directories (and, for a literal last component, the file) a glob
+    reaches from `cur`. Wildcard directory components are matched against the
+    real entries, so ``.ss?/*`` and ``link_s*/*`` are seen. None: can't tell."""
+    out = [cur]
+    for idx, part in enumerate(parts):
+        last = idx == len(parts) - 1
+        if part in ("", "."):
+            continue
+        if part == "**" or (last and any(c in _GLOB_META for c in part)):
+            return out  # names below `cur` only; dot-dirs and links checked at `cur`
+        if "{" in part:
+            return None  # brace expansion in a directory component: refuse
+        rx = _glob_component_regex(part)
+        if rx is None:
+            cur = os.path.join(cur, _unescape(part))
+            out.append(cur)
+            continue
+        try:
+            entries = os.listdir(cur)
+        except OSError:
+            return out
+        for entry in entries:
+            if not rx.fullmatch(entry):
+                continue
+            budget[0] -= 1
+            if budget[0] < 0:
+                return None
+            below = _glob_targets(os.path.join(cur, entry), parts[idx + 1 :], budget)
+            if below is None:
+                return None
+            out.extend(below)
+        return out
+    return out
+
+
+def _absolute_input(value: str, against: str | None) -> str | None:
+    value = os.path.expanduser(value) if value.startswith("~") else value
+    if os.path.isabs(value):
+        return value
+    return None if against is None else os.path.join(against, value)
+
+
+def _reached_paths(
+    tool_name: str, input_data: dict[str, Any], cwd: str | None
+) -> tuple[list[str], list[str], bool]:
+    """(paths reached, roots searched for contents, unknown). `unknown` is
+    True when some path can't be placed (relative with no cwd, odd glob)."""
     reached: list[str] = []
+    roots: list[str] = []
+    unknown = False
     given = False
     base = cwd
-
-    def absolute(value: str, against: str | None) -> str | None:
-        value = os.path.expanduser(value) if value.startswith("~") else value
-        if os.path.isabs(value):
-            return value
-        return None if against is None else os.path.join(against, value)
-
     for key in _PATH_KEYS:
         if key in _FILTER_KEYS:
             continue
@@ -365,25 +449,80 @@ def _reached_paths(tool_name: str, input_data: dict[str, Any], cwd: str | None) 
             if not isinstance(value, str) or not value:
                 continue
             given = True
-            full = absolute(value, cwd)
+            full = _absolute_input(value, cwd)
             if full is None:
-                return None
+                unknown = True
+                continue
             reached.append(full)
-            if key == "path":
+            roots.append(full)
+            if key in _BASE_DIR_KEYS:
                 base = full
-    if tool_name == "Glob":
-        pattern = input_data.get("pattern")
-        if isinstance(pattern, str) and pattern:
-            full = absolute(_glob_prefix(pattern) or ".", base)
-            if full is None:
-                return None
-            reached.append(full)
-            given = True
+    pattern_key = _GLOB_PATTERN_KEYS.get(tool_name)
+    pattern = input_data.get(pattern_key) if pattern_key else None
+    if isinstance(pattern, str) and pattern:
+        given = True
+        pattern = os.path.expanduser(pattern) if pattern.startswith("~") else pattern
+        start = os.sep if os.path.isabs(pattern) else base
+        if start is None:
+            unknown = True
+        else:
+            targets = _glob_targets(start, pattern.split("/"), [_GLOB_MATCH_CAP])
+            if targets is None:
+                unknown = True
+            else:
+                reached.extend(targets)
     if not given and tool_name in _CWD_SEARCH_TOOLS:
         if cwd is None:
-            return None
-        reached.append(cwd)
-    return reached
+            unknown = True
+        else:
+            reached.append(cwd)
+            roots.append(cwd)
+    return reached, roots, unknown
+
+
+def _path_names_secret(path: str, extra: list[str] | None) -> bool:
+    """`path` names a secret as written or after following symlinks."""
+    if "\x00" in path or text_names_secret(path, extra):
+        return True
+    try:
+        return text_names_secret(os.path.realpath(path), extra)
+    except (OSError, ValueError):
+        return True
+
+
+# Words of a shell command checked against the file system, at most.
+_BASH_WORD_CAP = 256
+
+
+def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None = None) -> bool:
+    """A parseable command that runs in, or names an existing path that
+    resolves to, a secret location (``cat alias.txt``, ``cd link && cat x``).
+
+    Coarse: every word is tried as a path, grep patterns included. For the
+    agy adapter, where a false positive is only a prompt; Tier 2 Bash uses
+    the allow-list's exact path facts instead."""
+    parsed = argv.parse(command)
+    if parsed is None:
+        return False  # unparseable: the literal check is all we have
+    if cwd is not None and _path_names_secret(cwd, extra):
+        return True
+    at = argv.effective_cwd(cwd, parsed.cd_targets)
+    if at is not None and _path_names_secret(at, extra):
+        return True
+    words = [w for stage in parsed.stages for w in stage.argv[1:]]
+    for word in words[:_BASH_WORD_CAP]:
+        if not word or word.startswith("-") or "\x00" in word:
+            continue
+        full = _absolute_input(word, at)
+        if full is None:
+            continue
+        try:
+            exists = os.path.lexists(full)
+        except (OSError, ValueError):
+            continue
+        if exists and _path_names_secret(full, extra):
+            return True
+    return len(words) > _BASH_WORD_CAP
 
 
 def names_secret(
@@ -392,28 +531,27 @@ def names_secret(
     cwd: str | None,
     extra_substrings: list[str] | None = None,
 ) -> bool:
-    """True if a tool call names or reaches a credential location.
+    """True if a tool call names or reaches a credential location, or if
+    where it reaches can't be told.
 
     Beyond ``input_names_secret``: relative paths are joined to `cwd`, a
-    search with no path means `cwd`, Glob's literal prefix is anchored at its
-    ``path`` (or `cwd`), and every path is checked again after following
-    symlinks (``alias.txt -> id_rsa``)."""
+    search with no path means `cwd`, glob patterns are expanded against the
+    real directories they pass through (escapes and wildcards included),
+    every path is checked again after following symlinks, and content
+    searches (Grep) refuse a root holding a secret-named file."""
     if input_names_secret(tool_name, input_data, extra_substrings):
         return True
-    if tool_name == "Bash" or tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
+    if tool_name.startswith(_NON_PATH_TOOL_PREFIXES):
         return False
-    reached = _reached_paths(tool_name, input_data, cwd)
-    if reached is None:
-        return False  # relative with no cwd: the literal check above is all we have
-    for path in reached:
-        if "\x00" in path or text_names_secret(path, extra_substrings):
-            return True
-        try:
-            resolved = os.path.realpath(path)
-        except (OSError, ValueError):
-            return True
-        if text_names_secret(resolved, extra_substrings):
-            return True
+    if tool_name == "Bash":
+        return False  # Tier 2 has exact path facts; agy adds bash_reaches_secret
+    reached, roots, unknown = _reached_paths(tool_name, input_data, cwd)
+    if any(_path_names_secret(p, extra_substrings) for p in reached):
+        return True
+    if unknown:
+        return True
+    if tool_name in _CONTENT_SEARCH_TOOLS:
+        return any(tree_holds_secret(r, extra_substrings, skip_ignored=True) for r in roots)
     return False
 
 
@@ -422,9 +560,49 @@ def names_secret(
 _WALK_CAP = 20000
 
 
-def tree_holds_secret(root: str, extra_substrings: list[str] | None = None) -> bool:
+# Secret-named candidates asked of git per walk, at most; past it, say no.
+_IGNORE_CHECK_CAP = 32
+
+
+def _git_ignores(path: str) -> bool:
+    """True only if git positively says `path` is ignored (``.gitignore``,
+    ``info/exclude``, ``core.excludesFile``), as ripgrep would skip it.
+    ``--no-index`` and fsmonitor off: no index read, no repo code run."""
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                os.path.dirname(path),
+                "check-ignore",
+                "-q",
+                "--no-index",
+                "--",
+                path,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def tree_holds_secret(
+    root: str, extra_substrings: list[str] | None = None, skip_ignored: bool = False
+) -> bool:
     """True if `root` (not following symlinks below it) holds a secret-named
-    entry, or is too big or unreadable to tell."""
+    entry, or is too big or unreadable to tell.
+
+    `skip_ignored` mirrors ripgrep's defaults for content-search tools:
+    hidden entries are not entered or counted, and a secret-named entry
+    git reports as ignored is skipped. ``grep -r`` reads both, so Bash
+    walks without it."""
     extra = extra_substrings or []
     try:
         top = os.path.realpath(root)
@@ -433,6 +611,7 @@ def tree_holds_secret(root: str, extra_substrings: list[str] | None = None) -> b
     if not os.path.isdir(top):
         return _token_is_secret(top, extra)
     seen = 0
+    asked = 0
     stack = [top]
     while stack:
         try:
@@ -442,13 +621,23 @@ def tree_holds_secret(root: str, extra_substrings: list[str] | None = None) -> b
         with entries:
             for entry in entries:
                 seen += 1
-                if seen > _WALK_CAP or _token_is_secret(entry.path, extra):
+                if seen > _WALK_CAP:
                     return True
+                if skip_ignored and entry.name.startswith("."):
+                    continue
                 try:
-                    if entry.is_dir(follow_symlinks=False):
-                        stack.append(entry.path)
+                    is_dir = entry.is_dir(follow_symlinks=False)
                 except OSError:
                     return True
+                if _token_is_secret(entry.path, extra):
+                    if not skip_ignored:
+                        return True
+                    asked += 1
+                    if asked > _IGNORE_CHECK_CAP or not _git_ignores(entry.path):
+                        return True
+                    continue
+                if is_dir:
+                    stack.append(entry.path)
     return False
 
 

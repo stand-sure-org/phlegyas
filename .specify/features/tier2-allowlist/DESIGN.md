@@ -1,8 +1,8 @@
 # Design: allow-only Tier 2 Bash
 
-**Version:** 0.4 (round 3 file tools)
+**Version:** 0.5 (round 7 file tools)
 **Date:** 2026-12-11
-**Changes:** §12: Read/Grep/Glob reached paths, `grep -r` secret walk, nested worktree walk.
+**Changes:** §13: round-7 fixes; Grep tool walk skips hidden and gitignored entries.
 
 ## Goal
 
@@ -274,3 +274,12 @@ status` in two `/var/folders` release temp dirs, which are not projects).
 - `grep -r` (Match.walk_secrets): each root (or `cwd`) is walked with `os.scandir`, no symlinks followed below the root, and refused on the first secret-named entry, an unreadable directory, or past `_WALK_CAP` (20,000) entries. No `--include` shortcut yet: replay showed only 3 recursive greps still reach Tier 2, none over a secret.
 - Open: Claude Code's Grep tool (ripgrep) over a project with an ignored `.env`. It never appears in `guard.jsonl`, and the probe could not run (no Grep tool in subagents). Measure before adding a walk there.
 - Worktrees: `_worktrees_below_repos` walks the unfolded path and requires `_is_repo` directly before every `.claude/worktrees/<name>`, replacing the first-marker `find` (which also mis-sliced on case-folding).
+
+## 13. Round 7 (2026-12-11, gemini)
+
+- `names_secret` fails closed: an input it can't place (relative with no cwd, a brace in a glob directory component, more than 2,000 glob matches) returns True, after the paths it *can* place are checked.
+- JetBrains keys `directoryPath`, `directoryToSearch` and `subDirectoryRelativePath` are path keys, and `globPattern` is a glob pattern like Glob's `pattern` (`_GLOB_PATTERN_KEYS`).
+- `_glob_targets` handles `\x` escapes. A wildcard directory component is matched against the real entries of the directory, then followed recursively; a wildcard in the last component, or `**`, stops there (Glob returns names).
+- Content searches (`Grep`, jetbrains `search_in_files_by_text`) walk their roots with `skip_ignored=True`. Maintainer decision 2026-12-11: mirror ripgrep's defaults. Hidden entries are not entered. A secret-named candidate is skipped only when `git -c core.fsmonitor=false check-ignore -q --no-index` says it is ignored (at most 32 candidates, 2-second timeout; any failure counts it). Bash `grep -r` walks everything.
+  - Known limit: ignored *directories* that aren't hidden (`node_modules`) are still walked, so a huge tree hits `_WALK_CAP` and goes to the judge.
+- agy only: `bash_reaches_secret` tries every word of a parseable command as a path from the effective cwd, and checks the cwd and `cd` target, all after realpath. It's coarse (grep patterns count), which is fine for `force_ask` but not for Tier 2, which keeps its exact path facts.

@@ -130,13 +130,21 @@ def _bash_problem(command: str) -> str | None:
 def _names_secret(tool_name: str, input_data: dict[str, Any], cwd: str | None = None) -> bool:
     """Names or reaches a credential: relative paths join agy's cwd, symlinks
     are followed (shared with Tier 2)."""
-    from phlegyas.tier2_safe import SafePatternStore, names_secret
+    from phlegyas.tier2_safe import SafePatternStore, bash_reaches_secret, names_secret
 
     try:
         extra = SafePatternStore().sensitive_files
     except Exception:  # noqa: BLE001 - a broken user store must not weaken the check
         extra = []
-    return names_secret(tool_name, input_data, cwd or os.getcwd(), extra)
+    cwd = cwd or os.getcwd()
+    if names_secret(tool_name, input_data, cwd, extra):
+        return True
+    command = input_data.get("command")
+    return (
+        tool_name == "Bash"
+        and isinstance(command, str)
+        and bash_reaches_secret(command, cwd, extra)
+    )
 
 
 def _payload_cwd(raw: str) -> str | None:

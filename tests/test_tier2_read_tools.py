@@ -214,3 +214,183 @@ class TestNestedWorktreeWalk:
         w2.mkdir(parents=True)
         (w2 / ".git").write_text("gitdir: /y\n")
         assert _project_dir(os.path.realpath(w2)) == os.path.realpath(w2)
+
+
+# ---- round 7 (gemini) ------------------------------------------------------
+
+
+@pytest.fixture
+def repo7(tmp_path, ssh_dir):
+    repo = tmp_path / "repo7"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("x\n")
+    (repo / "link_ssh").symlink_to(ssh_dir)
+    (repo / "alias.txt").symlink_to(ssh_dir / "my_custom_key")
+    return repo
+
+
+class TestRound7NoCwdFailsClosed:
+    def test_relative_read_without_cwd(self):
+        assert names_secret("Read", {"file_path": "alias.txt"}, None) is True
+
+    def test_grep_without_path_or_cwd(self):
+        assert names_secret("Grep", {"pattern": "PRIVATE"}, None) is True
+
+    def test_relative_entry_does_not_hide_absolute_symlink(self, repo7):
+        data = {"paths": ["rel", str(repo7 / "alias.txt")]}
+        assert names_secret("Read", data, None) is True
+
+    def test_absolute_plain_read_without_cwd_ok(self, repo7):
+        assert names_secret("Read", {"file_path": str(repo7 / "src" / "a.py")}, None) is False
+
+
+class TestRound7JetBrainsKeys:
+    @pytest.mark.parametrize(
+        "tool,extra",
+        [
+            ("mcp__jetbrains__search_in_files_by_text", {"searchText": "PRIVATE"}),
+            ("mcp__jetbrains__list_directory_tree", {}),
+            ("mcp__jetbrains__find_files_by_glob", {"globPattern": "*"}),
+            ("mcp__jetbrains__find_files_by_name_keyword", {"nameKeyword": "id"}),
+        ],
+    )
+    @pytest.mark.parametrize("key", ["directoryPath", "directoryToSearch"])
+    def test_directory_keys(self, repo7, ssh_dir, tool, extra, key):
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe(tool, {key: str(ssh_dir), **extra})[0] is False
+
+    def test_sub_directory_relative_path(self, repo7):
+        det = SafeOperationDetector(project_root=str(repo7))
+        data = {"subDirectoryRelativePath": "link_ssh", "globPattern": "*"}
+        assert det.is_safe("mcp__jetbrains__find_files_by_glob", data)[0] is False
+
+    def test_glob_pattern_through_symlink(self, repo7):
+        det = SafeOperationDetector(project_root=str(repo7))
+        data = {"globPattern": "link_ssh/*"}
+        assert det.is_safe("mcp__jetbrains__find_files_by_glob", data)[0] is False
+
+    def test_plain_jetbrains_glob_ok(self, repo7):
+        det = SafeOperationDetector(project_root=str(repo7))
+        data = {"globPattern": "src/**/*.py"}
+        assert det.is_safe("mcp__jetbrains__find_files_by_glob", data)[0] is True
+
+
+class TestRound7GlobEscapesAndWildcards:
+    @pytest.mark.parametrize(
+        "pattern", [r"link\_ssh/*", r"alias\.txt", ".ss?/*", ".ss[h]/*", "link_ss?/*", "link_s*/*"]
+    )
+    def test_glob_bypasses(self, repo7, ssh_dir, pattern):
+        det = SafeOperationDetector(project_root=str(repo7))
+        data = {
+            "pattern": pattern,
+            "path": str(ssh_dir.parent) if pattern.startswith(".ss") else str(repo7),
+        }
+        assert det.is_safe("Glob", data)[0] is False
+
+    def test_brace_in_directory_component_refused(self, repo7):
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe("Glob", {"pattern": "link_{ssh,x}/*"})[0] is False
+
+    @pytest.mark.parametrize("pattern", ["**/*.py", "src/*.py", "s?c/*.py", "*.md"])
+    def test_ordinary_globs_ok(self, repo7, pattern):
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe("Glob", {"pattern": pattern})[0] is True
+
+
+class TestRound7GrepToolWalk:
+    def test_grep_tool_over_tree_with_key(self, repo7):
+        (repo7 / "oauth_token.json").write_text("{}")
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe("Grep", {"pattern": "PRIVATE"})[0] is False
+        assert det.is_safe("Grep", {"pattern": "PRIVATE", "path": str(repo7)})[0] is False
+
+    def test_grep_tool_over_clean_subtree_ok(self, repo7):
+        (repo7 / ".env").write_text("K=1\n")
+        det = SafeOperationDetector(project_root=str(repo7))
+        assert det.is_safe("Grep", {"pattern": "x", "path": "src"})[0] is True
+
+    def test_jetbrains_text_search_walks(self, repo7):
+        (repo7 / "secrets.json").write_text("{}")
+        det = SafeOperationDetector(project_root=str(repo7))
+        data = {"searchText": "K", "directoryToSearch": str(repo7)}
+        assert det.is_safe("mcp__jetbrains__search_in_files_by_text", data)[0] is False
+
+
+class TestRound7AgyBash:
+    def _decide(self, command, cwd):
+        import json
+
+        raw = json.dumps(
+            {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": command}},
+                "hookEventName": "PreToolUse",
+                "cwd": str(cwd),
+            }
+        )
+        return agy_guard.decide(raw, {}, None)["decision"]
+
+    def test_cat_symlink_to_key(self, repo7):
+        assert self._decide("cat alias.txt", repo7) == agy_guard.FORCE_ASK
+
+    def test_cat_in_secret_cwd(self, ssh_dir):
+        assert self._decide("cat config", ssh_dir) == agy_guard.FORCE_ASK
+
+    def test_cd_symlink_then_cat(self, repo7):
+        assert self._decide("cd link_ssh && cat config", repo7) == agy_guard.FORCE_ASK
+
+    def test_plain_cat_asks(self, repo7):
+        assert self._decide("cat src/a.py", repo7) == agy_guard.ASK
+
+
+class TestRound7GrepSkipsWhatRipgrepSkips:
+    """User decision 2026-12-11: content searches skip hidden and gitignored
+    entries (ripgrep's defaults); Bash grep -r does not."""
+
+    @pytest.fixture
+    def git_repo(self, tmp_path):
+        import subprocess
+
+        repo = tmp_path / "gr"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "a.py").write_text("x\n")
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        return repo
+
+    def test_ignored_env_and_venv_cert_ok(self, git_repo):
+        (git_repo / ".gitignore").write_text(".env\nvenv/\n")
+        (git_repo / ".env").write_text("K=1\n")
+        (git_repo / "venv" / "lib").mkdir(parents=True)
+        (git_repo / "venv" / "lib" / "cacert.pem").write_text("c\n")
+        det = SafeOperationDetector(project_root=str(git_repo))
+        assert det.is_safe("Grep", {"pattern": "K"})[0] is True
+
+    def test_hidden_unignored_env_ok(self, git_repo):
+        (git_repo / ".env").write_text("K=1\n")
+        det = SafeOperationDetector(project_root=str(git_repo))
+        assert det.is_safe("Grep", {"pattern": "K"})[0] is True
+
+    def test_unignored_key_refused(self, git_repo):
+        (git_repo / "src" / "id_rsa").write_text("k\n")
+        det = SafeOperationDetector(project_root=str(git_repo))
+        assert det.is_safe("Grep", {"pattern": "K"})[0] is False
+
+    def test_ignored_key_ok(self, git_repo):
+        (git_repo / ".gitignore").write_text("*.pem\n")
+        (git_repo / "src" / "server.pem").write_text("k\n")
+        det = SafeOperationDetector(project_root=str(git_repo))
+        assert det.is_safe("Grep", {"pattern": "K"})[0] is True
+
+    def test_outside_a_repo_key_refused(self, tmp_path):
+        d = tmp_path / "plain"
+        d.mkdir()
+        (d / "id_rsa").write_text("k\n")
+        det = SafeOperationDetector(project_root=str(tmp_path))
+        assert det.is_safe("Grep", {"pattern": "K", "path": str(d)})[0] is False
+
+    def test_bash_grep_r_still_sees_ignored_env(self, git_repo):
+        (git_repo / ".gitignore").write_text(".env\n")
+        (git_repo / ".env").write_text("K=1\n")
+        det = SafeOperationDetector(project_root=str(git_repo))
+        assert det.is_safe("Bash", {"command": "grep -rn K ."})[0] is False
