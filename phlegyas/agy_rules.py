@@ -46,6 +46,9 @@ _OPERATOR_CHARS = set("();<>|&")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _MENTIONS = re.compile(r"(?<![\w.-])(?:[gmn]?awk|g?sort)(?![\w.-])")
 _MAX_DEPTH = 4
+# A command name holding any of these is only known after the shell expands
+# it ($'\x61wk', ${X:-awk}, $A, `...`, {awk,x}, aw?).
+_EXPANDS = set("$`{}*?[")
 
 # Inside an awk program: run a command, read from one, or write a file.
 _AWK_PROGRAM = (
@@ -99,6 +102,22 @@ def _invoked(segment: list[str]) -> list[tuple[str, list[str]]]:
     return found
 
 
+def _head(segment: list[str]) -> str | None:
+    words = segment
+    while words and _ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    return words[0] if words else None
+
+
+def _hidden_head(segments: list[list[str]]) -> bool:
+    """Some segment runs a command whose name the shell computes."""
+    for segment in segments:
+        head = _head(segment)
+        if head is not None and (set(head) & _EXPANDS):
+            return True
+    return False
+
+
 def _awk_problem(args: list[str]) -> bool:
     for arg in args:
         if arg.startswith(_AWK_OPTIONS) and not arg.startswith("-F"):
@@ -131,7 +150,15 @@ def writer_violation(command: str, _depth: int = 0) -> str | None:
         match = _MENTIONS.search(command)
         return ("awk" if "awk" in match.group(0) else "sort") if match else None
 
-    for segment in _segments(tokens):
+    segments = _segments(tokens)
+    if _hidden_head(segments):
+        # The name may be awk or sort: hold every word to both sets of rules.
+        words = [w for s in segments for w in s]
+        if _awk_problem(words):
+            return "awk"
+        if _sort_problem(words):
+            return "sort"
+    for segment in segments:
         for name, args in _invoked(segment):
             if name in AWKS and _awk_problem(args):
                 return "awk"
