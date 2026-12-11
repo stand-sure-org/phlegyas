@@ -162,6 +162,9 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
         if len(argv) > 1 and argv[1] in ("diff", "show", "log"):
             match.confined = list(pos)
             match.confine_existing_only = True
+        elif len(argv) > 1 and argv[1] == "add":
+            # Paths are checked here, not left to git's work-tree rule.
+            match.confined = list(pos)
     if spec.category in _PROJECT_CODE:
         match.confined = [p.split("::", 1)[0] for p in pos]
         match.confine_cwd = match.project_only = True
@@ -313,7 +316,7 @@ _GIT = Spec(
             flags=_fs("-a", "-v", "-vv", "-r", "--list", "--show-current", "--all"),
             max_pos=0,
         ),
-        "add": Spec("safe git operation", flags=_fs("-A", "-u", "--all")),
+        "add": Spec("safe git operation", flags=_fs("-A", "-u", "--all"), paths_from=0),
         "fetch": Spec(
             "safe git operation",
             flags=_fs("-q", "--quiet", "--prune", "--all", "--tags"),

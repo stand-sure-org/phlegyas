@@ -243,3 +243,15 @@ def test_gh_jq_filters_stay_safe(layout):
     project, _, _ = layout
     detector = SafeOperationDetector(project_root=str(project))
     assert _safe(detector, "gh pr view 1 --json title --jq .title")
+
+
+# PR #43 review: git add operands are path-checked, not left to git.
+def test_git_add_paths_are_checked(layout):
+    project, outside, ssh = layout
+    (project / "alias.txt").symlink_to(ssh / "id_rsa")
+    (project / "a.py").write_text("")
+    detector = SafeOperationDetector(project_root=str(project))
+    for command in ("git add alias.txt", f"git add {outside}/x", "git add .env"):
+        assert not _safe(detector, command), command
+    for command in ("git add a.py", "git add -A", "git add ."):
+        assert _safe(detector, command), command
