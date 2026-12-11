@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-11
+
 ### Upgrading
 
+- **Build and install this release** (`deploy/README.md`, sections 1 and "Install the release root-owned"). The launcher, installer and agy hook are unchanged since 0.6.2.
+- **Expect more Tier 3 reviews for file tools** that reach secrets in less obvious ways:
+  - Read/Grep/Glob with relative paths in a secret directory, or symlinks;
+  - Grep with `type`, or filters other than `*.ext`;
+  - searches below an ignore file with `!` rules;
+  - Glob patterns with `..`;
+  - trees over 20,000 entries.
+
+  agy now force-asks shell commands that run in or name a path resolving to a secret location.
 - **Expect more prompts (or Tier 3 reviews) for Bash.** Tier 2 now approves only commands it can parse completely and whose every flag and argument is on its allow-list (`phlegyas/tier2_bash.py`). These go to the judge now:
   - `git commit`
   - `git stash` other than `list`/`show`
@@ -321,6 +332,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.6.3]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.3
 [0.6.2]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.2
 [0.6.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.1
 [0.6.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.0
