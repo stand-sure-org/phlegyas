@@ -328,8 +328,19 @@ def test_a_detached_head_repo_is_a_project(tmp_path, tool):
     "command",
     ["touch /x/.git", "mkdir /x/.git", "mkdir -p /x/.git/refs", "touch a .git", "mkdir -p x/.git"],
 )
-def test_touch_and_mkdir_of_a_git_path_are_not_auto_approved(command):
-    assert not SafeOperationDetector(project_root="/tmp").is_safe("Bash", {"command": command})[0]
+def test_touch_and_mkdir_of_a_git_path_are_not_auto_approved(repo, command):
+    command = command.replace("/x/", f"{repo}/")
+    detector = SafeOperationDetector(project_root=str(repo))
+    assert not detector.is_safe("Bash", {"command": command})[0]
+
+
+@pytest.mark.parametrize("name", [".git", ".GIT", ".Git"])
+def test_a_nested_git_path_is_never_written(repo, name):
+    """A sub/.git gitdir file would point git at an agent-written config."""
+    detector = SafeOperationDetector(project_root=str(repo))
+    assert not detector.is_safe("Write", {"file_path": f"{repo}/sub/{name}", "content": "x"})[0]
+    for command in (f"mkdir -p sub/{name}", f"touch sub/{name}"):
+        assert not detector.is_safe("Bash", {"command": command})[0], command
 
 
 # mkdir/touch are safe where Write is (0.6.3): in the project, no dot-directories.

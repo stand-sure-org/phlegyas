@@ -184,6 +184,9 @@ def test_mkdir_and_touch_are_confined_like_write(layout):
         "pytest --cov --cov-report=xml:/x/cov.xml",
         "pytest --cov --cov-report html:/x/h",
         "pytest --cov --cov-report=json",
+        "pytest --cov=src --cov-report=xml:/x/c.xml",
+        "pytest --cov=src --cov-report=html",
+        "pytest --cov=src --cov-report json",
     ],
 )
 def test_coverage_reports_that_write_files_go_to_the_judge(layout, command):
