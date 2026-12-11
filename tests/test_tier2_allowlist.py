@@ -69,7 +69,6 @@ NOT_SAFE = [
     # Dropped heads
     "npm install left-pad",
     "pip install x",
-    "remindctl add x",
     # Head shape: assignments, paths, wrappers
     "GIT_PAGER=x git log",
     "PAGER=x git log",
@@ -265,18 +264,11 @@ FORMER_TIER2 = [
     "dotnet restore",
     "yarn test",
     "yarn build",
-    "eslint .",
-    "prettier --check .",
     "cargo build --release",
     "go build ./cmd/app",
     "export PATH=/usr/local/bin:$PATH",
     "[ -d /tmp ]",
-    "command -v python3",
     'sed -n "20,$p" a.txt b.txt',
-    "icalBuddy eventsToday",
-    "remindctl list",
-    "whereis node",
-    "id",
 ]
 
 
@@ -351,4 +343,59 @@ def test_project_code_runs_only_in_the_project(tmp_path):
     if str(outside.resolve()).startswith(os.path.realpath("/tmp")):
         pytest.skip("tmp_path is under /tmp, a confined base")
     for command in ("pytest -q", "npm test", "ruff check", "go test"):
+        assert detector.is_safe("Bash", {"command": command}) == (False, None), command
+
+
+# Restored after review (maintainer decision 2026-12-11): read-only lookups,
+# Reminders/Calendar CLIs, and eslint/prettier as project code.
+RESTORED = [
+    "icalBuddy eventsToday",
+    "icalBuddy -n -nc eventsToday+7",
+    "remindctl list",
+    "remindctl show --json",
+    "remindctl add 'Check deploy' --list Work",
+    "whereis node",
+    "id",
+    "id -un",
+    "command -v python3",
+    "command -V git",
+    "eslint .",
+    "eslint --fix src",
+    "prettier --check .",
+    "prettier --write src/a.ts",
+]
+
+RESTORED_NOT_SAFE = [
+    "command -p ls",  # -p runs the command
+    "command ls",  # runs ls, bypassing functions
+    "command -v",  # nothing to look up
+    "command -v -p ls",
+    "id -P extra args too",
+    "whereis",
+    "eslint -o /etc/out.txt .",  # writes anywhere
+    "eslint -c /tmp/evil.config.js .",  # config is code
+    "eslint --rulesdir /tmp/rules .",
+    "prettier --plugin /tmp/p.js --check .",
+    "prettier --config /tmp/x.js --check .",
+    "icalBuddy eventsToday; id",
+]
+
+
+@pytest.mark.parametrize("command", RESTORED)
+def test_restored_commands_are_safe(detector, command):
+    assert detector.is_safe("Bash", {"command": command})[0] is True
+
+
+@pytest.mark.parametrize("command", RESTORED_NOT_SAFE)
+def test_restored_heads_stay_narrow(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+def test_eslint_and_prettier_run_only_in_the_project(tmp_path):
+    outside = tmp_path / "not_a_repo"
+    outside.mkdir()
+    detector = SafeOperationDetector(project_root=str(outside))
+    if str(outside.resolve()).startswith(os.path.realpath("/tmp")):
+        pytest.skip("tmp_path is under /tmp, a confined base")
+    for command in ("eslint .", "prettier --check ."):
         assert detector.is_safe("Bash", {"command": command}) == (False, None), command

@@ -570,6 +570,31 @@ HEADS: dict[str, Spec] = {
     "pytest": _PYTEST,
     "ruff": _RUFF,
     "black": Spec("linting/formatting", flags=_fs("--check", "--diff", "-q")),
+    # Project code (configs and plugins are JS), so confined like ruff. No
+    # -o/--output-file, -c/--config, --rulesdir or --plugin: writes or loads code.
+    "eslint": Spec(
+        "linting/formatting",
+        flags=_fs("--fix", "--quiet"),
+        valued={"--max-warnings": _INT, "--ext": re.compile(r"[\w.,]+")},
+        paths_from=0,
+    ),
+    "prettier": Spec(
+        "linting/formatting",
+        flags=_fs("--check", "-c", "--write", "-w", "--list-different", "-l"),
+        paths_from=0,
+    ),
+    # Maintainer decision 2026-12-11: Reminders and Calendar CLIs are safe.
+    # icalBuddy only reads; remindctl edits reminders but writes no files.
+    "icalBuddy": Spec(any_args=True),
+    "remindctl": Spec("reminders", any_args=True),
+    "whereis": Spec(min_pos=1, check=_no_dash_positional),
+    "id": Spec(flags=_fs(*(f"-{c}" for c in "ugGnrpP")), max_pos=1, check=_no_dash_positional),
+    # Lookup only: `command -p X` and bare `command X` run X.
+    "command": Spec(
+        flags=_fs("-v", "-V"),
+        min_pos=1,
+        check=lambda seen, pos: bool(seen & {"-v", "-V"}) and _no_dash_positional(seen, pos),
+    ),
     # OpenClaw: a deliberate broad allow (agent-managed upgrades; maintainer
     # decision 2026-12-10). Still subject to the parse: no chaining or expansion.
     "openclaw": Spec(any_args=True),

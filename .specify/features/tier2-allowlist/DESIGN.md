@@ -132,8 +132,7 @@ log holds about one day, so rare heads are under-counted.
 - `npm/yarn/pnpm/pip install` and `dotnet restore`: these run third-party code
   from the network.
 - `git commit`, and `git stash push`/`pop`.
-- `icalBuddy`, `remindctl`, `top`, `free`, `whereis`, `command -v`, `prettier`,
-  `eslint`, `rustfmt`, `mvn`, `gradle`, `yarn`/`pnpm` test and build.
+- `top`, `free`, `rustfmt`, `mvn`, `gradle`, `yarn`/`pnpm` test and build.
 
   None of these appeared in the window. They can return later as specs, but
   only when the data shows use.
@@ -141,10 +140,12 @@ log holds about one day, so rare heads are under-counted.
 **Decided 2026-12-10 (maintainer accepted the recommendations):**
 
 - Drop installs, `git commit`, and `git stash push`/`pop`.
-- Drop the unused info heads listed above. This was Claude's reading of an
-  ambiguous answer (that option was not marked recommended), so confirm it.
-  Any of them can come back as a spec, such as `remindctl list/show` or
-  `icalBuddy`.
+- Drop the unused info heads listed above.
+- **Revised 2026-12-11:** the maintainer restored `icalBuddy` and `remindctl`
+  (any arguments; neither writes files), `whereis`, `id` (flags only, one
+  user), `command -v`/`-V` (never `-p` or bare `command X`, which run X), and
+  `eslint`/`prettier` as project code (confined like `ruff`; no output file,
+  config, rules dir or plugin flags).
 - Keep `openclaw` broad. It is the only broad head, documented in code as an
   exception, and still subject to §1.
 - Reject unquoted globs (§1).

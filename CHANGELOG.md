@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `$VAR` expansion, unquoted globs and brace expansion
   - leading `NAME=value` assignments
   - unknown flags
-  - `icalBuddy`, `remindctl`, `eslint`, `prettier`, `rustfmt`, `mvn`, `gradle`, `yarn`/`pnpm` test and build, `whereis`, `id`, `command -v`, `[`
+  - `rustfmt`, `mvn`, `gradle`, `yarn`/`pnpm` test and build, `[`, and `command` other than `-v`/`-V`
+  - `eslint`/`prettier` with `-o`, `--config`, `--rulesdir` or `--plugin`, or outside the project
 
   Replaying the guard log keeps 115 of 116 earlier Tier 2 approvals.
 - **Tests, lint and builds are Tier 2 only inside the project** (or `/tmp`): running project code is trusted because the agent can edit the project, which isn't true elsewhere. Recursive `grep -r` and `git diff`/`show`/`log` path operands must also stay inside the project or `/tmp`. `grep -R` and `diff -r`/`-N` go to the judge.
