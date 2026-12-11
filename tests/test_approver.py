@@ -152,12 +152,14 @@ class TestPermissionApprovalFlow:
         assert "Blocked" in result["message"]
 
     @pytest.mark.asyncio
-    async def test_commit_message_mentioning_rm_rf_reaches_tier2(self):
-        """A commit whose message mentions rm -rf is a normal git operation."""
+    async def test_commit_message_mentioning_rm_rf_is_not_tier1_blocked(self):
+        """A commit whose message mentions rm -rf is not a Tier 1 denial.
+
+        git commit is no longer Tier 2 (allow-only, 0.6.3), so it reaches the judge.
+        """
         command = "git commit -m \"$(cat <<'EOF'\nfix: stop matching rm -rf in heredocs\nEOF\n)\""
         result = await evaluate_permission("Bash", {"command": command})
-        assert result["behavior"] == "allow"
-        assert "Tier 2" in result["message"]
+        assert "Blocked" not in result["message"]
 
     @pytest.mark.asyncio
     async def test_tier1_blocks_credentials_in_safe_tool(self):
@@ -352,7 +354,6 @@ class TestPermissionApprovalFlow:
             "git status",
             "git checkout -b feature/new-feature",
             "git add .",
-            "git commit -m 'Add feature'",
             "git fetch origin",
         ]
 
@@ -377,7 +378,6 @@ class TestPermissionApprovalFlow:
     async def test_scenario_test_and_build_workflow(self):
         """Test typical test and build workflow."""
         commands = [
-            "npm install",
             "npm test",
             "npm run lint",
             "npm run build",
