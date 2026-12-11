@@ -740,24 +740,40 @@ def _word_reaches_secret(word: str, at: str | None, extra: list[str] | None) -> 
 
 
 _CD_CANDIDATE_CAP = 32
-_ESCAPED_SPACE = re.compile(r"\\\s")
 
 
-def _escaped_space_nested_brace(command: str) -> bool:
-    """A word with an escaped space and nested braces (``{a\\ b,{.ssh,x}}``).
+def _unquoted_nested_brace(command: str) -> bool:
+    """An unquoted ``{`` inside another unquoted ``{`` in one word.
 
-    `_word_reaches_secret` reads whitespace in a word as quoting, under which
-    bash expands no braces. An escaped space is not quoting, so bash still
-    expands such a word, and we can't: say it may reach a secret."""
-    if not _ESCAPED_SPACE.search(command):
-        return False
-    for word in _shell_words(_ESCAPED_SPACE.sub("\x00", command)):
-        if (
-            "\x00" in word
-            and _expand_braces(word) is None
-            and word.count("{") == word.count("}") > 1
-        ):
-            return True
+    Bash brace-expands such a word even when an alternative is quoted
+    (``{x,{f,'a b'}}``) or holds an escaped space, and we can't model it:
+    say it may reach a secret. Quoted braces (inline code) and ``${...}``
+    parameter expansion don't count."""
+    depth = 0
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif c == "{" and not (i and command[i - 1] == "$"):
+            depth += 1
+            if depth > 1:
+                return True
+        elif c == "}" and depth:
+            depth -= 1
+        elif c.isspace() or c in ";&|()<>":
+            depth = 0
+        i += 1
     return False
 
 
@@ -790,17 +806,20 @@ def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None =
     if parsed is None:
         at = cwd
         words = _shell_words(command)
-        if _escaped_space_nested_brace(command):
+        if _unquoted_nested_brace(command):
             return True
         # `cd x; cd y; cat z`: z may be below any directory the `cd`s reach,
         # each resolved against every directory reachable before it (a `cd`
         # can fail or sit behind `||`, so earlier ones stay candidates).
         dirs: list[str | None] = [cwd]
         for i, word in enumerate(words[:-1]):
-            if word != "cd":
+            if word not in ("cd", "pushd"):
                 continue
+            j = i + 1
+            while j < len(words) - 1 and words[j].startswith("-") and words[j] != "-":
+                j += 1  # -L, -P, -e, -@, --
             for base in list(dirs):
-                target = _absolute_input(words[i + 1], base)
+                target = _absolute_input(words[j], base)
                 if target is None or target in dirs:
                     continue
                 if _path_names_secret(target, extra):

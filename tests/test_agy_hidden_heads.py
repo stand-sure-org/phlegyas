@@ -104,3 +104,63 @@ def test_quoted_nested_braces_in_inline_code_stay_quiet(tree):
     assert not bash_reaches_secret(
         "python3 -c \"d = {'a': {'b': 1}}; print(d)\"; echo done", str(tree)
     )
+
+
+# --- gemini review of #57 ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "[ -f /tmp/foo ]",
+        "[[ -f /tmp/foo ]]",
+        "[ -e /tmp/foo ] && ls -l",
+        "{ ls -l; }",
+        "ls -l && $MY_CMD",
+        '"$HOME/.local/bin/tool" && grep -i foo bar.txt',
+        '"$HOME/.venv/bin/python" -m pytest -o log_cli=true',
+        "$KUBECTL get pods -o json",
+        "$CC -o a.out main.c",
+    ],
+)
+def test_review_false_denials_are_gone(cmd):
+    assert writer_violation(cmd) is None
+
+
+@pytest.mark.parametrize(
+    "cmd,tool",
+    [
+        (f"! awk {AWK_PROG}", "awk"),
+        (f"! ${{X:-awk}} {AWK_PROG}", "awk"),
+        ("! /usr/bin/sor? --output=/tmp/pwn", "sort"),
+        (f"if true; then awk {AWK_PROG}; fi", "awk"),
+        ("if true; then sort -o /tmp/pwn; fi", "sort"),
+        (f"if true; then ${{X:-awk}} {AWK_PROG}; fi", "awk"),
+        ("while false; do sort -o /tmp/pwn; done", "sort"),
+        (f'! bash -c "awk {AWK_PROG}"', "awk"),
+        (f"{{ awk {AWK_PROG}; }}", "awk"),
+    ],
+)
+def test_keyword_prefixes_do_not_hide_the_command(cmd, tool):
+    assert writer_violation(cmd) == tool
+
+
+@pytest.mark.parametrize("alt", ["'a b'", '"a b"'])
+def test_quoted_alternative_in_unquoted_nested_braces(tree, alt):
+    assert bash_reaches_secret(f"cat {{a,{{s/.ssh,{alt}}}}}/notes", str(tree))
+
+
+def test_parameter_expansion_braces_are_not_brace_expansion():
+    from phlegyas.tier2_safe import _unquoted_nested_brace
+
+    assert not _unquoted_nested_brace("echo ${A:-${B}}; ls")
+    assert not _unquoted_nested_brace("python3 -c \"d = {'a': {'b': 1}}\"")
+    assert _unquoted_nested_brace("cat {a,{b,c}}/x")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["cd -P a; cd link; cat notes", "cd -- a; cd link; cat notes", "pushd a; cd link; cat notes"],
+)
+def test_cd_options_and_pushd_are_followed(tree, cmd):
+    assert bash_reaches_secret(cmd, str(tree))

@@ -347,3 +347,16 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 - **Escaped space in nested braces.** `_word_reaches_secret` reads whitespace in a dequoted word as quoting, under which bash expands no braces. `shlex` turns `\ ` into a plain space, so `{a\ b,{.ssh,x}}/f` skipped the check, although bash expands it. Now, if the command has a backslash followed by whitespace, a copy is lexed with a placeholder in its place. Any word that holds the placeholder and has balanced nested braces counts as reaching a secret.
 - `bash_reaches_secret` is only used by `agy_guard`, so the Claude guard is unchanged.
 
+### 18.1 Gemini review of #57 (2026-12-11)
+
+1. **False denials.** `[`, `[[` and `{` counted as hidden heads, and one hidden head held every word in the command to the rules. Now:
+   - test builtins and group words are not hidden;
+   - only the hidden command's own arguments count (or what follows it, for a `$(...)` or backtick name);
+   - awk-program and `--compress-program` patterns always apply;
+   - the other awk and sort rules apply only when the name mentions awk or sort, or is a plain glob matching one (`sor?`). So `$KUBECTL get pods -o json` is left to agy.
+
+   Residual: `$'\x73ort' -o f`, a sort that writes a file rather than one that runs code.
+2. **Keyword prefixes.** `!`, `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `coproc` and `{` hid even a plain `awk` or `sort`. They are now skipped, as assignments are, for every check.
+3. **Quoted alternative in unquoted nested braces** (`{x,{f,'a b'}}`). The escaped-space check was replaced by `_unquoted_nested_brace`, a quote-aware scan of the raw command. Braces inside quotes and `${...}` don't count.
+4. **`cd -P`, `cd --`, `pushd`.** Options are skipped to reach the target, and `pushd` is followed like `cd`.
+

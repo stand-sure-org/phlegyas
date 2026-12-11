@@ -12,6 +12,7 @@ command (the agent rephrases it), never the reverse. Stdlib only.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import shlex
@@ -49,6 +50,12 @@ _MAX_DEPTH = 4
 # A command name holding any of these is only known after the shell expands
 # it ($'\x61wk', ${X:-awk}, $A, `...`, {awk,x}, aw?).
 _EXPANDS = set("$`{}*?[")
+# Words that may precede a command without being it.
+_KEYWORDS = frozenset({"!", "if", "then", "else", "elif", "do", "while", "until", "coproc", "{"})
+# Test builtins and group closers: not commands the shell computes.
+_NOT_HIDDEN = frozenset({"[", "[[", "]]", "{", "}"})
+_NAMES_AWK = re.compile(r"awk", re.IGNORECASE)
+_NAMES_SORT = re.compile(r"sort", re.IGNORECASE)
 
 # Inside an awk program: run a command, read from one, or write a file.
 _AWK_PROGRAM = (
@@ -88,11 +95,17 @@ def _name(token: str) -> str:
     return os.path.basename(token)
 
 
+def _command_words(segment: list[str]) -> list[str]:
+    """The segment from its command name on: assignments and keywords dropped."""
+    words = segment
+    while words and (_ASSIGNMENT.match(words[0]) or words[0] in _KEYWORDS):
+        words = words[1:]
+    return words
+
+
 def _invoked(segment: list[str]) -> list[tuple[str, list[str]]]:
     """(command name, its arguments) for each command this segment runs."""
-    words = segment
-    while words and _ASSIGNMENT.match(words[0]):
-        words = words[1:]
+    words = _command_words(segment)
     if not words:
         return []
     found = [(_name(words[0]), words[1:])]
@@ -102,20 +115,37 @@ def _invoked(segment: list[str]) -> list[tuple[str, list[str]]]:
     return found
 
 
-def _head(segment: list[str]) -> str | None:
-    words = segment
-    while words and _ASSIGNMENT.match(words[0]):
-        words = words[1:]
-    return words[0] if words else None
+def _hidden_violation(segments: list[list[str]]) -> str | None:
+    """A segment whose command name the shell computes, run like awk or sort.
 
-
-def _hidden_head(segments: list[list[str]]) -> bool:
-    """Some segment runs a command whose name the shell computes."""
-    for segment in segments:
-        head = _head(segment)
-        if head is not None and (set(head) & _EXPANDS):
-            return True
-    return False
+    Only that command's own arguments count. Code execution (an awk program
+    that shells out, sort --compress-program) always does; the other awk and
+    sort rules apply only when the name's text mentions awk or sort, so
+    `$KUBECTL get pods -o json` is left to agy."""
+    for n, segment in enumerate(segments):
+        words = _command_words(segment)
+        if not words or words[0] in _NOT_HIDDEN or not set(words[0]) & _EXPANDS:
+            continue
+        head, args = words[0], words[1:]
+        if head in ("$", "`"):  # $(...) or `...` as the name: what follows it
+            args = [w for s in segments[n + 1 :] for w in s]
+        if any(p.search(a) for a in args for p in _AWK_PROGRAM):
+            return "awk"
+        if any(a.startswith("--compress-program") for a in args):
+            return "sort"
+        glob_only = not set(head) & set("$`{}")
+        name = os.path.basename(head)
+        maybe_awk = _NAMES_AWK.search(head) or (
+            glob_only and any(fnmatch.fnmatchcase(a, name) for a in AWKS)
+        )
+        maybe_sort = _NAMES_SORT.search(head) or (
+            glob_only and any(fnmatch.fnmatchcase(s, name) for s in SORTS)
+        )
+        if maybe_awk and _awk_problem(args):
+            return "awk"
+        if maybe_sort and _sort_problem(args):
+            return "sort"
+    return None
 
 
 def _awk_problem(args: list[str]) -> bool:
@@ -151,13 +181,9 @@ def writer_violation(command: str, _depth: int = 0) -> str | None:
         return ("awk" if "awk" in match.group(0) else "sort") if match else None
 
     segments = _segments(tokens)
-    if _hidden_head(segments):
-        # The name may be awk or sort: hold every word to both sets of rules.
-        words = [w for s in segments for w in s]
-        if _awk_problem(words):
-            return "awk"
-        if _sort_problem(words):
-            return "sort"
+    hidden = _hidden_violation(segments)
+    if hidden:
+        return hidden
     for segment in segments:
         for name, args in _invoked(segment):
             if name in AWKS and _awk_problem(args):
