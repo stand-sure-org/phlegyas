@@ -343,9 +343,11 @@ Every failure exits **2**, with its own message:
   the checks. `dash` imports none. Starting it, like any SIP-protected binary, also drops `DYLD_*`
   variables, so they never reach the runtime's python.
 - A missing runtime exits **2**, which means block. A missing interpreter would give 127, which
-  is non-blocking.
+  is non-blocking by default. With `onFailure: "block"`, it blocks too.
 - `-I` ignores `PYTHONPATH`, the user site and the cwd.
-- The guard exits only 0 or 2. `onFailure: "block"` covers crashes and timeouts.
+- The guard exits only 0 or 2. `onFailure: "block"` covers crashes, kills and timeouts (verified
+  on Claude Code 2.1.341; pinned-managed-commands DESIGN Q1). It needs Claude Code 2.1.295 or later;
+  older versions ignore it and let a failed guard's call through.
 - `timeout` is in **seconds**: 240 is `human_timeout + supervisor_timeout + 60` under the default
   policy. **If you raise the policy timeouts, raise this to match.** Otherwise Claude Code kills
   the guard mid-wait, and `onFailure: "block"` turns that into a denial.
