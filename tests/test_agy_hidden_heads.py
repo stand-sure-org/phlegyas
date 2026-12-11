@@ -164,3 +164,16 @@ def test_parameter_expansion_braces_are_not_brace_expansion():
 )
 def test_cd_options_and_pushd_are_followed(tree, cmd):
     assert bash_reaches_secret(cmd, str(tree))
+
+
+@pytest.mark.parametrize(
+    "cmd,tool",
+    [
+        ("$(echo awk) -f /tmp/evil.awk", "awk"),
+        ("`echo awk` -f /tmp/evil.awk", "awk"),
+        ("$(echo sort) -o /tmp/pwn", "sort"),
+        ("`echo sort` -o /tmp/pwn", "sort"),
+    ],
+)
+def test_substituted_name_text_counts(cmd, tool):
+    assert writer_violation(cmd) == tool

@@ -127,18 +127,27 @@ def _hidden_violation(segments: list[list[str]]) -> str | None:
         if not words or words[0] in _NOT_HIDDEN or not set(words[0]) & _EXPANDS:
             continue
         head, args = words[0], words[1:]
+        name_text = head
         if head in ("$", "`"):  # $(...) or `...` as the name: what follows it
             args = [w for s in segments[n + 1 :] for w in s]
+            name_text = " ".join(segments[n + 1]) if n + 1 < len(segments) else head
+        elif "`" in head and head.count("`") == 1:
+            # `echo awk` -f x: the name runs to the word that closes it.
+            for k, w in enumerate(args):
+                if "`" in w:
+                    name_text = " ".join([head, *args[: k + 1]])
+                    args = args[k + 1 :]
+                    break
         if any(p.search(a) for a in args for p in _AWK_PROGRAM):
             return "awk"
         if any(a.startswith("--compress-program") for a in args):
             return "sort"
         glob_only = not set(head) & set("$`{}")
         name = os.path.basename(head)
-        maybe_awk = _NAMES_AWK.search(head) or (
+        maybe_awk = _NAMES_AWK.search(name_text) or (
             glob_only and any(fnmatch.fnmatchcase(a, name) for a in AWKS)
         )
-        maybe_sort = _NAMES_SORT.search(head) or (
+        maybe_sort = _NAMES_SORT.search(name_text) or (
             glob_only and any(fnmatch.fnmatchcase(s, name) for s in SORTS)
         )
         if maybe_awk and _awk_problem(args):
