@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A `!` rule in any ignore file that can reach the search turns ripgrep's rules off, and everything is checked. That means `.gitignore`/`.ignore`/`.rgignore` in the tree or above it, `info/exclude`, and the global excludes file. `.gitignore`-style rules count only up to the enclosing repository: measured, a parent repo's rules don't reach a nested one.
   - Glob: a `..` anywhere in the pattern goes to the judge (`**/..` climbs out), and `**` honours user `sensitive_files`.
   - agy: unparseable commands are also split with quotes honoured (`'a'lias.txt`). Braces are expanded; unbalanced ones are tried literally and fragment by fragment. A glob with more than 1,000 matches force-asks.
+- **Round-10 review (found by gemini):**
+  - Grep's `type` (rg `-t sh` matches `.env`) counts every file.
+  - A nested repository's `info/exclude` met while walking is read for `!` rules. A `.git` *file* (worktree, submodule) is followed to its `gitdir:` and `commondir`; it used to count as a negation and refuse every Grep in a worktree.
+  - agy fallback: balanced nested braces in an unquoted word force-ask; attached short-option values (`-falias.txt`) and `**` globs are checked; `cd x; cat y` also resolves `y` below `x`.
 
 ## [0.6.2] - 2026-12-10
 

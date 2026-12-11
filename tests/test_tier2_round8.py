@@ -303,3 +303,59 @@ def test_parent_negation_in_same_repo_counts(tmp_path):
 )
 def test_agy_unbalanced_braces_in_code_still_ask(repo, command):
     assert decide(command, repo) == agy_guard.ASK
+
+
+# ---- round 10 (gemini) -----------------------------------------------------
+
+
+def test_grep_type_param_counts_everything(repo):
+    (repo / ".env").write_text("S=1\n")
+    assert det(repo).is_safe("Grep", {"pattern": "S", "type": "sh"})[0] is False
+
+
+def test_nested_repo_info_exclude_negation(repo):
+    sub = repo / "subrepo"
+    sub.mkdir()
+    subprocess.run(["git", "init", "-q", str(sub)], check=True)
+    (sub / ".git" / "info").mkdir(exist_ok=True)
+    (sub / ".git" / "info" / "exclude").write_text("!.env\n")
+    (sub / ".env").write_text("S=1\n")
+    assert det(repo).is_safe("Grep", {"pattern": "S"})[0] is False
+
+
+def test_worktree_git_file_is_not_a_negation(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    wt = main / ".claude" / "worktrees" / "w1"
+    wt.mkdir(parents=True)
+    gitdir = main / ".git" / "worktrees" / "w1"
+    gitdir.mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/w1\n")
+    (gitdir / "commondir").write_text("../..\n")
+    (wt / ".git").write_text(f"gitdir: {gitdir}\n")
+    (wt / ".gitignore").write_text(".env\n")
+    (wt / ".env").write_text("S=1\n")
+    assert det(wt).is_safe("Grep", {"pattern": "S"})[0] is True
+    (main / ".git" / "info").mkdir(exist_ok=True)
+    (main / ".git" / "info" / "exclude").write_text("!.env\n")
+    assert det(wt).is_safe("Grep", {"pattern": "S"})[0] is False
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat sub/{x,{only.txt,y}}",
+        "cat a{li,{as,xx}}.txt",
+        "cd sub; cat only.txt",
+        "cd sub && cat only.txt && true",
+        "cat **/deep.txt",
+        "grep -falias.txt x",
+    ],
+)
+def test_round10_agy_fallbacks(repo, ssh_dir, command):
+    (repo / "sub").mkdir()
+    (repo / "sub" / "only.txt").symlink_to(ssh_dir / "id_rsa")
+    (repo / "a" / "b").mkdir(parents=True)
+    (repo / "a" / "b" / "deep.txt").symlink_to(ssh_dir / "id_rsa")
+    assert decide(command, repo) == agy_guard.FORCE_ASK

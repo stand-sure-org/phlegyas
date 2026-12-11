@@ -300,3 +300,10 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 - Ripgrep rules (`skip_ignored`) apply only with no `!` rule anywhere that can reach the search. `_negation_outside` reads `.ignore`/`.rgignore` in every ancestor. It reads `.gitignore`, `info/exclude` and the global excludes (`~/.config/git/ignore`, `git config --global core.excludesFile`) only up to the enclosing repository's root (measured with rg 16: a parent repo's `!.env` doesn't reach a nested repo, but does reach a subdirectory of the same repo). An ignore file with `!` met while walking restarts the walk without the rules.
 - Glob: `..` in any brace alternative refuses; `_double_star_hits` takes user `sensitive_files`.
 - agy fallback: `_shell_words` adds the words of `shlex` (posix, `punctuation_chars`) to the coarse split. Braces: `_expand_braces`, or literally and per fragment when unbalanced or nested (PromQL `{__name__=~…}` and Python dicts must not prompt). Globs: `iglob` with an `islice` of `_BASH_GLOB_CAP + 1` (1,000); over that means yes.
+
+## 16. Round 10 (2026-12-11, gemini)
+
+- Grep `type` means filter True (rg types can name dotfiles).
+- `_info_excludes(.git)`: directory -> `info/exclude`; file -> `gitdir:` (+ `commondir`) excludes, None (meaning negation) if unreadable. Used for ancestors and for `.git` entries met while walking.
+- agy: nested balanced braces in a word without whitespace -> force_ask (a word with whitespace was quoted: no expansion). `iglob(recursive=True)`. `-xVALUE` tries VALUE. In unparseable commands every `cd T` adds T as a base for all words.
+- `_has_negation` treats files over 256 KiB as negating.
