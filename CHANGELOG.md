@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-11
+
 ### Security
 
 - **agy: an awk or sort with a computed name slipped past the writer check.** For example, `cat x | $'\x61wk' 'BEGIN{system("id")}'`, `$A` or `${X:-awk}`. agy only needs the first pipeline stage on its allowlist, so such a call ran. When a command name contains `$`, a backtick, a brace or a glob character, the whole command is now held to the awk and sort rules.
@@ -368,6 +370,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.7.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.1
 [0.7.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.0
 [0.6.4]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.4
 [0.6.3]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.3
