@@ -96,6 +96,7 @@ def record_decision(
     reason: str | None = None,
     judged_as: str | None = None,
     context: Mapping[str, str] | None = None,
+    notes: tuple[str, ...] | list[str] | None = None,
 ) -> None:
     """Append one decision. Never raises."""
     try:
@@ -120,6 +121,8 @@ def record_decision(
             record["cwd"] = None
         for key, value in (context or {}).items():
             record.setdefault(key, _clip(value, 200))
+        if notes:
+            record["notes"] = _clip("; ".join(notes))
         record["version"] = _version()
         _append(path, _encode(record))
     except BaseException:  # noqa: BLE001 - logging must never change a decision

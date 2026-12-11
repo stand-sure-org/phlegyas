@@ -55,6 +55,13 @@ def isolated_queue_dir(tmp_path, monkeypatch):
     from phlegyas import tier2_5_trust
 
     monkeypatch.setattr(tier2_5_trust, "TRUST_STORE_PATH", tmp_path / "no-store" / "trusted.json")
+    # ...nor installed or home-folder safe patterns.
+    from phlegyas import tier2_safe
+
+    monkeypatch.setattr(tier2_safe, "SAFE_PATTERNS_PATH", tmp_path / "no-sp" / "safe-patterns.json")
+    monkeypatch.setattr(
+        tier2_safe, "LEGACY_SAFE_PATTERNS_PATH", tmp_path / "no-sp-home" / "safe-patterns.json"
+    )
 
     monkeypatch.setattr(FileQueueWriter, "DEFAULT_QUEUE_DIR", queue_dir)
     monkeypatch.setattr(hook_blocking, "DEFAULT_QUEUE_DIR", queue_dir)

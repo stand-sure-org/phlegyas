@@ -98,6 +98,8 @@ Agent verifies (expect `True ()`; anything in the notes explains why the file wa
 
 Use the `phlegyas-trust` skill. The store lives next to the policy, with the same root-only rules.
 
+Safe patterns (`safe-patterns.example.json`) go in the same directory, same rules. An old `~/.claude/safe-patterns.json` now only tightens: after the human reviews it, they run `! sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json "/Library/Application Support/Phlegyas/safe-patterns.json"`. Verify with `"$R/python" -I -c 'from phlegyas.tier2_safe import SafePatternStore; print(SafePatternStore().notes)'` (expect `()`).
+
 ## 4. Install managed settings (root)
 
 `allowManagedHooksOnly: true` turns off **every** user, project, local, agent-frontmatter and non-forced plugin hook, for **every** event. It also turns off the user's `statusLine`, with no error. Before drafting anything:

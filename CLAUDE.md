@@ -331,13 +331,15 @@ phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install 
 
 ## User-Configurable Safe Patterns (H2)
 
-`SafePatternStore` (`phlegyas/tier2_safe.py`) loads project- or user-specific safe patterns from `~/.claude/safe-patterns.json` and merges them into Tier 2's built-in defaults. User patterns augment — they never replace — the built-in pattern sets.
+`SafePatternStore` (`phlegyas/tier2_safe.py`) loads project- or user-specific safe patterns from `/Library/Application Support/Phlegyas/safe-patterns.json` and merges them into Tier 2's built-in defaults. User patterns augment — they never replace — the built-in pattern sets.
 
-**Root-owned to loosen.** An agent can write `~/.claude`, so `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when the file is a regular file (not a symlink) owned by root and not writable by group or others. Otherwise only `sensitive_files`, which can only tighten, is used. The agent drafts the file; the human installs it:
+**Root-owned to loosen.** `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when the file is a regular file (not a symlink or hard link) owned by root and not writable by group or others, in a directory with the same ownership and mode. Otherwise only `sensitive_files`, which can only tighten, is used. The agent drafts the file; the human installs it:
 
 ```bash
-sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json ~/.claude/safe-patterns.json
+sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json "/Library/Application Support/Phlegyas/safe-patterns.json"
 ```
+
+**Legacy `~/.claude/safe-patterns.json`** (before 0.7) is still read, but only for `sensitive_files`, even when root-owned: an agent can write `~/.claude`. If it still has loosening keys, `SafePatternStore.notes` holds a `safe_patterns_legacy` note, and the guard writes it to the `notes` field of each `guard.jsonl` line.
 
 ### Schema (version 1)
 

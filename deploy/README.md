@@ -115,6 +115,20 @@ Scripts in `trusted-scripts.json` in the same directory skip Tier 3 when run as 
 command. `phlegyas-trust` prints the store; install it the same way (root, 0644). See CLAUDE.md,
 "Script Trust Store". Pin every file a trusted script sources or runs with `--with`.
 
+### Optional: safe patterns (root)
+
+Extra Tier 2 patterns go in `safe-patterns.json` in the same directory, root-owned, 0644 (format:
+`safe-patterns.example.json`). Its `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when
+the file and directory are root-owned and not group- or world-writable, and the file is not a
+symlink or hard link. Otherwise only its `sensitive_files` apply. The old
+`~/.claude/safe-patterns.json` now only tightens: its `sensitive_files` still apply, and if it has
+loosening keys, `guard.jsonl` records a `safe_patterns_legacy` note. Move it:
+
+```sh
+sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json \
+    "/Library/Application Support/Phlegyas/safe-patterns.json"
+```
+
 ### Optional: tool aliases (in `policy.json`)
 
 Some agent runtimes give the model their own shell or file tools, such as openclaw's
@@ -136,7 +150,7 @@ trusted scripts match. Tier 1 still sees the original call too.
 ```
 
 - **Root-owned only.** An alias lets Tier 2 *approve* a tool, so it lives in `policy.json`, never
-  in agent-writable `safe-patterns.json` or env.
+  in `safe-patterns.json` or env.
 - **`allowed_extra_fields`** lists keys that don't change what runs or where. A call with any
   other key (openclaw's `workdir`, `env`, `background`, `durable`, `host`, `node`, `elevated`)
   still gets Tier 1, but is never auto-approved. Why the example's extras are safe, per openclaw's

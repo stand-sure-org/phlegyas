@@ -202,7 +202,7 @@ log holds about one day, so rare heads are under-counted.
 - A Tier 3 Bash judge upgrade: a stronger model, fed deterministic facts from
   `argv.py` (files written, redirects, exec-capable flags, resolved paths) as
   well as the raw command. C3 injection hardening is kept.
-- Moving `safe-patterns.json` to `/Library/Application Support/Phlegyas/`.
+- ~~Moving `safe-patterns.json` to `/Library/Application Support/Phlegyas/`.~~ Done, §17.
 
 ## 9. As built (2026-12-10)
 
@@ -307,3 +307,17 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 - `_info_excludes(.git)`: directory -> `info/exclude`; file -> `gitdir:` (+ `commondir`) excludes, None (meaning negation) if unreadable. Used for ancestors and for `.git` entries met while walking.
 - agy: nested balanced braces in a word without whitespace -> force_ask (a word with whitespace was quoted: no expansion). `iglob(recursive=True)`. `-xVALUE` tries VALUE. In unparseable commands every `cd T` adds T as a base for all words.
 - `_has_negation` treats files over 256 KiB as negating.
+
+## 17. `safe-patterns.json` moves to `/Library` (2026-12-11)
+
+`safe-patterns.json` was the only Tier 2 loosening input still under `~/.claude`, which an agent can write. Since 0.5 it already loosened only when root-owned, but its directory was not checked. A root-owned file in an agent-writable directory can be replaced by rename.
+
+- **Authoritative:** `/Library/Application Support/Phlegyas/safe-patterns.json`, beside `policy.json` and `trusted-scripts.json`. It loosens only when it is a regular file with one link, owned by root and not group- or world-writable, **and** its directory passes `policy.check_owner_and_mode`. Otherwise only `sensitive_files` apply, and `notes` gets a `safe_patterns_unprotected` entry.
+- **Legacy `~/.claude/safe-patterns.json`:** still read, for `sensitive_files` only, **even when root-owned**. Its `sensitive_files` are unioned with the new file's. If it has loosening keys, `notes` gets a `safe_patterns_legacy` entry.
+  - We chose this over ignoring the old file, which would drop tightening rules people rely on. We also rejected honouring the old file during a transition, since that keeps the hole open.
+- **Visibility:** the guard copies the store's notes into a `notes` field of the `guard.jsonl` record. Notes never change a decision, and nothing goes to stderr per call.
+- **Upgrade cost:** a root-owned `~/.claude` copy installed per the 0.5/0.6 Upgrading notes stops loosening. The human re-installs it at the new path, so this is a minor version bump.
+- **Self-tests:** the root install smoke-tests as `nobody` with `HOME=/var/empty`, and from now on it loads the `/Library` file.
+  - The Claude guard's self-test builds `SafeOperationDetector()` without a user store, so it is unaffected.
+  - The agy self-test reads only `sensitive_files`, which can only tighten. In theory an entry matching `ls` could turn its `ask` sample into `force_ask` and fail the install. Residual risk: accepted, documented here.
+- **Tests:** `conftest.py` points both paths into the per-test tmp dir, so no test reads the installed or home-folder file.

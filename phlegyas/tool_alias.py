@@ -8,7 +8,7 @@ such a call is never checked by Tier 1 and never approved by Tier 2.
 
 An alias, declared only in the root-owned ``policy.json``, maps the call onto
 ``Bash`` (``{"command": ...}``) or ``Read`` (``{"file_path": ...}``). Because an
-alias lets Tier 2 and 2.5 *approve* the tool, agent-writable config
+alias lets Tier 2 and 2.5 *approve* the tool, other config
 (``safe-patterns.json``, env) cannot declare one.
 
 Input keys outside an alias's ``allowed_extra_fields`` (``env``, ``workdir``,

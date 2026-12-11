@@ -20,14 +20,22 @@ from pathlib import Path
 from typing import Any
 
 from phlegyas import argv, tier2_bash
+from phlegyas import policy as _policy
 
 logger = logging.getLogger(__name__)
 
-# Default store location - matches the ~/.claude/ convention
-DEFAULT_SAFE_PATTERNS_PATH = Path.home() / ".claude" / "safe-patterns.json"
-# Only a store owned by this uid (and not group/world-writable, not a symlink)
-# may loosen Tier 2. Read at call time; tests repoint it.
+# The store sits beside policy.json and the trust store, root-owned. Read at
+# call time; tests repoint them.
+DEFAULT_SAFE_PATTERNS_PATH = Path("/Library/Application Support/Phlegyas/safe-patterns.json")
+SAFE_PATTERNS_PATH = DEFAULT_SAFE_PATTERNS_PATH
+# The pre-0.7 location. An agent can write ~/.claude, so this copy only ever
+# tightens (sensitive_files), whoever owns it.
+DEFAULT_LEGACY_SAFE_PATTERNS_PATH = Path.home() / ".claude" / "safe-patterns.json"
+LEGACY_SAFE_PATTERNS_PATH = DEFAULT_LEGACY_SAFE_PATTERNS_PATH
+# Only a store owned by this uid (and not group/world-writable, not a symlink,
+# in a directory with the same properties) may loosen Tier 2.
 SAFE_PATTERNS_REQUIRED_UID = 0
+_LOOSENING_KEYS = ("safe_bash", "safe_tools", "safe_write_dirs")
 MAX_SAFE_PATTERNS_BYTES = 1024 * 1024
 
 # Valid regex flag names accepted in safe-patterns.json "flags" arrays
@@ -45,12 +53,20 @@ _VALID_RE_FLAGS = frozenset(
 
 class SafePatternStore:
     """
-    Loads user-configurable safe patterns from ~/.claude/safe-patterns.json.
+    Loads user-configurable safe patterns.
 
-    An agent can write ~/.claude, so the file loosens Tier 2 (safe_bash,
-    safe_tools, safe_write_dirs) only when it is a regular file owned by root
-    and not writable by group or others. Otherwise only ``sensitive_files``,
-    which can only tighten, is applied, and ``notes`` says why.
+    ``/Library/Application Support/Phlegyas/safe-patterns.json`` loosens Tier 2
+    (safe_bash, safe_tools, safe_write_dirs) only when it is a regular file with
+    one link, owned by root and not writable by group or others, in a directory
+    with the same ownership and mode. Otherwise only ``sensitive_files``, which
+    can only tighten, is applied, and ``notes`` says why.
+
+    The legacy ``~/.claude/safe-patterns.json`` is read for ``sensitive_files``
+    only, even when root-owned: an agent can write ``~/.claude``. When it still
+    has loosening keys, ``notes`` says they no longer apply.
+
+    An explicit ``store_path`` reads only that file unless ``legacy_path`` is
+    also given.
 
     JSON schema (version 1):
     {
@@ -64,37 +80,54 @@ class SafePatternStore:
     }
     """
 
-    def __init__(self, store_path: Path | None = None) -> None:
-        self._path = Path(store_path) if store_path is not None else DEFAULT_SAFE_PATTERNS_PATH
+    def __init__(self, store_path: Path | None = None, legacy_path: Path | None = None) -> None:
+        if store_path is None:
+            self._path = SAFE_PATTERNS_PATH
+            legacy = LEGACY_SAFE_PATTERNS_PATH if legacy_path is None else Path(legacy_path)
+        else:
+            self._path = Path(store_path)
+            legacy = None if legacy_path is None else Path(legacy_path)
         self.bash_patterns: list[tuple[re.Pattern, str]] = []
         self.tool_names: set[str] = set()
         self.write_dirs: list[str] = []
         self.sensitive_files: list[str] = []
         self.notes: tuple[str, ...] = ()
-        self._load()
+        self._load(self._path, legacy=False)
+        if legacy is not None and legacy != self._path:
+            self._load(legacy, legacy=True)
 
-    def _read(self) -> tuple[bytes, bool] | None:
+    @staticmethod
+    def _directory_problem(path: Path) -> str | None:
+        try:
+            return _policy.check_owner_and_mode(
+                path.parent, SAFE_PATTERNS_REQUIRED_UID, "directory"
+            )
+        except OSError as exc:
+            return f"directory {path.parent}: {exc}"
+
+    @staticmethod
+    def _read(path: Path) -> tuple[bytes, bool] | None:
         """(contents, trusted) or None. Trusted means it may loosen Tier 2."""
         flags = os.O_RDONLY | os.O_NONBLOCK
         followed = False
         try:
-            fd = os.open(self._path, flags | os.O_NOFOLLOW)
+            fd = os.open(path, flags | os.O_NOFOLLOW)
         except FileNotFoundError:
             return None
         except OSError as exc:
             if exc.errno != errno.ELOOP:
-                logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
+                logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
                 return None
             # A symlink: readable for tightening only.
             try:
-                fd = os.open(self._path, flags)
+                fd = os.open(path, flags)
             except OSError:
                 return None
             followed = True
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SAFE_PATTERNS_BYTES:
-                logger.warning(f"Ignoring safe-patterns store at {self._path}: not a small file")
+                logger.warning(f"Ignoring safe-patterns store at {path}: not a small file")
                 return None
             trusted = (
                 not followed
@@ -106,12 +139,15 @@ class SafePatternStore:
         finally:
             os.close(fd)
 
-    def _load(self) -> None:
-        """Load and validate the safe-patterns.json file."""
+    def _note(self, note: str) -> None:
+        self.notes = (*self.notes, note)
+
+    def _load(self, path: Path, *, legacy: bool) -> None:
+        """Load and validate one safe-patterns.json file."""
         try:
-            read = self._read()
+            read = self._read(path)
         except OSError as exc:
-            logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
+            logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
             return
         if read is None:
             return
@@ -119,11 +155,11 @@ class SafePatternStore:
         try:
             data = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            logger.warning(f"Could not read safe-patterns store at {self._path}: {exc}")
+            logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
             return
 
         if not isinstance(data, dict) or data.get("version") != 1:
-            logger.warning(f"Invalid safe-patterns schema at {self._path}: expected version 1")
+            logger.warning(f"Invalid safe-patterns schema at {path}: expected version 1")
             return
 
         patterns = data.get("patterns", {})
@@ -132,16 +168,34 @@ class SafePatternStore:
 
         # Sensitive files only tighten, so they apply whoever owns the file.
         for f in patterns.get("sensitive_files", []):
-            if isinstance(f, str):
+            if isinstance(f, str) and f not in self.sensitive_files:
                 self.sensitive_files.append(f)
 
-        if not trusted:
-            self.notes = (
-                f"safe-patterns {self._path} is not root-owned (or is a symlink, or writable "
-                "by group or others); only its sensitive_files apply",
+        loosens = any(patterns.get(k) for k in _LOOSENING_KEYS)
+        if legacy:
+            if loosens:
+                self._note(
+                    f"safe_patterns_legacy: {path} has safe_bash/safe_tools/safe_write_dirs, "
+                    f"which no longer apply; install it root-owned at {SAFE_PATTERNS_PATH}"
+                )
+            return
+
+        problem = (
+            None
+            if trusted
+            else (
+                f"safe_patterns_unprotected: {path} is not root-owned (or is a symlink, a hard "
+                "link, or writable by group or others); only its sensitive_files apply"
             )
-            if any(patterns.get(k) for k in ("safe_bash", "safe_tools", "safe_write_dirs")):
-                logger.warning(self.notes[0])
+        )
+        if problem is None:
+            why = self._directory_problem(path)
+            if why:
+                problem = f"safe_patterns_unprotected: {why}; only its sensitive_files apply"
+        if problem:
+            self._note(problem)
+            if loosens:
+                logger.warning(problem)
             return
 
         # Load bash patterns

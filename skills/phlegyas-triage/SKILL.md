@@ -63,13 +63,13 @@ Tell the user: the tier, the rule (list name and pattern), and what in their cal
 
 **A. The decision is correct; do it differently.** This is the default for Tier 1. Offer a safer equivalent (narrower path, dry run, non-production target), or have the human run it themselves with a `!` line, knowing what it does.
 
-**B. A narrow `~/.claude/safe-patterns.json` entry.** Only for a Tier 3 case in blocking mode or the MCP server, for a command that is read-only or contained. It cannot help with Tier 1 (which runs first), with credential-naming calls, or with Claude Code prompts. User `safe_bash` regexes are searched against the **whole** command string, and compound commands are not split. So anchor both ends and allow no shell metacharacters:
+**B. A narrow `safe-patterns.json` entry** (`/Library/Application Support/Phlegyas/safe-patterns.json`). Only for a Tier 3 case in blocking mode or the MCP server, for a command that is read-only or contained. It cannot help with Tier 1 (which runs first), with credential-naming calls, or with Claude Code prompts. User `safe_bash` regexes are searched against the **whole** command string, and compound commands are not split. So anchor both ends and allow no shell metacharacters:
 
 ```json
 {"regex": "^make (test|lint)$", "category": "build command", "description": "make test and lint only"}
 ```
 
-`^make\s+` would also approve `make x; <anything>`. Check the regex against the payload and against a compound variant before handing it over. The file loosens the guard, so it only counts when root-owned: the agent drafts the entry, and the human installs the file with `sudo install -o root -g wheel -m 644 <draft> ~/.claude/safe-patterns.json`. Format: `safe-patterns.example.json`.
+`^make\s+` would also approve `make x; <anything>`. Check the regex against the payload and against a compound variant before handing it over. The file loosens the guard, so it only counts when root-owned: the agent drafts the entry, and the human installs the file with `sudo install -o root -g wheel -m 644 <draft> "/Library/Application Support/Phlegyas/safe-patterns.json"`. The old `~/.claude/safe-patterns.json` only tightens now (its `sensitive_files`); a `safe_patterns_legacy` note in `guard.jsonl` means it still has loosening keys that no longer apply. Format: `safe-patterns.example.json`.
 
 **C. Pin the script in the trust store.** When the call is a plain invocation of a reviewed script. Use the `phlegyas-trust` skill.
 
