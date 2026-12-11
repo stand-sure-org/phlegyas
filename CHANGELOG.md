@@ -363,6 +363,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.7.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.0
 [0.6.4]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.4
 [0.6.3]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.3
 [0.6.2]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.2
