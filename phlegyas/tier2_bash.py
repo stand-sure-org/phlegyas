@@ -57,6 +57,9 @@ class Match:
     # Code runs (tests, lint, builds, git hooks/config): the project only, never
     # /tmp, which anyone can write.
     project_only: bool = False
+    # grep -r: refuse if a root holds a secret-named file (it reads hidden
+    # and ignored files too).
+    walk_secrets: bool = False
 
 
 def _fs(*names: str) -> frozenset[str]:
@@ -159,6 +162,7 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
     if argv[0] in _GREPS and "-r" in seen:
         match.confined = list(paths)
         match.confine_cwd = not paths
+        match.walk_secrets = True
     if argv[0] == "git":
         # Repo config and hooks (core.fsmonitor, post-checkout) are code.
         match.confine_cwd = match.project_only = True
