@@ -160,3 +160,146 @@ class TestGlobRegexErrors:
         (repo / "]x").mkdir()
         (repo / "]x" / "link").symlink_to(repo / "link_ssh")
         assert det(repo).is_safe("Glob", {"pattern": "[]]x/*"})[0] is False
+
+
+# ---- round 9 (gemini) ------------------------------------------------------
+
+
+class TestRound9GrepFilters:
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"glob": "*.py .en?"},
+            {"glob": "*.py", "include": ".en?"},
+            {"glob": "*.py\t*.env"},
+            {"glob": "src/*.py"},
+            {"glob": "*.py,.env"},
+        ],
+    )
+    def test_filter_shapes_that_could_read_env(self, repo, data):
+        (repo / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S", **data})[0] is False
+
+    @pytest.mark.parametrize("glob", ["*.py *.md", "*.{ts,tsx}", "**/*.py"])
+    def test_simple_filters_ok(self, repo, glob):
+        (repo / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S", "glob": glob})[0] is True
+
+
+class TestRound9Negations:
+    @pytest.mark.parametrize("name", [".rgignore", ".gitignore", ".ignore"])
+    def test_negation_unhides_env(self, repo, name):
+        (repo / name).write_text("!.env\n")
+        (repo / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S"})[0] is False
+
+    def test_negation_in_info_exclude(self, repo):
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        (repo / ".git" / "info" / "exclude").write_text("!.env\n")
+        (repo / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S"})[0] is False
+
+    def test_nested_gitignore_negation(self, repo):
+        (repo / "src" / ".gitignore").write_text("!.env\n")
+        (repo / "src" / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S"})[0] is False
+
+    def test_plain_hidden_env_still_ok(self, repo):
+        (repo / ".gitignore").write_text("*.log\n")
+        (repo / ".env").write_text("S=1\n")
+        assert det(repo).is_safe("Grep", {"pattern": "S"})[0] is True
+
+
+class TestRound9AgyFallback:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat {alias.txt,other}",
+            "cat 'a'lias.txt;",
+            'cat "a"lias.txt && true',
+            "cat {alias,x}.txt;",
+            "cat {x,{alias.txt,y}}",
+        ],
+    )
+    def test_braces_and_quotes(self, repo, command):
+        assert decide(command, repo) == agy_guard.FORCE_ASK
+
+    def test_glob_cap_fails_closed(self, tmp_path, ssh_dir, monkeypatch):
+        from phlegyas import tier2_safe
+
+        many = tmp_path / "many"
+        many.mkdir()
+        for i in range(10):
+            (many / f"f{i}.txt").write_text("x")
+        monkeypatch.setattr(tier2_safe, "_BASH_GLOB_CAP", 3)
+        assert decide("cat *", many) == agy_guard.FORCE_ASK
+
+    def test_small_glob_still_asks(self, tmp_path):
+        d = tmp_path / "few"
+        d.mkdir()
+        (d / "a.txt").write_text("x")
+        assert decide("cat *", d) == agy_guard.ASK
+
+
+@pytest.fixture
+def clean(tmp_path):
+    r = tmp_path / "work" / "clean"
+    (r / "src").mkdir(parents=True)
+    (r / "src" / "a.py").write_text("x\n")
+    return r
+
+
+class TestRound9GlobDotDotAndExtra:
+    def test_dotdot_after_double_star(self, clean, ssh_dir):
+        (clean.parent / "outer_alias.txt").symlink_to(ssh_dir / "id_rsa")
+        assert det(clean).is_safe("Glob", {"pattern": "**/../outer_alias.txt"})[0] is False
+
+    @pytest.mark.parametrize("pattern", ["../*", "src/../*", "*/../x", "**/.."])
+    def test_any_dotdot_refused(self, clean, pattern):
+        assert det(clean).is_safe("Glob", {"pattern": pattern})[0] is False
+
+    def test_clean_double_star_ok(self, clean):
+        assert det(clean).is_safe("Glob", {"pattern": "**/*.py"})[0] is True
+
+    def test_double_star_honours_user_sensitive(self, clean, tmp_path):
+        from phlegyas.tier2_safe import names_secret
+
+        vault = tmp_path / "corp_vault.db"
+        vault.write_text("v")
+        (clean / "sub").mkdir()
+        (clean / "sub" / "v.txt").symlink_to(vault)
+        extra = ["corp_vault.db"]
+        assert names_secret("Glob", {"pattern": "**/v.txt"}, str(clean), extra) is True
+
+
+def test_parent_repo_negation_does_not_reach_nested_repo(tmp_path):
+    """Measured with rg 16: rules stop at the enclosing repository."""
+    outer = tmp_path / "outer"
+    inner = outer / "inner"
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    subprocess.run(["git", "init", "-q", str(inner)], check=True)
+    (outer / ".gitignore").write_text("!.env\n")
+    (inner / ".env").write_text("S=1\n")
+    assert det(inner).is_safe("Grep", {"pattern": "S"})[0] is True
+
+
+def test_parent_negation_in_same_repo_counts(tmp_path):
+    outer = tmp_path / "o2"
+    sub = outer / "sub"
+    sub.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    (outer / ".gitignore").write_text("!.env\n")
+    (sub / ".env").write_text("S=1\n")
+    assert det(outer).is_safe("Grep", {"pattern": "S", "path": str(sub)})[0] is False
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        """tool prom '{__name__=~".*load.*"}' --range 15m""",
+        """python3 -c 'd = {k: v for k, v in x.items()}; print(f"{a}")'""",
+    ],
+)
+def test_agy_unbalanced_braces_in_code_still_ask(repo, command):
+    assert decide(command, repo) == agy_guard.ASK

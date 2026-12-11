@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JetBrains text search reads ignored files, so it walks everything.
   - agy: a command the parser refuses (`cat config;`, `cat alias*`) is still checked, with its working directory checked first, its tokens split on shell punctuation and its globs expanded. `--flag=path` values are checked too.
   - Glob: braces are expanded before anything else, wildcard last components are matched against real entries, and `**` walks the tree for credential directories and symlinks to secrets. Names of plain files in a listing are fine. `[!]]` and invalid classes such as `[z-a]` no longer raise; they go to the judge.
+- **Round-9 review (found by gemini):**
+  - Grep's `glob` is split on whitespace (as Claude Code does), and `glob` and `include` are both read. Only simple filters (`*.ext`, `**/*.ext`, `*.{a,b}`) narrow the check; any other shape counts every file.
+  - A `!` rule in any ignore file that can reach the search turns ripgrep's rules off, and everything is checked. That means `.gitignore`/`.ignore`/`.rgignore` in the tree or above it, `info/exclude`, and the global excludes file. `.gitignore`-style rules count only up to the enclosing repository: measured, a parent repo's rules don't reach a nested one.
+  - Glob: a `..` anywhere in the pattern goes to the judge (`**/..` climbs out), and `**` honours user `sensitive_files`.
+  - agy: unparseable commands are also split with quotes honoured (`'a'lias.txt`). Braces are expanded; unbalanced ones are tried literally and fragment by fragment. A glob with more than 1,000 matches force-asks.
 
 ## [0.6.2] - 2026-12-10
 

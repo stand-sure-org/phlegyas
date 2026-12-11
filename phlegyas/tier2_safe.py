@@ -7,6 +7,7 @@ No AI evaluation needed - these are always approved.
 
 import errno
 import glob as pyglob
+import itertools
 import json
 import logging
 import os
@@ -451,7 +452,7 @@ def _secret_location(path: str) -> bool:
     return any(p.search(lowered) for p in _SECRET_PATH_PATTERNS)
 
 
-def _double_star_hits(cur: str) -> list[str] | None:
+def _double_star_hits(cur: str, extra: list[str] | None = None) -> list[str] | None:
     """What ``**`` below `cur` reaches that matters: credential directories,
     and symlinks that resolve to a secret. Names of plain files don't (Glob
     lists names). None past _WALK_CAP or on an unreadable directory."""
@@ -470,7 +471,7 @@ def _double_star_hits(cur: str) -> list[str] | None:
                     return None
                 try:
                     if entry.is_symlink():
-                        if _token_is_secret(os.path.realpath(entry.path), []):
+                        if _token_is_secret(os.path.realpath(entry.path), extra or []):
                             hits.append(entry.path)
                     elif entry.is_dir(follow_symlinks=False):
                         if _secret_location(entry.path):
@@ -481,7 +482,9 @@ def _double_star_hits(cur: str) -> list[str] | None:
     return hits
 
 
-def _glob_targets(cur: str, parts: list[str], budget: list[int]) -> list[str] | None:
+def _glob_targets(
+    cur: str, parts: list[str], budget: list[int], extra: list[str] | None = None
+) -> list[str] | None:
     """Paths a glob reaches from `cur`, to be checked as written and after
     symlinks: the directories it enters, literal components, and the
     directories and symlinks a wildcard matches (plain files a wildcard
@@ -492,7 +495,7 @@ def _glob_targets(cur: str, parts: list[str], budget: list[int]) -> list[str] | 
         if part in ("", "."):
             continue
         if part == "**":
-            hits = _double_star_hits(cur)
+            hits = _double_star_hits(cur, extra)
             return None if hits is None else out + hits
         try:
             rx = _glob_component_regex(part)
@@ -520,7 +523,7 @@ def _glob_targets(cur: str, parts: list[str], budget: list[int]) -> list[str] | 
                 continue
             if not os.path.isdir(full):
                 continue
-            below = _glob_targets(full, parts[idx + 1 :], budget)
+            below = _glob_targets(full, parts[idx + 1 :], budget, extra)
             if below is None:
                 return None
             out.extend(below)
@@ -528,16 +531,21 @@ def _glob_targets(cur: str, parts: list[str], budget: list[int]) -> list[str] | 
     return out
 
 
-def _glob_reaches(start: str, pattern: str) -> list[str] | None:
-    """Every path any brace alternative of `pattern` reaches from `start`."""
+def _glob_reaches(start: str, pattern: str, extra: list[str] | None = None) -> list[str] | None:
+    """Every path any brace alternative of `pattern` reaches from `start`.
+    None for ``..`` anywhere (``**`` may match zero levels, so ``**/..``
+    climbs out) or anything else that can't be told."""
     alternatives = _expand_braces(pattern)
     if alternatives is None:
         return None
     budget = [_GLOB_MATCH_CAP]
     reached: list[str] = []
     for alt in alternatives:
+        parts = alt.split("/")
+        if ".." in parts:
+            return None
         base = os.sep if alt.startswith("/") else start
-        targets = _glob_targets(base, alt.split("/"), budget)
+        targets = _glob_targets(base, parts, budget, extra)
         if targets is None:
             return None
         reached.extend(targets)
@@ -552,7 +560,7 @@ def _absolute_input(value: str, against: str | None) -> str | None:
 
 
 def _reached_paths(
-    tool_name: str, input_data: dict[str, Any], cwd: str | None
+    tool_name: str, input_data: dict[str, Any], cwd: str | None, extra: list[str] | None = None
 ) -> tuple[list[str], list[str], bool]:
     """(paths reached, roots searched for contents, unknown). `unknown` is
     True when some path can't be placed (relative with no cwd, odd glob)."""
@@ -586,7 +594,7 @@ def _reached_paths(
         if base is None and not os.path.isabs(pattern):
             unknown = True
         else:
-            targets = _glob_reaches(base or os.sep, pattern)
+            targets = _glob_reaches(base or os.sep, pattern, extra)
             if targets is None:
                 unknown = True
             else:
@@ -615,29 +623,52 @@ _BASH_WORD_CAP = 2000
 
 
 # Matches one shell glob may expand to before we stop looking.
-_BASH_GLOB_CAP = 64
+_BASH_GLOB_CAP = 1000
 
 
 def _word_reaches_secret(word: str, at: str | None, extra: list[str] | None) -> bool:
     """`word`, or each ``=``-separated piece of it (``--file=x``,
-    ``-o=go-template-file=x``), names an existing path (or glob matches)
-    that resolves to a secret."""
+    ``-o=go-template-file=x``), after brace expansion, names an existing
+    path (or glob matches) that resolves to a secret. Too many glob matches
+    or an odd brace counts as yes."""
     for piece in word.split("="):
         if not piece or piece.startswith("-") or "\x00" in piece:
             continue
-        full = _absolute_input(piece, at)
-        if full is None:
-            continue
-        try:
-            if any(c in _GLOB_META for c in piece):
-                matches = pyglob.glob(full)[:_BASH_GLOB_CAP]
-            else:
-                matches = [full] if os.path.lexists(full) else []
-        except (OSError, ValueError, re.error):
-            continue
-        if any(_path_names_secret(m, extra) for m in matches):
-            return True
+        alternatives = _expand_braces(piece) if "{" in piece or "}" in piece else [piece]
+        if alternatives is None:
+            # Unbalanced or nested: bash leaves the first literal; try every
+            # fragment too, so `{x,{alias.txt,y}}` still names alias.txt.
+            alternatives = [piece, *(f for f in re.split(r"[{},]", piece) if f)]
+        for alt in alternatives:
+            full = _absolute_input(alt, at)
+            if full is None:
+                continue
+            try:
+                if any(c in "*?[" for c in alt):
+                    matches = list(itertools.islice(pyglob.iglob(full), _BASH_GLOB_CAP + 1))
+                    if len(matches) > _BASH_GLOB_CAP:
+                        return True
+                else:
+                    matches = [full] if os.path.lexists(full) else []
+            except (OSError, ValueError, re.error):
+                continue
+            if any(_path_names_secret(m, extra) for m in matches):
+                return True
     return False
+
+
+def _shell_words(command: str) -> list[str]:
+    """Words of a command the parser refused: quote-aware (``'a'lias``
+    is ``alias``) with operators split off, plus the coarse punctuation
+    split, so neither reading hides a path."""
+    words = [w for w in _TOKEN_SPLIT.split(command or "") if w]
+    try:
+        lex = shlex.shlex(command or "", posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        words.extend(lex)
+    except ValueError:
+        pass
+    return words
 
 
 def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None = None) -> bool:
@@ -654,7 +685,7 @@ def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None =
     parsed = argv.parse(command)
     if parsed is None:
         at = cwd
-        words = [w for w in _TOKEN_SPLIT.split(command or "") if w]
+        words = _shell_words(command)
     else:
         at = argv.effective_cwd(cwd, parsed.cd_targets)
         if at is not None and _path_names_secret(at, extra):
@@ -685,7 +716,7 @@ def names_secret(
         return False
     if tool_name == "Bash":
         return False  # Tier 2 has exact path facts; agy adds bash_reaches_secret
-    reached, roots, unknown = _reached_paths(tool_name, input_data, cwd)
+    reached, roots, unknown = _reached_paths(tool_name, input_data, cwd, extra_substrings)
     if any(_path_names_secret(p, extra_substrings) for p in reached):
         return True
     if unknown:
@@ -693,7 +724,7 @@ def names_secret(
     if tool_name in _CONTENT_SEARCH_TOOLS:
         # Grep follows ripgrep's rules; JetBrains search reads ignored files.
         rg = tool_name == "Grep"
-        flt = search_filter(input_data.get("glob") or input_data.get("include")) if rg else True
+        flt = search_filter(input_data.get("glob"), input_data.get("include")) if rg else True
         return any(
             tree_holds_secret(r, extra_substrings, skip_ignored=rg, name_filter=flt) for r in roots
         )
@@ -745,6 +776,72 @@ def _git_ignores(path: str) -> bool:
 _RG_IGNORE_FILES = frozenset({".rgignore", ".ignore"})
 
 
+_IGNORE_FILE_NAMES = frozenset({".gitignore", ".ignore", ".rgignore"})
+
+
+def _has_negation(path: str) -> bool:
+    """An ignore file with a ``!`` line (which can un-hide or un-ignore a
+    file). Unreadable counts as yes."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(256 * 1024)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return any(line.lstrip().startswith(b"!") for line in data.splitlines())
+
+
+_GLOBAL_EXCLUDES: list[str] | None = None
+
+
+def _global_excludes() -> list[str]:
+    """ripgrep reads the global git excludes file; so do we, once."""
+    global _GLOBAL_EXCLUDES
+    if _GLOBAL_EXCLUDES is None:
+        paths = [os.path.expanduser("~/.config/git/ignore")]
+        try:
+            done = subprocess.run(
+                ["git", "config", "--global", "--get", "core.excludesFile"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=2,
+                check=False,
+            )
+            value = done.stdout.decode("utf-8", "replace").strip()
+            if value:
+                paths.append(os.path.expanduser(value))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        _GLOBAL_EXCLUDES = paths
+    return _GLOBAL_EXCLUDES
+
+
+def _negation_outside(top: str) -> bool:
+    """A ``!`` rule that applies to `top` from outside it. ripgrep reads
+    ``.ignore``/``.rgignore`` in every ancestor, but ``.gitignore``,
+    ``info/exclude`` and the global excludes only inside a git repository,
+    and stops at its root (measured: a parent repo's rules don't reach a
+    nested one)."""
+    path = top
+    in_repo = True
+    while True:
+        if any(_has_negation(os.path.join(path, n)) for n in _RG_IGNORE_FILES):
+            return True
+        if in_repo and _has_negation(os.path.join(path, ".gitignore")):
+            return True
+        if in_repo and os.path.lexists(os.path.join(path, ".git")):
+            if _has_negation(os.path.join(path, ".git", "info", "exclude")):
+                return True
+            if any(_has_negation(p) for p in _global_excludes()):
+                return True
+            in_repo = False
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+
+
 def _rg_ignore_file_above(top: str) -> bool:
     path = top
     while True:
@@ -756,30 +853,37 @@ def _rg_ignore_file_above(top: str) -> bool:
         path = parent
 
 
-def search_filter(glob: object) -> re.Pattern | bool | None:
-    """How a content search's file filter (Grep ``glob``/``include``) limits
-    what it reads. None: no filter, ripgrep's ignore rules apply. A regex:
-    only files whose name matches are read, ignore rules don't apply (any
-    ``-g`` overrides them). True: can't tell, every file counts."""
-    if glob is None or glob == "":
-        return None
-    if not isinstance(glob, str) or glob.startswith("!"):
-        return True
-    while glob.startswith("**/"):
-        glob = glob[3:]
-    if "/" in glob:
-        return True
-    alternatives = _expand_braces(glob)
-    if alternatives is None:
-        return True
-    pieces = []
-    for alt in alternatives:
-        try:
-            rx = _glob_component_regex(alt)
-        except ValueError:
+# The filter shapes we read: ``*.ext``, ``*.{a,b}``, optionally after
+# ``**/``. Anything else (paths, negations, dot-names, classes) counts every
+# file: ripgrep's glob rules are not modelled beyond this.
+_EXT = r"[A-Za-z0-9_+-]+"
+_SIMPLE_FILTER = re.compile(rf"(?:\*\*/)*\*\.(?:{_EXT}|\{{{_EXT}(?:,{_EXT})*\}})")
+
+
+def search_filter(*globs: object) -> re.Pattern | bool | None:
+    """How a content search's file filters (Grep ``glob`` and ``include``,
+    each split on whitespace as Claude Code does) limit what it reads.
+    None: no filter, ripgrep's ignore rules apply. A regex: only files whose
+    name matches are read, and ignore rules don't apply (any ``-g`` overrides
+    them). True: a shape we don't read, so every file counts."""
+    tokens: list[str] = []
+    for glob in globs:
+        if glob is None or glob == "":
+            continue
+        if not isinstance(glob, str):
             return True
-        pieces.append(rx.pattern if rx is not None else re.escape(_unescape(alt)))
-    return re.compile("|".join(f"(?:{p})" for p in pieces), re.IGNORECASE | re.DOTALL)
+        tokens.extend(glob.split())
+    if not tokens:
+        return None
+    pieces: list[str] = []
+    for token in tokens:
+        if not _SIMPLE_FILTER.fullmatch(token):
+            return True
+        alternatives = _expand_braces(token.rsplit("/", 1)[-1])
+        if alternatives is None:
+            return True
+        pieces.extend(re.escape(alt[1:]) for alt in alternatives)
+    return re.compile(".*(?:" + "|".join(pieces) + ")", re.IGNORECASE | re.DOTALL)
 
 
 def tree_holds_secret(
@@ -807,6 +911,8 @@ def tree_holds_secret(
         return _token_is_secret(top, extra)
     pattern = name_filter if isinstance(name_filter, re.Pattern) else None
     rg_rules = skip_ignored and name_filter is None
+    if rg_rules and _negation_outside(top):
+        rg_rules = False  # a `!` rule may un-hide anything: read it all
     ignore_file_seen = rg_rules and _rg_ignore_file_above(top)
     skipped: list[str] = []
     seen = 0
@@ -822,6 +928,8 @@ def tree_holds_secret(
                 seen += 1
                 if seen > _WALK_CAP:
                     return True
+                if rg_rules and entry.name in _IGNORE_FILE_NAMES and _has_negation(entry.path):
+                    return tree_holds_secret(root, extra, False, name_filter)
                 if rg_rules and entry.name in _RG_IGNORE_FILES:
                     ignore_file_seen = True
                 if rg_rules and entry.name.startswith("."):
