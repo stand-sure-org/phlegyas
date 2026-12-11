@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `kubectl -o go-template-file=` (and `jsonpath-file=`, `template-file=`) read any file, and `kubectl get -f` read one; `-f` is now `--follow` on `logs` only.
   - `mkdir`/`touch` are Tier 2 only where Write is (project or `/tmp`, no dot-directories, after symlinks), so `cd .git && touch hooks/x` and links to `.git` go to the judge. `pytest --cov-report` is terminal-only.
   - `git pull origin` refuses `refs/heads/main`, `HEAD` and the like; `gh --jq` gets the same `env`/`$ENV` refusal as `jq`.
+- **Round-5 review (found by gemini):**
+  - `ruff`/`black`/`eslint`/`prettier` checked only the part of a path before `::` (pytest syntax), so `ruff check --fix a::b.py` through a symlink edited or printed files outside the project. Only `pytest` splits on `::` now.
+  - `git fetch origin +feat:main` force-moved local `main`. `fetch` takes remote and branch names only; `git pull origin MAIN` is refused like `main`.
+  - `icalBuddy editConfig`/`editConfigCLI` (which create a config file and open an editor) go to the judge.
+  - `git add` operands are path-checked and confined to the project (PR #43 review).
 - **Bash reads through a symlink or in a secret directory were auto-approved.** `cat alias.txt` (a link to `~/.ssh/config`) and `cd link && cat config` are now checked after following symlinks, and no Tier 2 Bash runs in a directory that names a secret. Found in review by agy.
 - **An empty `.git` made a project.** Tier 2 approves `touch` and `mkdir`, so `touch /Volumes/Repos/.git` followed by `cd /Volumes/Repos` made every repository below it one project, and `~/services`, `~/go/bin` or `/var/tmp` could be made projects the same way. A project now needs a real repository: a `.git` directory whose `HEAD` is a ref or a commit hash, or a `.git` file starting `gitdir: `. Tier 2 no longer approves `touch` or `mkdir` of a `.git` path. Found in review by agy.
 - **The worktree exception was too wide.** `~/.claude/worktrees/<name>` (no repository before `.claude`), a worktree path under a folder that isn't a repository, and a worktree named `LaunchAgents` all counted as projects. A worktree now counts only below a real repository, and its name gets the launchd check. Found in review by agy.

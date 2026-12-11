@@ -261,3 +261,8 @@ status` in two `/var/folders` release temp dirs, which are not projects).
   the project, instead of relying on git's work-tree rule.
 - §3 table corrected to the as-built specs: `tail -f/-F`, no `jq --arg`, and
   `diff` without `-r`/`-N`.
+- Round 5 (gemini): `path::test` splitting is pytest-only (ruff, black,
+  eslint and prettier open `a::b` as a file, so it is checked whole);
+  `git fetch` takes remote/branch names only (no `+` or `:` refspecs);
+  `_NOT_MAIN` ignores case; `icalBuddy editConfig*` goes to the judge, and an
+  `any_args` spec now runs its check.
