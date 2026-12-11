@@ -138,6 +138,9 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
         spec = spec.subcommands[rest[0]]
         rest = rest[1:]
     if spec.any_args:
+        # Every word is literal; the check (if any) sees them all as positionals.
+        if spec.check and not spec.check(set(), list(rest)):
+            return None
         return Match(spec.category, [], [])
     matched = _match_args(spec, rest)
     if matched is None:
@@ -162,8 +165,12 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
         if len(argv) > 1 and argv[1] in ("diff", "show", "log"):
             match.confined = list(pos)
             match.confine_existing_only = True
+        elif len(argv) > 1 and argv[1] == "add":
+            # Paths are checked here, not left to git's work-tree rule.
+            match.confined = list(pos)
     if spec.category in _PROJECT_CODE:
-        match.confined = [p.split("::", 1)[0] for p in pos]
+        # `path::test` is pytest syntax; other tools open `a::b` as a file.
+        match.confined = [p.split("::", 1)[0] if argv[0] == "pytest" else p for p in pos]
         match.confine_cwd = match.project_only = True
     return match
 
@@ -178,8 +185,9 @@ _JQ_ENV = re.compile(
     r"(?<![\w$])(?:env|import|include)(?!\w)|\$ENV(?!\w)|\$__prog_args|input_filename"
 )
 _VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_REF_NAME = re.compile(r"[\w][\w./-]*")
 # A feature branch: never main/master (in any ref spelling) or HEAD.
-_NOT_MAIN = re.compile(r"(?!refs/)(?![\w./-]*(?:^|/)(?:main|master|HEAD)$)[\w./-]+")
+_NOT_MAIN = re.compile(r"(?!refs/)(?![\w./-]*(?:^|/)(?:main|master|HEAD)$)[\w./-]+", re.IGNORECASE)
 _BRANCH_PREFIXES = re.compile(r"(?:feature|feat|fix)/[\w./-]+")
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
 _HEADER = re.compile(r"[^@\n\r][^\n\r]*")
@@ -199,6 +207,11 @@ def _printenv_check(seen: set[str], pos: list[str]) -> bool:
     from phlegyas.tier2_safe import _secret_var_name  # noqa: PLC0415 (cycle)
 
     return all(_VAR_NAME.fullmatch(p) and not _secret_var_name(p) for p in pos)
+
+
+def _icalbuddy_check(seen: set[str], pos: list[str]) -> bool:
+    # editConfig/editConfigCLI create a config file and open an editor.
+    return not any(p.casefold().startswith("editconfig") for p in pos)
 
 
 def _pull_check(seen: set[str], pos: list[str]) -> bool:
@@ -313,11 +326,12 @@ _GIT = Spec(
             flags=_fs("-a", "-v", "-vv", "-r", "--list", "--show-current", "--all"),
             max_pos=0,
         ),
-        "add": Spec("safe git operation", flags=_fs("-A", "-u", "--all")),
+        "add": Spec("safe git operation", flags=_fs("-A", "-u", "--all"), paths_from=0),
         "fetch": Spec(
             "safe git operation",
             flags=_fs("-q", "--quiet", "--prune", "--all", "--tags"),
-            check=_no_dash_positional,
+            # Remote and branch names only: a refspec (`+a:main`) moves local refs.
+            check=lambda seen, pos: all(_REF_NAME.fullmatch(p) for p in pos),
         ),
         "checkout": Spec(
             "safe git operation",
@@ -601,7 +615,7 @@ HEADS: dict[str, Spec] = {
     ),
     # Maintainer decision 2026-12-11: Reminders and Calendar CLIs are safe.
     # icalBuddy only reads; remindctl edits reminders but writes no files.
-    "icalBuddy": Spec(any_args=True),
+    "icalBuddy": Spec(any_args=True, check=_icalbuddy_check),
     "remindctl": Spec("reminders", any_args=True),
     "whereis": Spec(min_pos=1, check=_no_dash_positional),
     "id": Spec(flags=_fs(*(f"-{c}" for c in "ugGnrpP")), max_pos=1, check=_no_dash_positional),

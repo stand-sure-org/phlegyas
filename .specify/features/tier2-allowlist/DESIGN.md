@@ -89,7 +89,7 @@ log holds about one day, so rare heads are under-counted.
 | Head | Allowed shape | Notes |
 |------|---------------|-------|
 | `grep` `egrep` `fgrep` (449) | flags `-n -r -R -l -L -c -i -v -E -F -w -x -o -h -H -s -q -I`; valued `-A -B -C -m` (digits), `-e PAT`, `--include= --exclude= --exclude-dir=`, `--color=never` | First positional is the pattern unless `-e` is given; the rest are paths (§4). No `-f`. |
-| `head` `tail` (411) | `-N`, `-n N`, `-c N`, `-q` | Paths (§4). No `-f`/`-F`. |
+| `head` `tail` (411) | `-N`, `-n N`, `-c N`, `-q`; `tail` also `-f`/`-F` | Paths (§4). |
 | `sed` (283) | exactly `-n`, then one script matching `^\d+(,(\d+\|\$))?p$`, then ≥1 path | Same as today, but on argv. |
 | `cat` (99) | `-n` | Paths (§4). |
 | `cut` (29) | valued `-c -f -b` (list), `-d` (one char), `-s` | Paths. |
@@ -112,7 +112,7 @@ log holds about one day, so rare heads are under-counted.
 | … `commit` | **dropped** | Commits go through the agent-git wrapper (Tier 2.5). |
 | `gh` (85) | `pr\|issue\|run\|repo` × `list\|view\|status\|checks\|diff`; valued `--json --jq -q --state --limit -L --repo -R --head --base --author --label --search --interval`, `--watch --fail-fast --log --log-failed` | No `--web`. |
 | `gh api` (18) | one endpoint positional; `--jq -q --paginate -i --include` | **No `-f -F --field --raw-field --input -X --method`.** gh switches to POST when fields are present. |
-| `jq` | `-r -c -e -s -S -n -M`, valued `--arg NAME VAL`; filter, then paths | Filter must not contain the `env` builtin or `$ENV`. This is the one deny check, on a data language, documented. No `--rawfile`/`--slurpfile`. |
+| `jq` | `-r -c -e -s -S -n -M`; filter, then paths (no `--arg`, §9) | Filter must not contain the `env` builtin or `$ENV`. This is the one deny check, on a data language, documented. No `--rawfile`/`--slurpfile`. |
 | `curl` | the existing allow-list parser, unchanged | Already allow-only. |
 | `say` | valued `-v VOICE`, `-r RATE`; text | No `-o`/`-f`. |
 | `vt` | `vt title TEXT…` only | `vt CMD` runs CMD. |
@@ -120,7 +120,7 @@ log holds about one day, so rare heads are under-counted.
 | `tree` | `-a -d -f --noreport`, valued `-L N`, `-I PAT` | No `-o`. |
 | `file` | `-b -I -L --mime` | No `-C`, `-m`. |
 | `kubectl` | `get describe logs top explain version cluster-info api-resources api-versions`, `config current-context\|get-contexts\|view`; valued `-n -o -l -c --context --tail --since`, `-A --all-namespaces --previous` | No `--kubeconfig`, `-f`, `--raw`. Secrets stay Tier 2 (k8s Secrets are not treated as sensitive). |
-| info heads | `pwd hostname whoami uptime sw_vers true false :` (no args); `uname -a/-m/-r/-s`; `date [+FMT]`; `which type basename dirname realpath readlink(-f) stat(-L) wc du(-s -h -d N -k) df(-h -k) ps lsof pgrep md5 shasum sha256sum diff(-u -r -q -N) test [ sleep printenv NAME…` (names that are not secret) | Each one still gets a flag list. |
+| info heads | `pwd hostname whoami uptime sw_vers true false :` (no args); `uname -a/-m/-r/-s`; `date [+FMT]`; `which type basename dirname realpath readlink(-f) stat(-L) wc du(-s -h -d N -k) df(-h -k) ps lsof pgrep md5 shasum sha256sum diff(-u -q --brief, two paths) test [ sleep printenv NAME…` (names that are not secret) | Each one still gets a flag list. |
 | version heads | `python3/node/ruby/java --version`, `dotnet --version/--info/--list-sdks/--list-runtimes`, `xcodebuild -version`, `pip list/show/freeze`, `npm list/ls/outdated`, `brew list/info/search/outdated` | |
 | `export` | `NAME=value` words only; no flags | |
 | `open` | one http(s) URL | Same as today. |
@@ -254,3 +254,15 @@ All seven findings fixed test-first (`tests/test_tier2_round4.py`). Rules added:
 
 Replay: 113 of 116 0.6.2 approvals kept (losses: `git stash drop`, and `git
 status` in two `/var/folders` release temp dirs, which are not projects).
+
+## 11. PR #43 review nits (2026-12-11)
+
+- `git add` operands are path-checked (secret names, symlinks) and confined to
+  the project, instead of relying on git's work-tree rule.
+- §3 table corrected to the as-built specs: `tail -f/-F`, no `jq --arg`, and
+  `diff` without `-r`/`-N`.
+- Round 5 (gemini): `path::test` splitting is pytest-only (ruff, black,
+  eslint and prettier open `a::b` as a file, so it is checked whole);
+  `git fetch` takes remote/branch names only (no `+` or `:` refspecs);
+  `_NOT_MAIN` ignores case; `icalBuddy editConfig*` goes to the judge, and an
+  `any_args` spec now runs its check.
