@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-11
+### Security
+
+- **A malformed `~/.claude/safe-patterns.json` could drop the root-owned `sensitive_files`.** A non-list value (for example `"sensitive_files": null`) made the store raise. The agy hook then dropped every user `sensitive_files` entry, the MCP server failed to start, and the guard skipped Tier 2. Each key must now be a list, and each file loads independently. Found in review by agy.
+- **A blank `sensitive_files` entry matched every path** and turned off Tier 2 for Write and Edit. Blank entries are skipped.
+- The store opens its directory without following symlinks, checks it, and opens the file relative to it. It also rechecks the size after reading.
 
 ### Upgrading
 

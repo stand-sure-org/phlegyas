@@ -7,6 +7,7 @@ Tests SafePatternStore loading/validation and SafeOperationDetector merging beha
 import json
 import os
 import re
+import stat
 
 import pytest
 
@@ -466,7 +467,7 @@ class TestStoreLocation:
     def test_directory_owned_by_someone_else_only_tightens(self, locations, monkeypatch):
         store_dir, _ = locations
         _write(store_dir / "safe-patterns.json")
-        real_lstat = os.lstat
+        real_fstat = os.fstat
 
         class _St:
             def __init__(self, st):
@@ -477,11 +478,11 @@ class TestStoreLocation:
                     return os.getuid() + 1
                 return getattr(self._st, name)
 
-        def fake_lstat(path, *a, **kw):
-            st = real_lstat(path, *a, **kw)
-            return _St(st) if os.fspath(path) == os.fspath(store_dir) else st
+        def fake_fstat(fd):
+            st = real_fstat(fd)
+            return _St(st) if stat.S_ISDIR(st.st_mode) else st
 
-        monkeypatch.setattr(os, "lstat", fake_lstat)
+        monkeypatch.setattr(os, "fstat", fake_fstat)
         store = SafePatternStore()
         assert store.bash_patterns == []
         assert store.sensitive_files == ["prod.yaml"]
@@ -584,3 +585,104 @@ class TestGuardLogsStoreNotes:
         log = home / "Library/Logs/phlegyas/guard.jsonl"
         (rec,) = [json.loads(line) for line in log.read_text().splitlines()]
         assert "notes" not in rec
+
+
+# ---------------------------------------------------------------------------
+# Malformed stores never raise and never drop the other file's rules
+# (gemini review of #52)
+# ---------------------------------------------------------------------------
+
+ROOT_SENSITIVE = {"version": 1, "patterns": {"sensitive_files": ["corp_vault.db"]}}
+
+
+class TestMalformedStores:
+    @pytest.mark.parametrize("bad", [None, 123, True, {"a": 1}])
+    @pytest.mark.parametrize(
+        "key", ["sensitive_files", "safe_bash", "safe_tools", "safe_write_dirs"]
+    )
+    def test_non_list_legacy_value_keeps_root_rules(self, locations, key, bad):
+        store_dir, legacy = locations
+        _write(store_dir / "safe-patterns.json", ROOT_SENSITIVE)
+        _write(legacy, {"version": 1, "patterns": {key: bad}})
+        store = SafePatternStore()
+        assert store.sensitive_files == ["corp_vault.db"]
+
+    @pytest.mark.parametrize(
+        "key", ["sensitive_files", "safe_bash", "safe_tools", "safe_write_dirs"]
+    )
+    def test_non_list_value_in_root_store_does_not_raise(self, locations, key):
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json", {"version": 1, "patterns": {key: None}})
+        SafePatternStore()
+
+    def test_string_value_is_not_iterated_by_character(self, locations):
+        _, legacy = locations
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": "abc"}})
+        assert SafePatternStore().sensitive_files == []
+
+    @pytest.mark.parametrize("empty", ["", "   "])
+    def test_blank_sensitive_entry_is_skipped(self, locations, empty):
+        _, legacy = locations
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": [empty, "a.yaml"]}})
+        store = SafePatternStore()
+        assert store.sensitive_files == ["a.yaml"]
+        detector = SafeOperationDetector(user_store=store, project_root="/tmp")
+        assert detector.is_safe("Write", {"file_path": "/tmp/app.py"})[0]
+
+    def test_unexpected_error_in_one_file_keeps_the_other(self, locations, monkeypatch):
+        store_dir, legacy = locations
+        _write(store_dir / "safe-patterns.json", ROOT_SENSITIVE)
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": ["a.yaml"]}})
+        real = SafePatternStore._read
+
+        def boom(path):
+            if path == legacy:
+                raise RuntimeError("boom")
+            return real(path)
+
+        monkeypatch.setattr(SafePatternStore, "_read", staticmethod(boom))
+        store = SafePatternStore()
+        assert store.sensitive_files == ["corp_vault.db"]
+        assert any("safe_patterns_invalid" in n for n in store.notes)
+
+    def test_agy_keeps_root_sensitive_files_with_poisoned_legacy(self, locations, tmp_path):
+        from phlegyas import agy_guard
+
+        store_dir, legacy = locations
+        _write(store_dir / "safe-patterns.json", ROOT_SENSITIVE)
+        _write(legacy, {"version": 1, "patterns": {"sensitive_files": None}})
+        assert agy_guard._names_secret(
+            "read_file", {"file_path": str(tmp_path / "corp_vault.db")}, str(tmp_path)
+        )
+
+    def test_file_grown_past_limit_after_fstat_is_ignored(self, locations, monkeypatch):
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json", ROOT_SENSITIVE)
+        monkeypatch.setattr(tier2_safe, "MAX_SAFE_PATTERNS_BYTES", 10)
+        real_fstat = os.fstat
+
+        class _Small:
+            def __init__(self, st):
+                self._st = st
+
+            def __getattr__(self, name):
+                return 1 if name == "st_size" else getattr(self._st, name)
+
+        monkeypatch.setattr(os, "fstat", lambda fd: _Small(real_fstat(fd)))
+        assert SafePatternStore().sensitive_files == []
+
+    def test_store_opened_relative_to_checked_directory(self, locations, monkeypatch):
+        """The directory checked is the one the file is opened in (no rename window)."""
+        store_dir, _ = locations
+        _write(store_dir / "safe-patterns.json")
+        seen = []
+        real_open = os.open
+
+        def spy(path, flags, *a, **kw):
+            seen.append(kw.get("dir_fd"))
+            return real_open(path, flags, *a, **kw)
+
+        monkeypatch.setattr(os, "open", spy)
+        store = SafePatternStore(legacy_path=store_dir / "missing.json")
+        assert [c for _, c in store.bash_patterns] == ["build"]
+        assert any(fd is not None for fd in seen)

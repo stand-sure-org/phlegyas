@@ -224,7 +224,7 @@ def test_user_owned_store_only_tightens(tmp_path, monkeypatch):
     assert store.tool_names == set()
     assert store.write_dirs == []
     assert store.sensitive_files == ["prod.yaml"]
-    assert any("not root-owned" in n for n in store.notes)
+    assert any("safe_patterns_unprotected" in n and "owner uid" in n for n in store.notes)
 
 
 def test_owned_store_loads_everything(tmp_path, monkeypatch):
