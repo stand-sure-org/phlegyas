@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **0.6.3 could not be installed root-owned.** `install-runtime.sh` smoke-tests a release as `nobody` from `/`, and the guard's `--self-test` used `git status` as its known-safe sample. Since 0.6.3 git is Tier 2 only inside a project, so the self-test failed and the install stopped, leaving the previous release in place. The sample is now `pwd`, which is safe in any directory.
+- `release-runtime.sh` now runs both self-tests from `/` with `HOME=/var/empty` and an empty environment, as the root install does, so a build catches this instead of the install.
+
 ## [0.6.3] - 2026-12-11
 
 ### Upgrading

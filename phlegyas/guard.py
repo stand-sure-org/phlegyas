@@ -38,7 +38,9 @@ PROCEED = 0
 BLOCK = 2
 
 _SELF_TEST_DANGEROUS = ("Bash", {"command": "rm -rf /"})
-_SELF_TEST_SAFE = ("Bash", {"command": "git status"})
+# Safe in any cwd: install-runtime.sh runs it as `nobody` from `/`, outside any
+# project, where git (repo config and hooks are code) is not Tier 2.
+_SELF_TEST_SAFE = ("Bash", {"command": "pwd"})
 
 
 class Verdict(NamedTuple):

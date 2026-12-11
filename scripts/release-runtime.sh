@@ -90,11 +90,14 @@ root = os.path.realpath(sys.argv[1])
 base = os.path.realpath(sys.base_prefix)
 assert base.startswith(root + os.sep), (base, root)' "$DEST" \
         || die "smoke: the interpreter is not inside the release"
-    "$py" -I -m phlegyas.guard --self-test || die "smoke: --self-test failed"
+    # As install-runtime.sh runs it as `nobody`: from `/`, HOME=/var/empty, no env.
+    (cd / && env -i HOME=/var/empty PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false \
+        "$py" -I -m phlegyas.guard --self-test) || die "smoke: --self-test failed"
     # Older refs (rollbacks) predate the agy adapter; only test it when present.
     if "$py" -I -c 'import importlib.util, sys
 sys.exit(0 if importlib.util.find_spec("phlegyas.agy_guard") else 1)'; then
-        "$py" -I -m phlegyas.agy_guard --self-test || die "smoke: agy --self-test failed"
+        (cd / && env -i HOME=/var/empty PATH=/usr/bin:/bin PHLEGYAS_NOTIFY_MACOS=false \
+            "$py" -I -m phlegyas.agy_guard --self-test) || die "smoke: agy --self-test failed"
     fi
     rc=0
     printf '%s' '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
