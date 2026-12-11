@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 from phlegyas import argv, tier2_bash
-from phlegyas import policy as _policy
 
 logger = logging.getLogger(__name__)
 
@@ -92,66 +91,97 @@ class SafePatternStore:
         self.write_dirs: list[str] = []
         self.sensitive_files: list[str] = []
         self.notes: tuple[str, ...] = ()
-        self._load(self._path, legacy=False)
-        if legacy is not None and legacy != self._path:
-            self._load(legacy, legacy=True)
+        for path, legacy_file in ((self._path, False), (legacy, True)):
+            if path is None or (legacy_file and path == self._path):
+                continue
+            # One broken file must never cost the other file's rules.
+            try:
+                self._load(path, legacy=legacy_file)
+            except Exception as exc:  # noqa: BLE001
+                self._note(f"safe_patterns_invalid: {path}: {type(exc).__name__}")
+                logger.warning(f"Ignoring safe-patterns store at {path}: {exc}")
 
     @staticmethod
-    def _directory_problem(path: Path) -> str | None:
-        try:
-            return _policy.check_owner_and_mode(
-                path.parent, SAFE_PATTERNS_REQUIRED_UID, "directory"
-            )
-        except OSError as exc:
-            return f"directory {path.parent}: {exc}"
+    def _directory_problem(st: os.stat_result, directory: Path) -> str | None:
+        if st.st_uid != SAFE_PATTERNS_REQUIRED_UID:
+            return f"directory {directory} owner uid {st.st_uid} != {SAFE_PATTERNS_REQUIRED_UID}"
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return f"directory {directory} is group- or world-writable"
+        return None
 
     @staticmethod
-    def _read(path: Path) -> tuple[bytes, bool] | None:
-        """(contents, trusted) or None. Trusted means it may loosen Tier 2."""
+    def _read(path: Path) -> tuple[bytes, str | None] | None:
+        """(contents, problem) or None if absent. A problem means tighten only.
+
+        The directory is opened first (never through a symlink), checked, and the
+        file is opened relative to it, so the directory checked is the one read.
+        """
         flags = os.O_RDONLY | os.O_NONBLOCK
-        followed = False
+        dir_fd = None
+        problem: str | None = None
         try:
-            fd = os.open(path, flags | os.O_NOFOLLOW)
+            dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except FileNotFoundError:
             return None
         except OSError as exc:
-            if exc.errno != errno.ELOOP:
-                logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
-                return None
-            # A symlink: readable for tightening only.
+            problem = f"directory {path.parent}: {exc.strerror or exc}"
+        try:
+            if dir_fd is not None:
+                problem = SafePatternStore._directory_problem(os.fstat(dir_fd), path.parent)
+            opener = {"dir_fd": dir_fd} if dir_fd is not None else {}
+            name = path.name if dir_fd is not None else path
             try:
-                fd = os.open(path, flags)
-            except OSError:
+                fd = os.open(name, flags | os.O_NOFOLLOW, **opener)
+            except FileNotFoundError:
                 return None
-            followed = True
+            except OSError as exc:
+                if exc.errno != errno.ELOOP:
+                    logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
+                    return None
+                # A symlink: readable for tightening only.
+                try:
+                    fd = os.open(name, flags, **opener)
+                except OSError:
+                    return None
+                problem = f"{path} is a symlink"
+        finally:
+            if dir_fd is not None:
+                os.close(dir_fd)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SAFE_PATTERNS_BYTES:
                 logger.warning(f"Ignoring safe-patterns store at {path}: not a small file")
                 return None
-            trusted = (
-                not followed
-                and st.st_nlink == 1  # not a hard link to an old copy
-                and st.st_uid == SAFE_PATTERNS_REQUIRED_UID
-                and not st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-            )
-            return os.read(fd, MAX_SAFE_PATTERNS_BYTES + 1), trusted
+            if problem is None:
+                if st.st_nlink != 1:  # a hard link to an old copy
+                    problem = f"{path} is a hard link"
+                elif st.st_uid != SAFE_PATTERNS_REQUIRED_UID:
+                    problem = f"{path} owner uid {st.st_uid} != {SAFE_PATTERNS_REQUIRED_UID}"
+                elif st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                    problem = f"{path} is group- or world-writable"
+            raw = os.read(fd, MAX_SAFE_PATTERNS_BYTES + 1)
+            if len(raw) > MAX_SAFE_PATTERNS_BYTES:
+                logger.warning(f"Ignoring safe-patterns store at {path}: grew past the limit")
+                return None
+            return raw, problem
         finally:
             os.close(fd)
 
     def _note(self, note: str) -> None:
         self.notes = (*self.notes, note)
 
+    @staticmethod
+    def _list(patterns: dict, key: str) -> list:
+        """The key's value if it is a list; anything else counts as empty."""
+        value = patterns.get(key, [])
+        return value if isinstance(value, list) else []
+
     def _load(self, path: Path, *, legacy: bool) -> None:
         """Load and validate one safe-patterns.json file."""
-        try:
-            read = self._read(path)
-        except OSError as exc:
-            logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
-            return
+        read = self._read(path)
         if read is None:
             return
-        raw, trusted = read
+        raw, problem = read
         try:
             data = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -167,11 +197,12 @@ class SafePatternStore:
             return
 
         # Sensitive files only tighten, so they apply whoever owns the file.
-        for f in patterns.get("sensitive_files", []):
-            if isinstance(f, str) and f not in self.sensitive_files:
+        # A blank entry would match every path, so it is skipped.
+        for f in self._list(patterns, "sensitive_files"):
+            if isinstance(f, str) and f.strip() and f not in self.sensitive_files:
                 self.sensitive_files.append(f)
 
-        loosens = any(patterns.get(k) for k in _LOOSENING_KEYS)
+        loosens = any(self._list(patterns, k) for k in _LOOSENING_KEYS)
         if legacy:
             if loosens:
                 self._note(
@@ -180,31 +211,20 @@ class SafePatternStore:
                 )
             return
 
-        problem = (
-            None
-            if trusted
-            else (
-                f"safe_patterns_unprotected: {path} is not root-owned (or is a symlink, a hard "
-                "link, or writable by group or others); only its sensitive_files apply"
-            )
-        )
-        if problem is None:
-            why = self._directory_problem(path)
-            if why:
-                problem = f"safe_patterns_unprotected: {why}; only its sensitive_files apply"
         if problem:
-            self._note(problem)
+            note = f"safe_patterns_unprotected: {problem}; only its sensitive_files apply"
+            self._note(note)
             if loosens:
-                logger.warning(problem)
+                logger.warning(note)
             return
 
         # Load bash patterns
-        for entry in patterns.get("safe_bash", []):
-            if not isinstance(entry, dict) or "regex" not in entry:
+        for entry in self._list(patterns, "safe_bash"):
+            if not isinstance(entry, dict) or not isinstance(entry.get("regex"), str):
                 continue
             try:
                 flags = 0
-                for flag_name in entry.get("flags", []):
+                for flag_name in self._list(entry, "flags"):
                     if flag_name not in _VALID_RE_FLAGS:
                         logger.warning(
                             f"Skipping unrecognized regex flag in safe-patterns: {flag_name!r}"
@@ -213,20 +233,22 @@ class SafePatternStore:
                     flags |= getattr(re, flag_name)
                 compiled = re.compile(entry["regex"], flags)
                 category = entry.get("category", "user-defined")
-                self.bash_patterns.append((compiled, category))
+                self.bash_patterns.append(
+                    (compiled, category if isinstance(category, str) else "user-defined")
+                )
             except (re.error, TypeError) as exc:
                 logger.warning(
                     f"Skipping invalid regex in safe-patterns: {entry['regex']!r}: {exc}"
                 )
 
         # Load tool names
-        for tool in patterns.get("safe_tools", []):
-            if isinstance(tool, str):
+        for tool in self._list(patterns, "safe_tools"):
+            if isinstance(tool, str) and tool:
                 self.tool_names.add(tool)
 
         # Load write dirs
-        for d in patterns.get("safe_write_dirs", []):
-            if isinstance(d, str):
+        for d in self._list(patterns, "safe_write_dirs"):
+            if isinstance(d, str) and d.strip():
                 self.write_dirs.append(d)
 
 

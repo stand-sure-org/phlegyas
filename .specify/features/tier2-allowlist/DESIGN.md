@@ -319,5 +319,21 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 - **Upgrade cost:** a root-owned `~/.claude` copy installed per the 0.5/0.6 Upgrading notes stops loosening. The human re-installs it at the new path, so this is a minor version bump.
 - **Self-tests:** the root install smoke-tests as `nobody` with `HOME=/var/empty`, and from now on it loads the `/Library` file.
   - The Claude guard's self-test builds `SafeOperationDetector()` without a user store, so it is unaffected.
-  - The agy self-test reads only `sensitive_files`, which can only tighten. In theory an entry matching `ls` could turn its `ask` sample into `force_ask` and fail the install. Residual risk: accepted, documented here.
+  - The agy self-test reads only `sensitive_files`, which can only tighten. In theory an entry matching `ls` could turn its `ask` sample into `force_ask` and fail the install. Residual risk: accepted, documented here. `install-agy-hook.sh` also runs the agy self-test as the real user with the real `HOME`, so a `~/.claude` entry can fail it in the same way.
 - **Tests:** `conftest.py` points both paths into the per-test tmp dir, so no test reads the installed or home-folder file.
+
+### 17.1 Gemini review of #52 (2026-12-11)
+
+1. **High: a malformed legacy file wiped out the root rules.** `sensitive_files: null` in `~/.claude/safe-patterns.json` raised `TypeError` from `SafePatternStore()`. As a result:
+   - `agy_guard` fell back to `extra = []`, dropping the root-owned `/Library` `sensitive_files` (`force_ask` -> `ask`);
+   - `approver_mcp` crashed on startup;
+   - the guard skipped Tier 2 for every call.
+
+   Fixes:
+   - Every key must be a list; anything else counts as empty, and a string is no longer iterated character by character.
+   - Each file is loaded under its own `try`, so a failure costs only that file and leaves a `safe_patterns_invalid` note.
+2. **Low-medium: a blank `sensitive_files` entry (`""`) matched every path** and disabled Tier 2 Write/Edit. Blank entries are now skipped, and so are blank `safe_tools` and `safe_write_dirs` entries.
+3. **Hardening:**
+   - `_read` opens the directory with `O_DIRECTORY | O_NOFOLLOW`, checks it with `fstat`, and opens the file relative to it (`dir_fd`). The directory checked is therefore the one read, with no rename window.
+   - The size is rechecked after `read`, in case the file grew after `fstat`.
+
