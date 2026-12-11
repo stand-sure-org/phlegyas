@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-11
+
+### Upgrading
+
+- **Install this instead of 0.6.3**, which fails the root-owned install (below). Build and install it as usual (`deploy/README.md`): `scripts/release-runtime.sh 0.6.4`, then `install-runtime.sh`. The launcher, installer and agy hook are unchanged since 0.6.2, so the root-owned `libexec` needs no reinstall. Behaviour is the same as 0.6.3.
+
 ### Fixed
 
 - **0.6.3 could not be installed root-owned.** `install-runtime.sh` smoke-tests a release as `nobody` from `/`, and the guard's `--self-test` used `git status` as its known-safe sample. Since 0.6.3 git is Tier 2 only inside a project, so the self-test failed and the install stopped, leaving the previous release in place. The sample is now `pwd`, which is safe in any directory.
@@ -337,6 +343,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.6.4]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.4
 [0.6.3]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.3
 [0.6.2]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.2
 [0.6.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.1
