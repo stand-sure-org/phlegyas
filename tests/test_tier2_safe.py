@@ -99,8 +99,11 @@ class TestSafeOperationDetector:
         assert is_safe is True
         assert "read-only tool" in category
 
-    def test_should_approve_jetbrains_search_in_files(self, detector):
-        """Should auto-approve JetBrains search_in_files tool."""
+    def test_should_approve_jetbrains_search_in_files(self, tmp_path):
+        """Should auto-approve JetBrains search_in_files over a tree with no
+        secret (it reads ignored files too, so the tree must be clean)."""
+        (tmp_path / "a.py").write_text("# TODO\n")
+        detector = SafeOperationDetector(project_root=str(tmp_path))
         is_safe, category = detector.is_safe(
             "mcp__jetbrains__search_in_files_by_text", {"searchText": "TODO"}
         )
