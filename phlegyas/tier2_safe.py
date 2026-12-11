@@ -632,20 +632,26 @@ def _word_reaches_secret(word: str, at: str | None, extra: list[str] | None) -> 
     path (or glob matches) that resolves to a secret. Too many glob matches
     or an odd brace counts as yes."""
     for piece in word.split("="):
+        if piece[:1] == "-" and piece[1:2] != "-" and len(piece) > 2:
+            piece = piece[2:]  # attached short-option value: -falias.txt
         if not piece or piece.startswith("-") or "\x00" in piece:
             continue
         alternatives = _expand_braces(piece) if "{" in piece or "}" in piece else [piece]
         if alternatives is None:
-            # Unbalanced or nested: bash leaves the first literal; try every
-            # fragment too, so `{x,{alias.txt,y}}` still names alias.txt.
-            alternatives = [piece, *(f for f in re.split(r"[{},]", piece) if f)]
+            # Whitespace means the word was quoted, and bash expands no
+            # braces in quotes (inline code: nested dicts, f-strings).
+            if piece.count("{") == piece.count("}") and not any(c.isspace() for c in piece):
+                return True  # balanced but nested: bash expands it; we don't
+            # Unbalanced (a fragment of code or PromQL): bash leaves it literal.
+            alternatives = [piece]
         for alt in alternatives:
             full = _absolute_input(alt, at)
             if full is None:
                 continue
             try:
                 if any(c in "*?[" for c in alt):
-                    matches = list(itertools.islice(pyglob.iglob(full), _BASH_GLOB_CAP + 1))
+                    found = pyglob.iglob(full, recursive=True)
+                    matches = list(itertools.islice(found, _BASH_GLOB_CAP + 1))
                     if len(matches) > _BASH_GLOB_CAP:
                         return True
                 else:
@@ -686,6 +692,16 @@ def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None =
     if parsed is None:
         at = cwd
         words = _shell_words(command)
+        # `cd x; cat y`: y may be below any directory a `cd` names.
+        for i, word in enumerate(words[:-1]):
+            if word == "cd":
+                target = _absolute_input(words[i + 1], cwd)
+                if target is not None and _path_names_secret(target, extra):
+                    return True
+                if target is not None and any(
+                    _word_reaches_secret(w, target, extra) for w in words[:_BASH_WORD_CAP]
+                ):
+                    return True
     else:
         at = argv.effective_cwd(cwd, parsed.cd_targets)
         if at is not None and _path_names_secret(at, extra):
@@ -725,6 +741,8 @@ def names_secret(
         # Grep follows ripgrep's rules; JetBrains search reads ignored files.
         rg = tool_name == "Grep"
         flt = search_filter(input_data.get("glob"), input_data.get("include")) if rg else True
+        if input_data.get("type"):
+            flt = True  # rg file types can name dotfiles (`-t sh` matches .env)
         return any(
             tree_holds_secret(r, extra_substrings, skip_ignored=rg, name_filter=flt) for r in roots
         )
@@ -784,12 +802,46 @@ def _has_negation(path: str) -> bool:
     file). Unreadable counts as yes."""
     try:
         with open(path, "rb") as f:
-            data = f.read(256 * 1024)
-    except FileNotFoundError:
+            data = f.read(256 * 1024 + 1)
+    except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError:
         return True
+    if len(data) > 256 * 1024:
+        return True
     return any(line.lstrip().startswith(b"!") for line in data.splitlines())
+
+
+def _info_excludes(git: str) -> list[str] | None:
+    """The ``info/exclude`` files for a ``.git`` entry: the directory's own,
+    or for a ``.git`` file (worktree, submodule) its ``gitdir:`` and that
+    gitdir's ``commondir``. None if a ``.git`` file can't be read."""
+    if os.path.isdir(git) and not os.path.islink(git):
+        return [os.path.join(git, "info", "exclude")]
+    try:
+        with open(git, "rb") as f:
+            line = f.read(4096).decode("utf-8", "replace").splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    if not line.startswith("gitdir: "):
+        return None
+    gitdir = os.path.join(os.path.dirname(git), line[len("gitdir: ") :].strip())
+    out = [os.path.join(gitdir, "info", "exclude")]
+    try:
+        with open(os.path.join(gitdir, "commondir"), "rb") as f:
+            common = f.read(4096).decode("utf-8", "replace").strip()
+        out.append(os.path.join(gitdir, common, "info", "exclude"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    return out
+
+
+def _git_negation(git: str) -> bool:
+    """A ``!`` rule in the info/exclude a ``.git`` entry points to."""
+    excludes = _info_excludes(git)
+    return excludes is None or any(_has_negation(p) for p in excludes)
 
 
 _GLOBAL_EXCLUDES: list[str] | None = None
@@ -831,7 +883,7 @@ def _negation_outside(top: str) -> bool:
         if in_repo and _has_negation(os.path.join(path, ".gitignore")):
             return True
         if in_repo and os.path.lexists(os.path.join(path, ".git")):
-            if _has_negation(os.path.join(path, ".git", "info", "exclude")):
+            if _git_negation(os.path.join(path, ".git")):
                 return True
             if any(_has_negation(p) for p in _global_excludes()):
                 return True
@@ -929,6 +981,8 @@ def tree_holds_secret(
                 if seen > _WALK_CAP:
                     return True
                 if rg_rules and entry.name in _IGNORE_FILE_NAMES and _has_negation(entry.path):
+                    return tree_holds_secret(root, extra, False, name_filter)
+                if rg_rules and entry.name == ".git" and _git_negation(entry.path):
                     return tree_holds_secret(root, extra, False, name_filter)
                 if rg_rules and entry.name in _RG_IGNORE_FILES:
                     ignore_file_seen = True
