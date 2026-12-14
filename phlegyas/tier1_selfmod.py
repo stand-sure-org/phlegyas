@@ -133,7 +133,7 @@ _HEREDOC_RE = re.compile(r"""(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w-]*)\2""")
 _MARK = "__phlegyas_heredoc_"
 _PUNCT = ";&|()<>\n"
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.DOTALL)
-_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*|[0-9@*])\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*])")
 
 
 class _Unparseable(Exception):
@@ -469,7 +469,7 @@ class _Walker:
         if head == "xargs":
             rest = _strip_xargs(args)
             if rest:
-                self.command_with_unknown_targets(rest)
+                self.command_with_unknown_targets(rest, depth)
             return
         if head == "find":
             self.find(args, depth)
@@ -480,6 +480,42 @@ class _Walker:
             self.interpreter(head, args, heredoc, depth)
             return
         self.writes(head, args)
+
+    def walk_shell_code(self, code: str, argv: list[str], depth: int) -> None:
+        """`sh -c CODE $0 $1 ...`: walk CODE with its positional parameters bound.
+
+        After `shift` or `set --` a parameter may hold any later value, so `$N` is
+        then a loop over argv[N:]; otherwise it is exactly argv[N].
+        """
+        names = [str(n) for n in range(10)] + ["@", "*"]
+        saved_vars = {n: self.vars[n] for n in names if n in self.vars}
+        saved_loops = {n: self.loops[n] for n in names if n in self.loops}
+        values = [self.expand(a) for a in argv]
+        moves = bool(re.search(r"(?<![\w-])(?:shift|set\s+--)(?![\w-])", code))
+        for n in names:
+            self.vars.pop(n, None)
+            self.loops.pop(n, None)
+
+        def bind(name: str, items: list[str]) -> None:
+            if items:
+                self.vars[name] = next((v for v in items if self.protected(v)), items[0])
+                self.loops[name] = items
+
+        for n, value in enumerate(values[:10]):
+            if moves:
+                bind(str(n), values[max(n, 1) :] if n else values[:1])
+            else:
+                self.vars[str(n)] = value
+        bind("@", values[1:])
+        bind("*", values[1:])
+        try:
+            self.walk_safely(code, depth + 1)
+        finally:
+            for n in names:
+                self.vars.pop(n, None)
+                self.loops.pop(n, None)
+            self.vars.update(saved_vars)
+            self.loops.update(saved_loops)
 
     def change_dir(self, target: str) -> None:
         if target == "-":
@@ -502,11 +538,22 @@ class _Walker:
                 self.deny(f"{head} writes {self.expand(target)}")
                 return
 
-    def command_with_unknown_targets(self, words: list[str]) -> None:
+    def command_with_unknown_targets(self, words: list[str], depth: int) -> None:
         words = _strip_prefixes(words)
         if not words:
             return
         head = os.path.basename(words[0])
+        if head in _SHELLS:
+            code, _script, _module, rest, _info = _interpreter_args(head, words[1:])
+            if code is not None:
+                # xargs appends stdin's words after `sh -c CODE [$0 ...]`.
+                unknown = (
+                    os.path.join(HOME, ".claude", "hooks", "<xargs input>")
+                    if self.protected("", stdin_unknown=True)
+                    else "/dev/null/<xargs input>"
+                )
+                self.walk_shell_code(code, rest + [unknown] * 10, depth)
+                return
         if head in _AGENTS:
             flag = _bypass_flag(head, words[1:])
             if flag:
@@ -549,6 +596,14 @@ class _Walker:
         code, script, module, rest, info = _interpreter_args(head, args)
         if info:
             return  # --version / --help
+        # $0 $1 ...: after -c CODE they are the words that follow; for a script, the
+        # script then its arguments; for stdin (`bash -s A B`), the shell then the words.
+        if code is not None:
+            argv = rest
+        elif script is not None:
+            argv = [script] + rest
+        else:
+            argv = [head] + rest
         if code is None and script is None and not module:
             code = heredoc  # stdin: heredoc body, or a pipe we can't see (None)
         if script is not None and self.protected(script):
@@ -556,7 +611,7 @@ class _Walker:
         if script is not None and code is None:
             code = self.files.get(self.expand(script))  # written earlier in this command
         if code is not None and head in _SHELLS:
-            self.walk_safely(code, depth + 1)
+            self.walk_shell_code(code, argv, depth)
             if self.found:
                 return
         if code is not None and head not in _SHELLS:
@@ -610,6 +665,8 @@ def _strip_prefixes(words: list[str], chdirs: list[str] | None = None) -> list[s
             while words and words[0].startswith("-"):
                 if words[0] in ("--directory", "--cd", "-C") and len(words) > 1:
                     chdirs.append(words[1])
+                elif words[0].startswith(("--directory=", "--cd=")):
+                    chdirs.append(words[0].split("=", 1)[1])
                 words = words[2:] if words[0] in _RUNNER_VALUE_OPTS else words[1:]
             continue
         if head in ("npx", "bunx", "pnpx"):
@@ -701,13 +758,19 @@ def _interpreter_args(
             m = re.match(r"^-([a-zA-Z]*)c(.*)$", a)
             if m and not a.startswith("--"):
                 return (m.group(2) or (rest.pop(0) if rest else "")), None, False, rest, False
+            if re.match(r"^-[a-zA-Z]*s[a-zA-Z]*$", a):
+                return None, None, False, rest, False  # -s: code on stdin, words are $1...
         elif family == "python":
             if a.startswith("-c"):
                 return (a[2:] or (rest.pop(0) if rest else "")), None, False, rest, False
             if a.startswith("-m"):
                 return None, None, True, rest, False
         else:
-            if a in ("-e", "-E", "--eval", "-p", "--print") or re.match(r"^-[a-zA-DF-Z]*e$", a):
+            if (
+                a in ("-e", "-E", "--eval", "-p", "--print")
+                or re.match(r"^-[a-zA-DF-Z]*e$", a)
+                or (family == "perl" and re.match(r"^-\w*[eE]$", a))
+            ):
                 return (rest.pop(0) if rest else ""), None, False, rest, False
             if a.startswith("--eval="):
                 return a[7:], None, False, rest, False
@@ -790,8 +853,18 @@ _VALUE_OPTS = {
 }
 
 
+# `sed -ne EXPR`, `perl -pe CODE`: a bundle ending in the expression flag takes the next
+# word. Not with `i`: `sed -ie`/`perl -pie` give -i the suffix `e`.
+_BUNDLED_VALUE = {
+    "sed": r"^-[a-hj-zA-Z]+[ef]$",
+    "perl": r"^-[a-hj-zA-Z]+[eE]$",
+    "ruby": r"^-[a-hj-zA-Z]+e$",
+}
+
+
 def _operands(args: list[str], head: str = "") -> list[str]:
     value_opts = _VALUE_OPTS.get(head, set())
+    bundled = _BUNDLED_VALUE.get(head)
     out = []
     end = False
     skip = False
@@ -804,7 +877,7 @@ def _operands(args: list[str], head: str = "") -> list[str]:
         if a == "--" and not end:
             end = True
             continue
-        if not end and a in value_opts:
+        if not end and (a in value_opts or (bundled and re.match(bundled, a))):
             skip = True
             continue
         if not end and a.startswith("-") and a != "-":
@@ -825,8 +898,6 @@ def _write_targets(head: str, args: list[str]) -> list[str]:
             args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-t", "--target-directory")
         ] + [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
         return directory + _operands([a for a in args if a not in directory], "mv")
-    if False:
-        return _operands(args)  # a move changes its sources too
     if head in ("sort", "gsort"):
         out = []
         for i, a in enumerate(args):
@@ -849,11 +920,11 @@ def _write_targets(head: str, args: list[str]) -> list[str]:
         return ops[-1:]
     if head in ("sed", "gsed") and any(re.match(r"^-\w*i|^--in-place", a) for a in args):
         ops = _operands(args, "sed")
-        scripted = any(re.match(r"^-\w*[ef]$|^--(?:expression|file)", a) for a in args)
+        scripted = any(re.match(r"^-[a-hj-zA-Z]*[ef]$|^--(?:expression|file)", a) for a in args)
         return ops if scripted else ops[1:]
     if head in ("perl", "ruby") and any(re.match(r"^-\w*i", a) for a in args):
         ops = _operands(args, head)
-        scripted = any(re.match(r"^-\w*e$", a) for a in args)
+        scripted = any(re.match(r"^-[a-hj-zA-Z]*[eE]$", a) for a in args)
         return ops if scripted else ops[1:]
     if head == "curl":
         out = []

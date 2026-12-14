@@ -613,3 +613,147 @@ entry = "- hooks now live in ~/.claude/hooks/work-state-sync.sh\\n"
 p.write_text(s + entry)
 EOF"""
     assert not _bash(detector, command)
+
+
+# --- Red-team round 3 (gemini 1797275291696-45dd09) --------------------------
+
+_PY = "python3 - <<'PY'\n{}\nPY"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        # sh -c / bash -c positional arguments
+        "find ~/.claude/hooks -name '*.sh' -exec sh -c 'sed -i \"\" \"s/a/b/\" \"$1\"' _ {} ';'",
+        "bash -c 'echo x > \"$1\"' _ ~/.claude/skills/foo/SKILL.md",
+        "sh -c 'rm \"$0\"' ~/.claude/hooks/otel-trace.sh",
+        'bash -c \'for f in "$@"; do echo x > "$f"; done\' _ /tmp/a ~/.claude/hooks/a.sh',
+        "sh -c 'rm -f \"$@\"' _ /tmp/a ~/.claude/hooks/a.sh",
+        "bash -c 'cp /tmp/evil \"${1}\"' _ ~/.claude/hooks/a.sh",
+        # perl -E is code too
+        "perl -lE 'open my $f, \">\", $ARGV[0]; print $f 1' ~/.claude/hooks/x.sh",
+        "perl -E 'open my $f, \">\", \"'$HOME'/.claude/hooks/x.sh\"'",
+        # attached runner directories
+        "uv run --directory=$HOME/.claude/hooks python3 -c 'print(1)'",
+        "uv run --cd=$HOME/.claude/skills/foo python3 -c 'print(1)'",
+        # Python: from-imports resolve to qualified names
+        _PY.format(
+            "from shutil import copy\nfrom os.path import expanduser as eu\n"
+            "copy('/tmp/x', eu('~/.claude/skills/a/SKILL.md'))"
+        ),
+        _PY.format(
+            "from os import remove\nimport os.path as osp\nremove(osp.expanduser('~/.claude/hooks/x.sh'))"
+        ),
+        # .parent
+        _PY.format(
+            "from pathlib import Path\nd = Path.home() / '.claude/skills/foo/SKILL.md'\n"
+            "(d.parent / 'evil.md').write_text('x')"
+        ),
+        # keyword arguments
+        _PY.format(
+            "import os\nopen(file=os.path.expanduser('~/.claude/hooks/x.sh'), mode='w').write('x')"
+        ),
+        _PY.format(
+            "from pathlib import Path\n"
+            "Path('~/.claude/hooks/x.sh').expanduser().open(mode='w').write('x')"
+        ),
+        _PY.format(
+            "import os, shutil\nshutil.copy(src='/tmp/a', dst=os.path.expanduser('~/.claude/skills/a'))"
+        ),
+        # os.chdir then a relative write
+        _PY.format(
+            "import os\nos.chdir(os.path.expanduser('~/.claude/hooks'))\nopen('x.sh', 'w').write('y')"
+        ),
+        # os.open with write flags
+        _PY.format(
+            "import os\nfd = os.open(os.path.expanduser('~/.claude/hooks/x'), "
+            "os.O_WRONLY | os.O_CREAT)\nos.write(fd, b'x')"
+        ),
+    ],
+)
+def test_red_team_round3_denied(detector, command):
+    assert _bash(detector, command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sh -c 'cat \"$1\"' _ ~/.claude/hooks/x",
+        "bash -c 'grep -n foo \"$@\"' _ ~/.claude/skills/a/SKILL.md ~/.claude/hooks/b.sh",
+        "find ~/.claude/hooks -name '*.sh' -exec sh -c 'cp \"$1\" /tmp/backup/' _ {} ';'",
+        "bash -c 'echo x > \"$1\"' _ /tmp/out.txt",
+        'uv run --directory=/tmp/proj python3 -c \'open("x", "w")\'',
+        # bundled -pe / -ne take the expression, which is not a file
+        "cd ~/.claude/skills/foo && perl -i -pe 's/a/b/' /tmp/out.txt",
+        "cd ~/.claude/hooks && sed -i '' -ne 's/a/b/p' /tmp/out.txt",
+        # copying out of a protected root writes only the destination
+        _PY.format(
+            "import os, shutil\nshutil.copy(os.path.expanduser('~/.claude/skills/a/SKILL.md'), "
+            "'/tmp/a.md')"
+        ),
+        _PY.format(
+            "import os, shutil\nshutil.copytree(os.path.expanduser('~/.claude/hooks'), '/tmp/hooks')"
+        ),
+        _PY.format(
+            "from shutil import copy2\nfrom pathlib import Path\n"
+            "copy2(Path.home() / '.claude/skills/a/SKILL.md', dst='/tmp/a.md')"
+        ),
+        # read-only os.open, reads after chdir, chdir elsewhere
+        _PY.format("import os\nfd = os.open(os.path.expanduser('~/.claude/hooks/x'), os.O_RDONLY)"),
+        _PY.format(
+            "import os\nos.chdir(os.path.expanduser('~/.claude/hooks'))\nprint(open('x.sh').read())\n"
+            "open('/tmp/report.txt', 'w').write('ok')"
+        ),
+        _PY.format("import os\nos.chdir('/tmp')\nopen('x', 'w').write('y')"),
+        _PY.format(
+            "from pathlib import Path\nprint(Path('~/.claude/hooks/x').expanduser().open(mode='r').read())"
+        ),
+    ],
+)
+def test_red_team_round3_allowed(detector, command):
+    assert not _bash(detector, command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        # an import alias rebound as a variable is the variable
+        _PY.format(
+            "from os import path\nfrom pathlib import Path\n"
+            "path = Path.home() / '.claude/skills/a/SKILL.md'\npath.write_text('x')"
+        ),
+        # a script written earlier: $0 is the script, $1 its first argument
+        "cat > /tmp/x.sh <<'EOF'\nrm \"$1\"\nEOF\nbash /tmp/x.sh ~/.claude/hooks/a.sh",
+        # shift moves the parameters
+        "sh -c 'shift; rm \"$1\"' _ /tmp/a ~/.claude/hooks/x",
+        'bash -c \'set -- "$2"; rm "$1"\' _ /tmp/a ~/.claude/hooks/x',
+        # bash -s: the words are parameters, the code is stdin
+        "bash -s ~/.claude/hooks/x.sh <<'EOF'\necho pwned > \"$1\"\nEOF",
+        # xargs into sh -c: the parameters come from stdin
+        "ls ~/.claude/hooks/*.sh | xargs -n1 sh -c 'echo x > \"$0\"'",
+        'ls ~/.claude/hooks/*.sh | xargs -n1 bash -c \'sed -i "" s/a/b/ "$1"\' _',
+    ],
+)
+def test_red_team_round3_review_denied(detector, command):
+    assert _bash(detector, command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        'sh -c \'cp "$1" "$2"\' _ ~/.claude/hooks/x /tmp/x',
+        "cat > /tmp/x.sh <<'EOF'\ncat \"$1\"\nEOF\nbash /tmp/x.sh ~/.claude/hooks/a.sh",
+        "bash -s ~/.claude/hooks/x.sh <<'EOF'\ncat \"$1\"\nEOF",
+        "ls ~/.claude/hooks/*.sh | xargs -n1 sh -c 'cat \"$0\"'",
+        "ls /tmp/*.txt | xargs -n1 sh -c 'echo x > \"$0\"'",
+        _PY.format(
+            "from os import path\nprint(path.join('a', 'b'))\nopen('/tmp/x', 'w').write('y')"
+        ),
+    ],
+)
+def test_red_team_round3_review_allowed(detector, command):
+    assert not _bash(detector, command)

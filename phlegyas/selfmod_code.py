@@ -68,6 +68,9 @@ _OS_WRITES = frozenset(
         "spawnv",
     }
 )
+# shutil calls that write only their destination (the second argument, or dst=).
+_SHUTIL_COPIES = frozenset({"copy", "copy2", "copyfile", "copytree", "copymode", "copystat"})
+_OS_OPEN_WRITE_RE = re.compile(r"O_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|EXCL)")
 _SUBPROCESS = frozenset(
     {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
 )
@@ -113,9 +116,28 @@ class _PyEval:
     def __init__(self, tree: ast.AST) -> None:
         self.tree = tree
         self.env: dict[str, str] = {}
+        self.aliases: dict[str, str] = {}  # `from os.path import join as j`: j -> os.path.join
+        self.cwds: list[str] = []  # every os.chdir target, in any order
+
+    def qual(self, node: ast.AST) -> str:
+        """Dotted name with an imported alias replaced by what it names."""
+        name = _dotted(node)
+        first, dot, rest = name.partition(".")
+        if first in self.aliases and first not in self.env:  # rebound as a variable
+            return self.aliases[first] + dot + rest
+        return name
 
     def writes_protected(self) -> bool:
         nodes = list(ast.walk(self.tree))
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.asname:
+                        self.aliases[a.asname] = a.name
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for a in node.names:
+                    if a.name != "*":
+                        self.aliases[a.asname or a.name] = f"{node.module}.{a.name}"
         for _ in range(3):  # assignments in any order settle in a few passes
             for node in nodes:
                 self._bind(node)
@@ -135,6 +157,10 @@ class _PyEval:
             self._assign(node.target, self._iter_value(node.iter))
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             self._assign(node.optional_vars, self.value(node.context_expr))
+        elif isinstance(node, ast.Call) and self.qual(node.func) == "os.chdir":
+            target = self.value(_arg(node, 0, "path"))
+            if target and target not in self.cwds:
+                self.cwds.append(target)
 
     def _assign(self, target: ast.AST, value: str | None) -> None:
         if isinstance(target, ast.Name) and value is not None:
@@ -152,7 +178,7 @@ class _PyEval:
             if isinstance(func, ast.Attribute) and func.attr in ("glob", "rglob", "iterdir"):
                 base = self.value(func.value)
                 return f"{base}/{_UNKNOWN}" if base else None
-            name = _dotted(func)
+            name = self.qual(func)
             if name in ("os.listdir", "os.scandir", "listdir", "scandir", "sorted"):
                 return _UNKNOWN  # names, joined later with the root
             if name in ("glob.glob", "glob.iglob", "glob") and node.args:
@@ -194,16 +220,19 @@ class _PyEval:
                 return left + right
             return None
         if isinstance(node, ast.Subscript):
-            if _dotted(node.value) == "os.environ" and self.value(node.slice) == "HOME":
+            if self.qual(node.value) == "os.environ" and self.value(node.slice) == "HOME":
                 return HOME
             return None
         if isinstance(node, ast.Call):
             return self._call_value(node)
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            base = self.value(node.value)
+            return os.path.dirname(base.rstrip("/")) or base if base else None
         return None
 
     def _call_value(self, node: ast.Call) -> str | None:
         func = node.func
-        name = _dotted(func)
+        name = self.qual(func)
         args = [self.value(a) for a in node.args]
         if name in ("Path.home", "pathlib.Path.home"):
             return HOME
@@ -238,48 +267,60 @@ class _PyEval:
                 return base
         return None
 
-    def _call_writes_protected(self, node: ast.Call) -> bool:
+    def _call_writes_protected(self, node: ast.Call) -> bool:  # noqa: C901 - one case per API
         func = node.func
-        name = _dotted(func)
+        name = self.qual(func)
         args = node.args
-        if name in ("open", "io.open", "codecs.open") and args:
-            mode = self.value(args[1]) if len(args) > 1 else None
-            for kw in node.keywords:
-                if kw.arg == "mode":
-                    mode = self.value(kw.value)
+        if name in ("open", "io.open", "codecs.open", "builtins.open"):
+            mode = self.value(_arg(node, 1, "mode"))
             if mode and re.search(r"[wax+]", mode):
-                return self._protected(args[0])
+                return self._protected(_arg(node, 0, "file"), relative=True)
             return False
-        if isinstance(func, ast.Attribute):
-            if func.attr in _PATH_WRITE_METHODS and not _dotted(func.value).startswith(
-                ("os", "shutil")
-            ):
+        if name == "os.open":
+            flags = _arg(node, 1, "flags")
+            text = ast.unparse(flags) if flags is not None else ""
+            if "O_RDONLY" in text and not _OS_OPEN_WRITE_RE.search(text):
+                return False
+            return self._protected(_arg(node, 0, "path"), relative=True)
+        if isinstance(func, ast.Attribute) and not name.startswith(("os.", "shutil.", "io.")):
+            if func.attr in _PATH_WRITE_METHODS:
                 if func.attr == "replace":  # str.replace too: only a protected receiver counts
-                    return self._protected(func.value)
-                if self._protected(func.value):
+                    return self._protected(func.value, relative=True)
+                if self._protected(func.value, relative=True):
                     return True
                 # Only these take a path argument; write_text's argument is content.
                 path_args = func.attr in ("rename", "symlink_to", "hardlink_to")
-                return path_args and any(self._protected(a) for a in args)
-            if func.attr == "open" and args and not name.startswith(("os.", "io.")):
-                mode = self.value(args[0])
+                return path_args and any(self._protected(a, relative=True) for a in _all_args(node))
+            if func.attr == "open":
+                mode = self.value(_arg(node, 0, "mode"))
                 if mode and re.search(r"[wax+]", mode):
-                    return self._protected(func.value)
+                    return self._protected(func.value, relative=True)
+                return False
         head, _, attr = name.rpartition(".")
+        if head == "shutil" and attr in _SHUTIL_COPIES:
+            return self._protected(_arg(node, 1, "dst"), relative=True)
         if head == "shutil" or (head == "os" and attr in _OS_WRITES):
-            return any(self._protected(a) for a in args)
+            if attr in ("system", "popen") or attr.startswith(("exec", "spawn")):
+                return any(self._protected(a) for a in _all_args(node))
+            return any(self._protected(a, relative=True) for a in _all_args(node))
         if head == "subprocess" and attr in _SUBPROCESS:
             return any(self._protected(a) for a in args)
         return False
 
-    def _protected(self, node: ast.AST) -> bool:
+    def _protected(self, node: ast.AST | None, relative: bool = False) -> bool:
+        """``relative``: a file path, so a relative one resolves against any os.chdir."""
+        if node is None:
+            return False
         if isinstance(node, ast.List | ast.Tuple):
-            return any(self._protected(e) for e in node.elts)
+            return any(self._protected(e, relative) for e in node.elts)
         value = self.value(node)
         if value is None:
             return False
         if is_protected_path(value):
             return True
+        if relative and not value.startswith(("/", "~")):
+            if any(is_protected_path(os.path.join(c, value)) for c in self.cwds):
+                return True
         # a shell string passed to subprocess/os.system
         return bool(
             re.search(
@@ -288,6 +329,20 @@ class _PyEval:
                 re.IGNORECASE,
             )
         )
+
+
+def _arg(node: ast.Call, index: int, keyword: str) -> ast.AST | None:
+    """A call's argument by position, else by keyword."""
+    if len(node.args) > index and not isinstance(node.args[index], ast.Starred):
+        return node.args[index]
+    for kw in node.keywords:
+        if kw.arg == keyword:
+            return kw.value
+    return None
+
+
+def _all_args(node: ast.Call) -> list[ast.AST]:
+    return list(node.args) + [kw.value for kw in node.keywords if kw.arg]
 
 
 def _dotted(node: ast.AST) -> str:
@@ -314,7 +369,7 @@ _SEGMENT_RE = re.compile(
     r"""['"]\.claude['"].{0,40}['"](?:skills|hooks)['"]|['"]\.agents['"].{0,40}['"]skills['"]"""
 )
 _WRITE_CALL_RE = re.compile(
-    r"\b(?:open\s*\(|writeFileSync|appendFileSync|writeFile|appendFile|rmSync|unlinkSync|"
+    r"\b(?:open\s*\(|open\s+(?:my\s+)?[$\w]+\s*,|writeFileSync|appendFileSync|writeFile|appendFile|rmSync|unlinkSync|"
     r"renameSync|copyFileSync|mkdirSync|symlinkSync|chmodSync|write_text|write_bytes|"
     r"File\.write|File\.open|FileUtils\.|IO\.write|unlink\s*\(|rename\s*\(|"
     r"system\s*\(|exec(?:Sync)?\s*\(|spawn(?:Sync)?\s*\(|subprocess)"
