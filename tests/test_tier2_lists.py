@@ -32,7 +32,7 @@ SAFE_LISTS = [
     "cd src && git status && grep -n x y.py",
     "ls -la && cat README.md | head -5",
     "git log --oneline | head -3 && git status --short",
-    "source .venv/bin/activate && pytest -q && ruff check phlegyas/",
+    "source .venv/bin/activate && git status && pytest -q",
     "git status 2>&1 && ls 2>/dev/null",
     # `;` without any cd/source prefix: every part runs, every part is safe.
     "git status; ls",
@@ -141,3 +141,71 @@ def test_secret_reach_sees_every_part_of_a_list(secret_tree):
     project, _ = secret_tree
     assert bash_reaches_secret("git status && cat alias.txt", str(project))
     assert not bash_reaches_secret("git status && cat plain.txt", str(project))
+
+
+# Gemini review of #59, finding 2: every part is checked before the first runs,
+# so only parts that change nothing on disk may come before another part.
+TREE_CHANGING_FIRST = [
+    "git pull origin feat/x && cat README.md",
+    "git pull --ff-only origin feat/x; grep -rn x .",
+    "git checkout -b feat/x && ls",
+    "git add -A && git status",
+    "touch x.txt && cat x.txt",
+    "mkdir -p d && ls d",
+    "sort -o out.txt in.txt && cat out.txt",
+    "tree -o out.txt && cat out.txt",
+    "pytest -q && cat x.txt",
+    "ruff check --fix phlegyas/ && git diff",
+    "openclaw update && ls",
+    "git status && touch x.txt && cat x.txt",
+]
+
+TREE_CHANGING_LAST = [
+    "git status && git pull origin feat/x",
+    "git fetch -q origin && git status",
+    "git status; touch x.txt",
+    "ls && pytest -q",
+    "git log --oneline -1 && git stash list && git checkout -b feat/x",
+]
+
+
+@pytest.mark.parametrize("command", TREE_CHANGING_FIRST)
+def test_a_part_that_changes_files_may_not_precede_another(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+@pytest.mark.parametrize("command", TREE_CHANGING_LAST)
+def test_a_part_that_changes_files_may_come_last(detector, command):
+    ok, _ = detector.is_safe("Bash", {"command": command})
+    assert ok is True, command
+
+
+# Gemini review of #59, finding 1: lists keep the conservative secret scan
+# (cd/pushd through wrappers, quoted payloads), as before lists parsed.
+@pytest.fixture
+def sub_secret(tmp_path):
+    ssh = tmp_path / "home" / ".ssh"
+    ssh.mkdir(parents=True)
+    (ssh / "id_rsa").write_text("k\n")
+    project = tmp_path / "proj"
+    (project / "sub").mkdir(parents=True)
+    _repo(project)
+    (project / "alias.txt").symlink_to(ssh / "id_rsa")
+    (project / "sub" / "only_in_sub.txt").symlink_to(ssh / "id_rsa")
+    return project
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "builtin cd sub && cat only_in_sub.txt",
+        "command cd sub && cat only_in_sub.txt",
+        "builtin cd sub; cat only_in_sub.txt",
+        "command pushd sub; cat only_in_sub.txt",
+        'eval "cd sub" && cat only_in_sub.txt',
+        'bash -c "cat alias.txt" && true',
+        'sh -c "cat alias.txt"; true',
+    ],
+)
+def test_lists_keep_the_conservative_secret_scan(sub_secret, command):
+    assert bash_reaches_secret(command, str(sub_secret))

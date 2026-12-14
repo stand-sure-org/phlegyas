@@ -2,7 +2,7 @@
 
 **Version:** 0.8 (lists)
 **Date:** 2026-12-14
-**Changes:** §19: `&&` and `;` lists whose every pipeline is safe.
+**Changes:** §19: `&&` and `;` lists whose every pipeline is safe; §19.1 Gemini fixes.
 
 ## Goal
 
@@ -379,5 +379,10 @@ Rules:
 - **Still refused:** `||` (it runs the right side only when the left fails, and with `cd` the same cwd problem applies), `&`, newlines, and empty parts (`a &&`, `a; ; b`).
 - A `/dev/null` redirect may sit directly before `;` (`ls 2>/dev/null; git status`).
 
-Measured on the same corpus: Tier 2 approvals rose from 512 to 787 unique commands (6.5% to 10.0%).
+Measured on the same corpus: Tier 2 approvals rose from 512 to 787 unique commands (6.5% to 10.0%). After §19.1: 711 of 7,940 (9.0%).
+
+### 19.1 Gemini review of #59 (2026-12-14)
+
+1. **The agy secret scan got weaker** (reproduced live). Before lists parsed, `builtin cd sub && cat f`, `command pushd sub; cat f`, `eval "cd sub" && cat f` and `bash -c "cat alias" && true` fell to `bash_reaches_secret`'s conservative scan, which follows `cd`/`pushd` through any wrapper and splits quoted text. Once they parsed, they took the exact-argv path with no cd targets and stayed unsplit: `force_ask` became `ask`. Fix: `bash_reaches_secret` uses the exact path only for a single pipeline (`Parsed.pipelines == 1`). Lists always get the conservative scan, as before.
+2. **Checked before the first part runs** (reproduced live). `git pull origin feat && cat pulled_link.txt` was judged against the tree before the pull. The pull then checked out a symlink to `~/.ssh/id_rsa` (or a `.env`), and `cat` read it. As two separate calls, the second is refused. Fix: every stage of every pipeline before the last must pass `tier2_bash.leaves_files_alone`, an allow-list of heads that write nothing when they match: reads, `echo`, `say`, `vt`, `ps` and the like, plus git `status`/`log`/`diff`/`show`/`branch`/`fetch` and `stash list|show`, with no write paths (`sort -o`, `tree -o`, `uniq IN OUT`). Pull, checkout, add, touch, mkdir, tests, linters, builds and openclaw may appear only in the last pipeline.
 

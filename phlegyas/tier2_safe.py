@@ -803,6 +803,11 @@ def bash_reaches_secret(command: str, cwd: str | None, extra: list[str] | None =
     if cwd is not None and _path_names_secret(cwd, extra):
         return True
     parsed = argv.parse(command)
+    if parsed is not None and parsed.pipelines > 1:
+        # Lists keep the conservative scan below: `builtin cd x && cat y`,
+        # `eval "cd x"; cat y` and `bash -c "cat y" && true` move or hide
+        # what a later part reads (DESIGN §19.1).
+        parsed = None
     if parsed is None:
         at = cwd
         words = _shell_words(command)
@@ -1471,9 +1476,14 @@ class SafeOperationDetector:
             if full is None or not self._confined(full, project_only=True):
                 return False, None
         categories = []
+        last = parsed.pipelines - 1
         for stage in parsed.stages:
             category = self._check_stage(stage.argv, cwd, user_sensitive)
             if category is None:
+                return False, None
+            # Every part is checked before the first runs: only a part that
+            # changes nothing on disk may come before another (DESIGN §19.1).
+            if stage.pipeline < last and not tier2_bash.leaves_files_alone(stage.argv):
                 return False, None
             categories.append(category)
         return True, categories[0]

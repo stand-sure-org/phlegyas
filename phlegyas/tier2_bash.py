@@ -661,3 +661,34 @@ EXACT: dict[tuple[str, ...], str] = {
 
 # `python -m pytest ...` is pytest.
 PYTHON_PYTEST = ("python", "python3")
+
+
+# Heads that change nothing on disk when they match (DESIGN §19.1). In an
+# `&&` / `;` list every part is checked before the first runs, so only these
+# may come before another part. Allow-only: a head not listed may still be
+# safe on its own, but it can only be the last part.
+_LEAVES_FILES_ALONE = frozenset(
+    {
+        "grep", "head", "tail", "sed", "cat", "cut", "wc", "ls", "sort", "uniq",
+        "echo", "pwd", "jq", "say", "vt", "file", "stat", "du", "df", "diff",
+        "shasum", "basename", "dirname", "realpath", "readlink", "which", "type",
+        "uname", "date", "sleep", "test", "ps", "lsof", "pgrep", "printenv",
+        "true", "false", "hostname", "whoami", "uptime", "id", "whereis",
+    }
+)  # fmt: skip
+# git subcommands that leave the work tree and index alone. `fetch` moves
+# remote-tracking refs only.
+_GIT_LEAVES_FILES_ALONE = frozenset({"status", "log", "diff", "show", "branch", "fetch"})
+_GIT_STASH_LEAVES_FILES_ALONE = frozenset({"list", "show"})
+
+
+def leaves_files_alone(argv: tuple[str, ...]) -> bool:
+    """True if this matched stage writes nothing: no files, index or work tree."""
+    match = match_stage(argv)
+    if match is None or match.write_paths:
+        return False  # `sort -o`, `tree -o`, `uniq IN OUT`
+    if argv[0] == "git":
+        if argv[1:2] == ("stash",):
+            return argv[2:3] != () and argv[2] in _GIT_STASH_LEAVES_FILES_ALONE
+        return argv[1:2] != () and argv[1] in _GIT_LEAVES_FILES_ALONE
+    return argv[0] in _LEAVES_FILES_ALONE

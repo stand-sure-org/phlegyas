@@ -49,6 +49,7 @@ class _Refuse(Exception):
 @dataclass(frozen=True)
 class Stage:
     argv: tuple[str, ...]
+    pipeline: int = 0  # index of its pipeline in an `&&` / `;` list
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ class Parsed:
     stages: tuple[Stage, ...] = field(default_factory=tuple)
     # (number of cd prefixes before it, activate script path) per venv source.
     sources: tuple[tuple[int, str], ...] = ()
+    pipelines: int = 1
 
 
 def _read_word(text: str, i: int) -> tuple[str, int]:
@@ -212,7 +214,7 @@ def parse(command: str) -> Parsed | None:
                 raise _Refuse("only cd/venv prefixes may precede &&")
         stages = []
         pipelines = segments[n_prefix:]
-        for seg in pipelines:
+        for index, seg in enumerate(pipelines):
             for part in _split(seg, "|"):
                 argv = _words(part)
                 head = argv[0]
@@ -222,10 +224,10 @@ def parse(command: str) -> Parsed | None:
                     # In a list, a later cd/source would move or change what
                     # runs after it; only leading prefixes are understood.
                     raise _Refuse("cd/source inside a list")
-                stages.append(Stage(tuple(argv)))
+                stages.append(Stage(tuple(argv), index))
     except _Refuse:
         return None
-    return Parsed(tuple(cd_targets), tuple(stages), tuple(sources))
+    return Parsed(tuple(cd_targets), tuple(stages), tuple(sources), len(pipelines))
 
 
 def effective_cwd(cwd: str | None, cd_targets: tuple[str, ...]) -> str | None:
