@@ -236,3 +236,44 @@ def test_git_stash_takes_no_option_shaped_positionals(detector, command):
 def test_plain_git_stash_reads_stay_safe(detector, command):
     ok, _ = detector.is_safe("Bash", {"command": command})
     assert ok is True, command
+
+
+# Gemini sweep of #59 (present on main): pytest and ruff expand `@file` into
+# arguments, and pytest reads `-p` even after `--`. Project-code runs take no
+# `@` or dash-shaped positionals.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pytest @/tmp/evil_args.txt",
+        "python3 -m pytest @/tmp/evil_args.txt",
+        "pytest @alias.txt",
+        "pytest -- -p evil_plugin",
+        "python3 -m pytest -- -p evil_plugin",
+        "pytest -q -- --version",
+        "ruff check @alias.txt",
+        "ruff check @/tmp/ruff_args.txt",
+        "ruff format @/tmp/fmt_args.txt",
+        "ruff check -- -x",
+        "black @args.txt",
+        "eslint @args.txt",
+        "prettier --check @args.txt",
+    ],
+)
+def test_project_code_runs_take_no_at_or_dash_positionals(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "command", ["pytest -q tests/test_x.py", "ruff check phlegyas/", "ruff format --check ."]
+)
+def test_plain_project_code_runs_stay_safe(detector, command):
+    ok, _ = detector.is_safe("Bash", {"command": command})
+    assert ok is True, command
+
+
+@pytest.mark.parametrize(
+    "command", ["pytest @alias.txt", "ruff check @alias.txt", "cat @alias.txt"]
+)
+def test_secret_scan_looks_through_at_files(secret_tree, command):
+    project, _ = secret_tree
+    assert bash_reaches_secret(command, str(project))

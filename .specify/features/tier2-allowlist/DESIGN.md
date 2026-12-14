@@ -391,3 +391,13 @@ Measured on the same corpus: Tier 2 approvals rose from 512 to 787 unique comman
 - **`git stash list` forwards options (present on main since the allow-list began).** `builtin/stash.c` parses its own options, consumes `--`, and hands the rest to `git log` without a `--`. So `git stash list -- --output=PATH` wrote arbitrary content anywhere (reproduced live). `leaves_files_alone` then let it precede `pytest`, which imported a planted `conftest.py`. Fix: `stash list` has `max_pos=0`; `stash show` adds `_no_dash_positional` (it keeps `--` as a pathspec separator today, so this is defence in depth). `git log`/`diff`/`show` keep `--` as a separator; that was verified live.
 - Notes, not gaps: `diff.external`, textconv and `core.fsmonitor` come from git config, which is already inside the project trust boundary (`confine_cwd`). `git fetch --tags` writes tag refs and can trigger auto-gc hooks, but never touches the work tree, so it adds no ordering gap.
 
+### 19.3 Gemini sweep for forwarded and response-file arguments (2026-12-14)
+
+The sweep covered every head and subcommand in `tier2_bash.py`. Two findings, both present on main, both reproduced live:
+- **`@file` response files.** pytest (`fromfile_prefix_chars="@"`) and ruff (`argfile`) splice a file's lines into argv, after `--` too. `_absolute("@/tmp/x")` treats the word as relative, so it resolved inside the project and confinement passed. Effects: tests from `/tmp` ran, `ruff --output-file` wrote outside the project, `ruff format` rewrote files outside it, and `pytest @alias.txt` printed a symlinked key in an error message.
+- **`pytest -- -p MODULE`.** `consider_preparse` scans raw args for `-p` without stopping at `--`, so the plugin was imported.
+
+Fix: `match_stage` refuses any `@`- or `-`-shaped positional for `_PROJECT_CODE` categories (pytest, ruff, black, eslint, prettier, builds). `_word_reaches_secret` also checks `word[1:]` for `@`-words, so agy sees `@alias.txt`.
+
+Swept clean (`--` honoured, `@` not expanded): git log/diff/show/add, gh, kubectl, black, jq, tree, sort, uniq, sed, grep, file, shasum, diff, stat, du, df, readlink, realpath, basename, dirname, which, pgrep, curl (refuses `--`), vt, icalBuddy, remindctl.
+

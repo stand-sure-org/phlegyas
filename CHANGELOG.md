@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`git stash list -- --output=PATH` wrote any file, and Tier 2 approved it.** `git stash list` consumes `--` and passes the remaining words to `git log` as options, so `--output=` wrote anywhere the user can write. With `pytest` chained after it, that gave code execution. `git stash list` now takes no positionals, and `git stash show` refuses dash-shaped ones. This was present in 0.7.1 and earlier. Found in review by agy.
+- **`pytest @file` and `ruff check|format @file` ran with arguments read from any file.** Both tools expand a `@file` argument into extra arguments, so the path and flag checks never saw what actually ran. That allowed tests from outside the project, `--output-file` anywhere, `ruff format` rewriting files outside the project, and printing a symlinked secret in an error message. `pytest -- -p MODULE` also imported a plugin, because pytest reads `-p` even after `--`. Tests, linters and builds now refuse any argument that starts with `@` or `-` where a path is expected, and the agy secret scan also checks the file behind a `@` argument. This was present in 0.7.1 and earlier. Found in review by agy.
 
 ### Changed
 
