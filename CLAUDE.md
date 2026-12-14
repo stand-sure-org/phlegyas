@@ -599,6 +599,7 @@ phlegyas/
   __main__.py              # python -m phlegyas entry point
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
+  tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks writes, bypassed agent spawns)
   tier2_safe.py            # Tier 2: Safe operation detection (tools, paths, project scope)
   tier2_bash.py            # Tier 2 Bash allow-list: heads, subcommands, flags, positionals
   argv.py                  # Bash -> dequoted argv per pipeline stage; fails closed

@@ -9,6 +9,8 @@ import re
 from typing import Any
 
 from phlegyas.shell_text import dequote_words, inert_skeleton
+from phlegyas.tier1_selfmod import check_bash as _selfmod_bash
+from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 
 # --- Protected-branch building blocks -------------------------------------
 # `git` plus any global options before the subcommand (-C <dir>, -c k=v,
@@ -175,7 +177,9 @@ class DangerousPatternDetector:
         re.compile(r"wget.*--delete-after", re.IGNORECASE),
     ]
 
-    def is_dangerous(self, tool_name: str, input_data: dict[str, Any]) -> tuple[bool, str | None]:
+    def is_dangerous(
+        self, tool_name: str, input_data: dict[str, Any], cwd: str | None = None
+    ) -> tuple[bool, str | None]:
         """
         Check if an operation matches dangerous patterns.
 
@@ -187,7 +191,20 @@ class DangerousPatternDetector:
             Tuple of (is_dangerous, reason)
             - is_dangerous: True if operation should be blocked
             - reason: Explanation of why it's dangerous (or None if safe)
+
+        ``cwd`` is the session's working directory when the caller knows it (the
+        guard passes the hook payload's). Without it the self-modification rules
+        still see literal paths, ``cd`` and variables, but not a carried-over cwd.
         """
+        if not isinstance(input_data, dict):
+            input_data = {}
+        if tool_name == "Bash":
+            selfmod = _selfmod_bash(input_data.get("command") or "", cwd)
+        else:
+            selfmod = _selfmod_file(tool_name, input_data, cwd)
+        if selfmod:
+            return True, selfmod
+
         if tool_name == "Bash":
             command = input_data.get("command", "")
             return self._check_bash_command(command)
@@ -199,7 +216,10 @@ class DangerousPatternDetector:
 
             if self._is_sensitive_file(file_path):
                 if self._contains_credentials(new_string):
-                    return True, "Blocked: Attempting to add credentials to tracked file"
+                    return (
+                        True,
+                        "Blocked: Attempting to add credentials to tracked file",
+                    )
 
         if tool_name == "Write":
             file_path = input_data.get("file_path", "")
@@ -207,7 +227,10 @@ class DangerousPatternDetector:
 
             if self._is_sensitive_file(file_path):
                 if self._contains_credentials(content):
-                    return True, "Blocked: Attempting to write credentials to tracked file"
+                    return (
+                        True,
+                        "Blocked: Attempting to write credentials to tracked file",
+                    )
 
         return False, None
 
@@ -254,7 +277,10 @@ class DangerousPatternDetector:
         # Check obfuscation patterns (before prefix stripping)
         for pattern in self.OBFUSCATION_PATTERNS:
             if pattern.search(command):
-                return True, f"Blocked: Command obfuscation detected - {pattern.pattern}"
+                return (
+                    True,
+                    f"Blocked: Command obfuscation detected - {pattern.pattern}",
+                )
 
         if self._find_recursive_force_rm(command):
             return True, self.RM_REASON
@@ -262,13 +288,19 @@ class DangerousPatternDetector:
         # Check destructive operations
         for pattern in self.DESTRUCTIVE_PATTERNS:
             if pattern.search(stripped):
-                return True, f"Blocked: Destructive operation detected - {pattern.pattern}"
+                return (
+                    True,
+                    f"Blocked: Destructive operation detected - {pattern.pattern}",
+                )
 
         # Check dangerous git operations (before production patterns so
         # "git push origin main" is caught as a git operation, not production)
         for pattern in self.DANGEROUS_GIT_PATTERNS:
             if pattern.search(stripped):
-                return True, f"Blocked: Dangerous git operation detected - {pattern.pattern}"
+                return (
+                    True,
+                    f"Blocked: Dangerous git operation detected - {pattern.pattern}",
+                )
 
         # Check dangerous infrastructure operations
         for pattern in self.DANGEROUS_INFRA_PATTERNS:
@@ -290,7 +322,10 @@ class DangerousPatternDetector:
         # Check network operations
         for pattern in self.NETWORK_PATTERNS:
             if pattern.search(stripped):
-                return True, f"Blocked: Potentially dangerous network operation - {pattern.pattern}"
+                return (
+                    True,
+                    f"Blocked: Potentially dangerous network operation - {pattern.pattern}",
+                )
 
         return False, None
 
