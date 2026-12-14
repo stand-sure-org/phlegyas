@@ -707,12 +707,15 @@ def _word_reaches_secret(word: str, at: str | None, extra: list[str] | None) -> 
     ``-o=go-template-file=x``), after brace expansion, names an existing
     path (or glob matches) that resolves to a secret. Too many glob matches
     or an odd brace counts as yes."""
-    pieces = word.split("=")
-    # `@file` is a response file to pytest, ruff, curl and others.
-    pieces += [p[1:] for p in pieces if p.startswith("@") and len(p) > 1]
-    for piece in pieces:
+    pieces = []
+    for piece in word.split("="):
         if piece[:1] == "-" and piece[1:2] != "-" and len(piece) > 2:
             piece = piece[2:]  # attached short-option value: -falias.txt
+        pieces.append(piece)
+        if piece.startswith("@") and len(piece) > 1:
+            # `@file` is a response file to pytest, ruff, curl (-d@f) and others.
+            pieces.append(piece[1:])
+    for piece in pieces:
         if not piece or piece.startswith("-") or "\x00" in piece:
             continue
         alternatives = _expand_braces(piece) if "{" in piece or "}" in piece else [piece]

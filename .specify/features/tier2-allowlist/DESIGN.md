@@ -401,3 +401,5 @@ Fix: `match_stage` refuses any `@`- or `-`-shaped positional for `_PROJECT_CODE`
 
 Swept clean (`--` honoured, `@` not expanded): git log/diff/show/add, gh, kubectl, black, jq, tree, sort, uniq, sed, grep, file, shasum, diff, stat, du, df, readlink, realpath, basename, dirname, which, pgrep, curl (refuses `--`), vt, icalBuddy, remindctl.
 
+Follow-up (Gemini, same day): argparse expands every standalone `@` token before parsing flags, so `pytest -k @/tmp/x` (also `-m`, `--tb`, `--cov`, `-W`) ran tests from outside the project, and `-k @alias.txt` leaked line 2 of a key. Project code now refuses an `@` word anywhere in argv. `_word_reaches_secret` strips an attached short option before checking for `@` (`curl -d@alias.txt`).
+

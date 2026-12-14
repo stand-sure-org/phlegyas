@@ -173,9 +173,10 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
             # Paths are checked here, not left to git's work-tree rule.
             match.confined = list(pos)
     if spec.category in _PROJECT_CODE:
-        # pytest and ruff expand `@file` into arguments, and pytest reads
-        # `-p MODULE` even after `--`: no `@` or dash-shaped positionals.
-        if any(p.startswith(("-", "@")) for p in pos):
+        # pytest and ruff expand any `@file` word into arguments (flag values
+        # too), and pytest reads `-p MODULE` even after `--`: no `@` word at
+        # all, and no dash-shaped positionals.
+        if any(a.startswith("@") for a in argv[1:]) or any(p.startswith("-") for p in pos):
             return None
         # `path::test` is pytest syntax; other tools open `a::b` as a file.
         match.confined = [p.split("::", 1)[0] if argv[0] == "pytest" else p for p in pos]
