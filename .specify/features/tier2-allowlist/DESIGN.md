@@ -1,8 +1,8 @@
 # Design: allow-only Tier 2 Bash
 
-**Version:** 0.7 (round 9 file tools)
-**Date:** 2026-12-11
-**Changes:** §15: round 9; stop modelling ripgrep beyond simple filters and negation-free trees.
+**Version:** 0.8 (lists)
+**Date:** 2026-12-14
+**Changes:** §19: `&&` and `;` lists whose every pipeline is safe.
 
 ## Goal
 
@@ -359,4 +359,25 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 2. **Keyword prefixes.** `!`, `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `coproc` and `{` hid even a plain `awk` or `sort`. They are now skipped, as assignments are, for every check.
 3. **Quoted alternative in unquoted nested braces** (`{x,{f,'a b'}}`). The escaped-space check was replaced by `_unquoted_nested_brace`, a quote-aware scan of the raw command. Braces inside quotes and `${...}` don't count.
 4. **`cd -P`, `cd --`, `pushd`.** Options are skipped to reach the target, and `pushd` is followed like `cd`.
+
+## 19. Lists of safe pipelines (2026-12-14)
+
+The Tier 3 measurement (`.specify/features/tier3-judge/reviews/measure-2026-12-11.md`) found that 91% of unique Bash commands from two weeks of transcripts fell through to Tier 3. Many were two or three read-only commands joined by `&&` or `;`, for example `git status && git log -1` or `grep x f | head; grep -c y f`. Each part was safe on its own.
+
+`argv.parse` now accepts:
+
+```
+[cd PATH && | source .venv/bin/activate && ]... PIPELINE [&& PIPELINE]...
+PIPELINE [; PIPELINE]...          (only without a cd/source prefix)
+```
+
+and returns every stage of every pipeline, in order, in `Parsed.stages`. Consumers already check each stage, and `bash_reaches_secret` already reads the words of every stage, so neither changes.
+
+Rules:
+- **`cd` and `source` stay leading prefixes.** One after a pipeline (`git status && cd x && ls`, `ls && cd /`) is refused. Otherwise it would move or change what later stages run with, and the check would have looked somewhere else.
+- **`;` only when there is no prefix.** In `cd x; ls`, or `cd x && a; b`, a failed `cd` leaves the later part running in the old directory. The project and secret-path checks would then be judging the wrong cwd. With no prefix, every part runs in the hook's cwd whether or not an earlier part fails.
+- **Still refused:** `||` (it runs the right side only when the left fails, and with `cd` the same cwd problem applies), `&`, newlines, and empty parts (`a &&`, `a; ; b`).
+- A `/dev/null` redirect may sit directly before `;` (`ls 2>/dev/null; git status`).
+
+Measured on the same corpus: Tier 2 approvals rose from 512 to 787 unique commands (6.5% to 10.0%).
 

@@ -7,10 +7,14 @@ None, and the command goes to the next layer.
 
 Accepted shape::
 
-    [cd PATH && | source .venv/bin/activate && ]... STAGE [| STAGE]...
+    [cd PATH && | source .venv/bin/activate && ]... PIPELINE [&& PIPELINE]...
+    PIPELINE [; PIPELINE]...       (no cd/source prefix)
+    PIPELINE = STAGE [| STAGE]...
 
-with optional redirects of stdout/stderr to /dev/null or ``2>&1``. Refused:
-any other operator (``;``, ``&``, ``||``, ``<``, ``>``, ``(``, ``)``, newline),
+with optional redirects of stdout/stderr to /dev/null or ``2>&1``. Every stage of every
+pipeline is returned in order (DESIGN §19); cd/source may not follow a
+pipeline. Refused:
+any other operator (``&``, ``||``, ``<``, ``>``, ``(``, ``)``, newline),
 command or process substitution, variables, globs, brace expansion, comments,
 ``~user``, leading ``NAME=value`` assignments, and heads that aren't bare names.
 """
@@ -34,6 +38,8 @@ _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _CD_TARGET_RE = re.compile(r"[\w./+-]+")
 _VENV_ACTIVATE_RE = re.compile(r"^(?:\./)?\.?venv/bin/activate$")
 _DEV_NULL = "/dev/null"
+# Heads that change the directory or environment later stages run in.
+_DIR_HEADS = frozenset({"cd", "pushd", "popd", "source", "."})
 
 
 class _Refuse(Exception):
@@ -127,7 +133,7 @@ def _tokens(text: str) -> list[tuple[str, str]]:
         if c in "\n\r":
             raise _Refuse("newline")
         # Redirects: [12]>/dev/null, [12]>&[12], &>/dev/null. Nothing else.
-        m = re.match(r"(?:[12]?|&)>(?:&[12](?=[\s|]|$)|\s*/dev/null(?=[\s|]|$))", text[i:])
+        m = re.match(r"(?:[12]?|&)>(?:&[12](?=[\s|;]|$)|\s*/dev/null(?=[\s|;]|$))", text[i:])
         if m and (i == 0 or text[i - 1] in " \t"):
             i += m.end()
             continue
@@ -137,6 +143,9 @@ def _tokens(text: str) -> list[tuple[str, str]]:
                 i += 2
             elif c == "|" and not text.startswith("||", i):
                 tokens.append(("op", "|"))
+                i += 1
+            elif c == ";":
+                tokens.append(("op", ";"))
                 i += 1
             else:
                 raise _Refuse(f"operator {c!r}")
@@ -170,11 +179,20 @@ def parse(command: str) -> Parsed | None:
     if not isinstance(command, str) or "\x00" in command:
         return None
     try:
-        segments = _split(_tokens(command.strip()), "&&")
+        tokens = _tokens(command.strip())
+        has_semicolon = ("op", ";") in tokens
+        # `;` runs the next part even if a cd failed: only without prefixes.
+        segments = _split([("op", "&&") if t == ("op", ";") else t for t in tokens], "&&")
         cd_targets: list[str] = []
         sources: list[tuple[int, str]] = []
+        n_prefix = 0
         for seg in segments[:-1]:
+            if not seg or seg[0][0] != "w" or seg[0][1] not in _DIR_HEADS:
+                break  # the first pipeline; cd/source may not follow it
+            if has_semicolon:
+                raise _Refuse("; after a cd/source prefix")
             words = _words(seg)
+            n_prefix += 1
             if (
                 len(words) == 2
                 and words[0] == "cd"
@@ -193,12 +211,18 @@ def parse(command: str) -> Parsed | None:
             else:
                 raise _Refuse("only cd/venv prefixes may precede &&")
         stages = []
-        for part in _split(segments[-1], "|"):
-            argv = _words(part)
-            head = argv[0]
-            if _ASSIGNMENT_RE.match(head) or not _HEAD_RE.match(head):
-                raise _Refuse("head is not a bare command name")
-            stages.append(Stage(tuple(argv)))
+        pipelines = segments[n_prefix:]
+        for seg in pipelines:
+            for part in _split(seg, "|"):
+                argv = _words(part)
+                head = argv[0]
+                if _ASSIGNMENT_RE.match(head) or not _HEAD_RE.match(head):
+                    raise _Refuse("head is not a bare command name")
+                if len(pipelines) > 1 and head in _DIR_HEADS:
+                    # In a list, a later cd/source would move or change what
+                    # runs after it; only leading prefixes are understood.
+                    raise _Refuse("cd/source inside a list")
+                stages.append(Stage(tuple(argv)))
     except _Refuse:
         return None
     return Parsed(tuple(cd_targets), tuple(stages), tuple(sources))

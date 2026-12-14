@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Tier 2 approves lists of safe commands.** `git status && git log -1` and `grep x f | head; ls` are approved when every part is. A `cd` or venv `source` is still allowed only at the start, and `;` only when there is none, because a failed `cd` would leave the next part in the wrong directory. `||`, `&` and newlines are still refused. Over two weeks of real transcripts, this raised Tier 2's share of unique Bash commands from 6.5% to 10%.
+
 ## [0.7.1] - 2026-12-11
 
 ### Security
