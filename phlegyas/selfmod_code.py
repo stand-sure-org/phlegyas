@@ -222,6 +222,9 @@ class _PyEval:
         if isinstance(node, ast.Subscript):
             if self.qual(node.value) == "os.environ" and self.value(node.slice) == "HOME":
                 return HOME
+            if isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+                base = self.value(node.value.value)  # any ancestor: the parent is the nearest
+                return os.path.dirname(base.rstrip("/")) or base if base else None
             return None
         if isinstance(node, ast.Call):
             return self._call_value(node)
@@ -270,7 +273,6 @@ class _PyEval:
     def _call_writes_protected(self, node: ast.Call) -> bool:  # noqa: C901 - one case per API
         func = node.func
         name = self.qual(func)
-        args = node.args
         if name in ("open", "io.open", "codecs.open", "builtins.open"):
             mode = self.value(_arg(node, 1, "mode"))
             if mode and re.search(r"[wax+]", mode):
@@ -284,8 +286,14 @@ class _PyEval:
             return self._protected(_arg(node, 0, "path"), relative=True)
         if isinstance(func, ast.Attribute) and not name.startswith(("os.", "shutil.", "io.")):
             if func.attr in _PATH_WRITE_METHODS:
-                if func.attr == "replace":  # str.replace too: only a protected receiver counts
-                    return self._protected(func.value, relative=True)
+                if func.attr == "replace":
+                    # str.replace(old, new) takes two; Path.replace(target) takes one.
+                    target = _arg(node, 0, "target")
+                    if len(node.args) > 1 or target is None:
+                        return False
+                    return self._protected(func.value, relative=True) or self._protected(
+                        target, relative=True
+                    )
                 if self._protected(func.value, relative=True):
                     return True
                 # Only these take a path argument; write_text's argument is content.
@@ -304,7 +312,7 @@ class _PyEval:
                 return any(self._protected(a) for a in _all_args(node))
             return any(self._protected(a, relative=True) for a in _all_args(node))
         if head == "subprocess" and attr in _SUBPROCESS:
-            return any(self._protected(a) for a in args)
+            return any(self._protected(a) for a in _all_args(node))
         return False
 
     def _protected(self, node: ast.AST | None, relative: bool = False) -> bool:

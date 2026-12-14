@@ -469,7 +469,7 @@ class _Walker:
         if head == "xargs":
             rest = _strip_xargs(args)
             if rest:
-                self.command_with_unknown_targets(rest, depth)
+                self.command_with_unknown_targets(rest, depth, _xargs_replace(args))
             return
         if head == "find":
             self.find(args, depth)
@@ -491,6 +491,9 @@ class _Walker:
         saved_vars = {n: self.vars[n] for n in names if n in self.vars}
         saved_loops = {n: self.loops[n] for n in names if n in self.loops}
         values = [self.expand(a) for a in argv]
+        for m in re.finditer(r"(?<![\w-])set\s+--((?:[ \t]+[^\s;&|]+)+)", code):
+            values = values or ["sh"]  # $0 stays; set -- gives $1...
+            values += [self.expand(w.strip("\"'")) for w in m.group(1).split()]
         moves = bool(re.search(r"(?<![\w-])(?:shift|set\s+--)(?![\w-])", code))
         for n in names:
             self.vars.pop(n, None)
@@ -538,7 +541,9 @@ class _Walker:
                 self.deny(f"{head} writes {self.expand(target)}")
                 return
 
-    def command_with_unknown_targets(self, words: list[str], depth: int) -> None:
+    def command_with_unknown_targets(
+        self, words: list[str], depth: int, replace: str | None = None
+    ) -> None:
         words = _strip_prefixes(words)
         if not words:
             return
@@ -546,12 +551,16 @@ class _Walker:
         if head in _SHELLS:
             code, _script, _module, rest, _info = _interpreter_args(head, words[1:])
             if code is not None:
-                # xargs appends stdin's words after `sh -c CODE [$0 ...]`.
+                # xargs appends stdin's words after `sh -c CODE [$0 ...]`, or with -I
+                # puts them wherever the replace string is, code included.
                 unknown = (
                     os.path.join(HOME, ".claude", "hooks", "<xargs input>")
                     if self.protected("", stdin_unknown=True)
                     else "/dev/null/<xargs input>"
                 )
+                if replace:
+                    code = code.replace(replace, unknown)
+                    rest = [a.replace(replace, unknown) for a in rest]
                 self.walk_shell_code(code, rest + [unknown] * 10, depth)
                 return
         if head in _AGENTS:
@@ -644,6 +653,9 @@ def _strip_prefixes(words: list[str], chdirs: list[str] | None = None) -> list[s
                 elif words[0].startswith("--chdir=") and head == "env":
                     chdirs.append(words[0].split("=", 1)[1])
                     words = words[1:]
+                elif words[0].startswith("-C") and len(words[0]) > 2 and head == "env":
+                    chdirs.append(words[0][2:])
+                    words = words[1:]
                 elif words[0] in takes and len(words) > 1:
                     words = words[2:]
                 else:
@@ -667,6 +679,8 @@ def _strip_prefixes(words: list[str], chdirs: list[str] | None = None) -> list[s
                     chdirs.append(words[1])
                 elif words[0].startswith(("--directory=", "--cd=")):
                     chdirs.append(words[0].split("=", 1)[1])
+                elif words[0].startswith("-C") and len(words[0]) > 2:
+                    chdirs.append(words[0][2:])
                 words = words[2:] if words[0] in _RUNNER_VALUE_OPTS else words[1:]
             continue
         if head in ("npx", "bunx", "pnpx"):
@@ -724,11 +738,34 @@ def _package_head(package: str) -> str:
     return package
 
 
+def _xargs_replace(args: list[str]) -> str | None:
+    """The replace string of `xargs -I R` / `-IR` / `-i` / `--replace[=R]`, if any."""
+    i = -1
+    while (i := i + 1) < len(args):
+        a = args[i]
+        if not a.startswith("-"):
+            return None
+        if a in _XARGS_VALUE_OPTS - {"-I", "-J"}:
+            i += 1
+            continue
+        if a in ("-I", "-J") and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(("-I", "-J")) and len(a) > 2:
+            return a[2:]
+        if a in ("-i", "--replace"):
+            return "{}"
+        if a.startswith(("--replace=", "-i")):
+            return a.split("=", 1)[1] if "=" in a else a[2:]
+    return None
+
+
+_XARGS_VALUE_OPTS = frozenset({"-I", "-J", "-n", "-P", "-L", "-d", "-E", "-s", "-R", "-S"})
+
+
 def _strip_xargs(args: list[str]) -> list[str]:
     i = 0
-    with_value = {"-I", "-J", "-n", "-P", "-L", "-d", "-E", "-s", "-R", "-S"}
     while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in with_value else 1
+        i += 2 if args[i] in _XARGS_VALUE_OPTS else 1
     return args[i:]
 
 
@@ -759,6 +796,8 @@ def _interpreter_args(
             if m and not a.startswith("--"):
                 return (m.group(2) or (rest.pop(0) if rest else "")), None, False, rest, False
             if re.match(r"^-[a-zA-Z]*s[a-zA-Z]*$", a):
+                if rest[:1] == ["--"]:
+                    rest.pop(0)
                 return None, None, False, rest, False  # -s: code on stdin, words are $1...
         elif family == "python":
             if a.startswith("-c"):
