@@ -1,8 +1,8 @@
 # Design: allow-only Tier 2 Bash
 
-**Version:** 0.7 (round 9 file tools)
-**Date:** 2026-12-11
-**Changes:** §15: round 9; stop modelling ripgrep beyond simple filters and negation-free trees.
+**Version:** 0.8 (lists)
+**Date:** 2026-12-14
+**Changes:** §19: `&&` and `;` lists whose every pipeline is safe; §19.1 Gemini fixes.
 
 ## Goal
 
@@ -359,4 +359,47 @@ The lesson after rounds 7–9: modelling ripgrep, Glob and bash precisely keeps 
 2. **Keyword prefixes.** `!`, `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `coproc` and `{` hid even a plain `awk` or `sort`. They are now skipped, as assignments are, for every check.
 3. **Quoted alternative in unquoted nested braces** (`{x,{f,'a b'}}`). The escaped-space check was replaced by `_unquoted_nested_brace`, a quote-aware scan of the raw command. Braces inside quotes and `${...}` don't count.
 4. **`cd -P`, `cd --`, `pushd`.** Options are skipped to reach the target, and `pushd` is followed like `cd`.
+
+## 19. Lists of safe pipelines (2026-12-14)
+
+The Tier 3 measurement (`.specify/features/tier3-judge/reviews/measure-2026-12-11.md`) found that 91% of unique Bash commands from two weeks of transcripts fell through to Tier 3. Many were two or three read-only commands joined by `&&` or `;`, for example `git status && git log -1` or `grep x f | head; grep -c y f`. Each part was safe on its own.
+
+`argv.parse` now accepts:
+
+```
+[cd PATH && | source .venv/bin/activate && ]... PIPELINE [&& PIPELINE]...
+PIPELINE [; PIPELINE]...          (only without a cd/source prefix)
+```
+
+and returns every stage of every pipeline, in order, in `Parsed.stages`. Consumers already check each stage, and `bash_reaches_secret` already reads the words of every stage, so neither changes.
+
+Rules:
+- **`cd` and `source` stay leading prefixes.** One after a pipeline (`git status && cd x && ls`, `ls && cd /`) is refused. Otherwise it would move or change what later stages run with, and the check would have looked somewhere else.
+- **`;` only when there is no prefix.** In `cd x; ls`, or `cd x && a; b`, a failed `cd` leaves the later part running in the old directory. The project and secret-path checks would then be judging the wrong cwd. With no prefix, every part runs in the hook's cwd whether or not an earlier part fails.
+- **Still refused:** `||` (it runs the right side only when the left fails, and with `cd` the same cwd problem applies), `&`, newlines, and empty parts (`a &&`, `a; ; b`).
+- A `/dev/null` redirect may sit directly before `;` (`ls 2>/dev/null; git status`).
+
+Measured on the same corpus: Tier 2 approvals rose from 512 to 787 unique commands (6.5% to 10.0%). After §19.1: 711 of 7,940 (9.0%).
+
+### 19.1 Gemini review of #59 (2026-12-14)
+
+1. **The agy secret scan got weaker** (reproduced live). Before lists parsed, `builtin cd sub && cat f`, `command pushd sub; cat f`, `eval "cd sub" && cat f` and `bash -c "cat alias" && true` fell to `bash_reaches_secret`'s conservative scan, which follows `cd`/`pushd` through any wrapper and splits quoted text. Once they parsed, they took the exact-argv path with no cd targets and stayed unsplit: `force_ask` became `ask`. Fix: `bash_reaches_secret` uses the exact path only for a single pipeline (`Parsed.pipelines == 1`). Lists always get the conservative scan, as before.
+2. **Checked before the first part runs** (reproduced live). `git pull origin feat && cat pulled_link.txt` was judged against the tree before the pull. The pull then checked out a symlink to `~/.ssh/id_rsa` (or a `.env`), and `cat` read it. As two separate calls, the second is refused. Fix: every stage of every pipeline before the last must pass `tier2_bash.leaves_files_alone`, an allow-list of heads that write nothing when they match: reads, `echo`, `say`, `vt`, `ps` and the like, plus git `status`/`log`/`diff`/`show`/`branch`/`fetch` and `stash list|show`, with no write paths (`sort -o`, `tree -o`, `uniq IN OUT`). Pull, checkout, add, touch, mkdir, tests, linters, builds and openclaw may appear only in the last pipeline.
+
+### 19.2 Gemini re-review of #59 (2026-12-14)
+
+- **`git stash list` forwards options (present on main since the allow-list began).** `builtin/stash.c` parses its own options, consumes `--`, and hands the rest to `git log` without a `--`. So `git stash list -- --output=PATH` wrote arbitrary content anywhere (reproduced live). `leaves_files_alone` then let it precede `pytest`, which imported a planted `conftest.py`. Fix: `stash list` has `max_pos=0`; `stash show` adds `_no_dash_positional` (it keeps `--` as a pathspec separator today, so this is defence in depth). `git log`/`diff`/`show` keep `--` as a separator; that was verified live.
+- Notes, not gaps: `diff.external`, textconv and `core.fsmonitor` come from git config, which is already inside the project trust boundary (`confine_cwd`). `git fetch --tags` writes tag refs and can trigger auto-gc hooks, but never touches the work tree, so it adds no ordering gap.
+
+### 19.3 Gemini sweep for forwarded and response-file arguments (2026-12-14)
+
+The sweep covered every head and subcommand in `tier2_bash.py`. Two findings, both present on main, both reproduced live:
+- **`@file` response files.** pytest (`fromfile_prefix_chars="@"`) and ruff (`argfile`) splice a file's lines into argv, after `--` too. `_absolute("@/tmp/x")` treats the word as relative, so it resolved inside the project and confinement passed. Effects: tests from `/tmp` ran, `ruff --output-file` wrote outside the project, `ruff format` rewrote files outside it, and `pytest @alias.txt` printed a symlinked key in an error message.
+- **`pytest -- -p MODULE`.** `consider_preparse` scans raw args for `-p` without stopping at `--`, so the plugin was imported.
+
+Fix: `match_stage` refuses any `@`- or `-`-shaped positional for `_PROJECT_CODE` categories (pytest, ruff, black, eslint, prettier, builds). `_word_reaches_secret` also checks `word[1:]` for `@`-words, so agy sees `@alias.txt`.
+
+Swept clean (`--` honoured, `@` not expanded): git log/diff/show/add, gh, kubectl, black, jq, tree, sort, uniq, sed, grep, file, shasum, diff, stat, du, df, readlink, realpath, basename, dirname, which, pgrep, curl (refuses `--`), vt, icalBuddy, remindctl.
+
+Follow-up (Gemini, same day): argparse expands every standalone `@` token before parsing flags, so `pytest -k @/tmp/x` (also `-m`, `--tb`, `--cov`, `-W`) ran tests from outside the project, and `-k @alias.txt` leaked line 2 of a key. Project code now refuses an `@` word anywhere in argv. `_word_reaches_secret` strips an attached short option before checking for `@` (`curl -d@alias.txt`).
 

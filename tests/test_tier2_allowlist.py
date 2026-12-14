@@ -83,8 +83,9 @@ NOT_SAFE = [
     'cat "$HOME/x"',
     "cat ~/x{a,b}",
     # Operators
-    "git status; ls",
-    "git status && ls",
+    "cd x; ls",
+    "git status || ls",
+    "git status && cd x && ls",
     "ls > out.txt",
     "cat < in.txt",
     "ls `pwd`",
@@ -376,7 +377,7 @@ RESTORED_NOT_SAFE = [
     "eslint --rulesdir /tmp/rules .",
     "prettier --plugin /tmp/p.js --check .",
     "prettier --config /tmp/x.js --check .",
-    "icalBuddy eventsToday; id",
+    "icalBuddy eventsToday; rm x",
 ]
 
 

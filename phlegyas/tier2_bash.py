@@ -173,6 +173,11 @@ def match_stage(argv: tuple[str, ...]) -> Match | None:
             # Paths are checked here, not left to git's work-tree rule.
             match.confined = list(pos)
     if spec.category in _PROJECT_CODE:
+        # pytest and ruff expand any `@file` word into arguments (flag values
+        # too), and pytest reads `-p MODULE` even after `--`: no `@` word at
+        # all, and no dash-shaped positionals.
+        if any(a.startswith("@") for a in argv[1:]) or any(p.startswith("-") for p in pos):
+            return None
         # `path::test` is pytest syntax; other tools open `a::b` as a file.
         match.confined = [p.split("::", 1)[0] if argv[0] == "pytest" else p for p in pos]
         match.confine_cwd = match.project_only = True
@@ -352,8 +357,19 @@ _GIT = Spec(
         ),
         "stash": Spec(
             subcommands={
-                "list": Spec("safe git operation", valued={"--format": _ANY, "--pretty": _ANY}),
-                "show": Spec("safe git operation", flags=_fs("-p", "--stat"), max_pos=1),
+                # `stash list` eats `--` and passes the rest to `git log` as
+                # options (`-- --output=PATH` writes any file): no positionals.
+                "list": Spec(
+                    "safe git operation",
+                    valued={"--format": _ANY, "--pretty": _ANY},
+                    max_pos=0,
+                ),
+                "show": Spec(
+                    "safe git operation",
+                    flags=_fs("-p", "--stat"),
+                    max_pos=1,
+                    check=_no_dash_positional,
+                ),
             }
         ),
     }
@@ -661,3 +677,34 @@ EXACT: dict[tuple[str, ...], str] = {
 
 # `python -m pytest ...` is pytest.
 PYTHON_PYTEST = ("python", "python3")
+
+
+# Heads that change nothing on disk when they match (DESIGN §19.1). In an
+# `&&` / `;` list every part is checked before the first runs, so only these
+# may come before another part. Allow-only: a head not listed may still be
+# safe on its own, but it can only be the last part.
+_LEAVES_FILES_ALONE = frozenset(
+    {
+        "grep", "head", "tail", "sed", "cat", "cut", "wc", "ls", "sort", "uniq",
+        "echo", "pwd", "jq", "say", "vt", "file", "stat", "du", "df", "diff",
+        "shasum", "basename", "dirname", "realpath", "readlink", "which", "type",
+        "uname", "date", "sleep", "test", "ps", "lsof", "pgrep", "printenv",
+        "true", "false", "hostname", "whoami", "uptime", "id", "whereis",
+    }
+)  # fmt: skip
+# git subcommands that leave the work tree and index alone. `fetch` writes
+# refs under .git (remote-tracking, and tags with --tags), never the work tree.
+_GIT_LEAVES_FILES_ALONE = frozenset({"status", "log", "diff", "show", "branch", "fetch"})
+_GIT_STASH_LEAVES_FILES_ALONE = frozenset({"list", "show"})
+
+
+def leaves_files_alone(argv: tuple[str, ...]) -> bool:
+    """True if this matched stage writes nothing: no files, index or work tree."""
+    match = match_stage(argv)
+    if match is None or match.write_paths:
+        return False  # `sort -o`, `tree -o`, `uniq IN OUT`
+    if argv[0] == "git":
+        if argv[1:2] == ("stash",):
+            return argv[2:3] != () and argv[2] in _GIT_STASH_LEAVES_FILES_ALONE
+        return argv[1:2] != () and argv[1] in _GIT_LEAVES_FILES_ALONE
+    return argv[0] in _LEAVES_FILES_ALONE
