@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
 ### Security
 
 - **`git stash list -- --output=PATH` wrote any file, and Tier 2 approved it.** `git stash list` consumes `--` and passes the remaining words to `git log` as options, so `--output=` wrote anywhere the user can write. With `pytest` chained after it, that gave code execution. `git stash list` now takes no positionals, and `git stash show` refuses dash-shaped ones. This was present in 0.7.1 and earlier. Found in review by agy.
@@ -379,6 +381,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.8.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.8.0
 [0.7.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.1
 [0.7.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.0
 [0.6.4]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.6.4
