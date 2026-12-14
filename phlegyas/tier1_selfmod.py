@@ -35,43 +35,8 @@ _MENTION_RE = re.compile(
     r"(?:~|\$\{?HOME\}?|/users/[^/\s'\"]+)/\.(?:claude/(?:skills|hooks)|agents/skills)(?![\w.-])",
     re.IGNORECASE,
 )
-# In interpreter code: a string literal that *starts* with a protected path
-# (`'~/.claude/hooks/x'`, `"/Users/x/.claude/skills"`, `HOME + '/.claude/hooks'`).
-# Prose that merely mentions the path mid-string (a STATE.md entry being
-# written elsewhere) is not a path.
-_CODE_PATH_RE = re.compile(
-    r"""['"](?:~|/users/[^/'"\s]+|\$\{?HOME\}?|\{\w+\})?/?\.(?:claude/(?:skills|hooks)|agents/skills)"""
-    r"""(?:/[^'"\s]*)?['"]""",
-    re.IGNORECASE,
-)
-# Calls that change files, with the file expression captured. Not str.replace:
-# edit scripts use it on text.
-_CODE_WRITE_TARGET_RES = (
-    re.compile(r"\bopen\s*\(\s*([^,)]+?)\s*,\s*(?:mode\s*=\s*)?[rf]?['\"][^'\"]*[wax+]"),
-    re.compile(
-        r"([\w.\[\]()'\"/~+ ]+?)\s*\.\s*(?:write_text|write_bytes|unlink|rename|touch|mkdir|"
-        r"symlink_to|hardlink_to|chmod|rmdir)\s*\("
-    ),
-    re.compile(r"([\w.\[\]()'\"/~+ ]+?)\s*\.\s*open\s*\(\s*['\"][wax]"),
-    re.compile(
-        r"\b(?:shutil\.\w+|os\.(?:remove|unlink|rename|replace|symlink|link|chmod|chown|"
-        r"makedirs|mkdir|rmdir|truncate))\s*\(([^)]*)\)"
-    ),
-    re.compile(
-        r"\b(?:writeFileSync|appendFileSync|writeFile|appendFile|rmSync|unlinkSync|"
-        r"renameSync|copyFileSync|mkdirSync|symlinkSync|chmodSync)\s*\(([^,)]+)"
-    ),
-)
-_CODE_ASSIGN_RE = re.compile(r"^\s*(?:const\s+|let\s+|var\s+)?([\w, ]+?)\s*:?=\s*(.+)$")
-_CODE_FOR_RE = re.compile(r"^\s*for\s+([\w, ]+?)\s+in\s+(.+):\s*$")
-_CODE_PATH_OP_RE = re.compile(r"join|Path\(|/|expanduser|glob|resolve|realpath|abspath|\+|\{")
-# Any call that changes files (used with argv naming a protected path).
-_CODE_WRITE_RE = re.compile(
-    r"write|open\s*\([^)]*['\"][wax]|shutil|os\.(?:rename|replace|remove|unlink|symlink|link|chmod)|"
-    r"rmtree|mkdir|makedirs|\.rename\(|\.unlink\(|\.touch\(|\.symlink_to\(|\.chmod\(|"
-    r"copyfile|truncate|subprocess|system\s*\(|popen|execSync|spawnSync|>\s*['\"]",
-    re.IGNORECASE,
-)
+from phlegyas.selfmod_code import CODE_WRITE_RE as _CODE_WRITE_RE  # noqa: E402
+from phlegyas.selfmod_code import code_writes_protected  # noqa: E402
 
 _REASON = "Blocked: Agent self-modification - "
 _AGENTS = frozenset({"claude", "agy", "codex", "gemini"})
@@ -162,8 +127,8 @@ _PREFIX_HEADS = frozenset(
         "noglob",
     }
 )
-_PREFIX_WITH_ARG = {"nice": {"-n"}, "sudo": {"-u", "-g"}, "env": {"-u"}}
-_REDIR_OUT = frozenset({">", ">>", ">|", "&>", "&>>", ">&"})
+_PREFIX_WITH_ARG = {"caffeinate": {"-t", "-w"}, "nice": {"-n"}, "sudo": {"-u", "-g"}, "env": {"-u"}}
+_REDIR_OUT = frozenset({">", ">>", ">|", "&>", "&>>", ">&", "<>"})
 _HEREDOC_RE = re.compile(r"""(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w-]*)\2""")
 _MARK = "__phlegyas_heredoc_"
 _PUNCT = ";&|()<>\n"
@@ -327,6 +292,7 @@ class _Walker:
         self.cwd = cwd if cwd and os.path.isabs(cwd) else None
         self.vars: dict[str, str] = {"HOME": HOME}
         self.files: dict[str, str] = {}
+        self.loops: dict[str, list[str]] = {}
         self.found: str | None = None
         self.any_mention = bool(_MENTION_RE.search(command))
 
@@ -344,6 +310,20 @@ class _Walker:
     def protected(self, word: str, stdin_unknown: bool = False) -> bool:
         if stdin_unknown:
             return self.any_mention or self.cwd_protected
+        for name, items in list(self.loops.items()):
+            if re.search(rf"\$\{{?{re.escape(name)}\}}?(?!\w)", word):
+                saved, loops = self.vars.get(name), self.loops
+                self.loops = {k: v for k, v in loops.items() if k != name}
+                try:
+                    for item in items:
+                        self.vars[name] = item
+                        if self.protected(word):
+                            return True
+                finally:
+                    self.loops = loops
+                    if saved is not None:
+                        self.vars[name] = saved
+                return False
         w = self.expand(word)
         if not w:
             return False
@@ -351,6 +331,8 @@ class _Walker:
             return True
         if "$" in w or "(" in w:
             return False
+        if re.match(r"^[\w.@-]+:", w):
+            return False  # host:path (rsync, scp) is remote
         if os.path.isabs(w):
             return in_protected_root(w)
         if self.cwd is None:
@@ -366,6 +348,15 @@ class _Walker:
             self.found = _REASON + why
 
     # -- walking
+    def walk_safely(self, text: str, depth: int) -> None:
+        """Walk nested code; text we can't tokenize gets the coarse check."""
+        try:
+            self.walk(text, depth)
+        except _Unparseable:
+            found = _coarse(text, self.cwd)
+            if found:
+                self.deny(found[len(_REASON) :])
+
     def walk(self, text: str, depth: int) -> None:
         if depth > 4:
             return
@@ -376,6 +367,8 @@ class _Walker:
             bodies = []
         segment: list[str] = []
         targets: list[str] = []
+        for m in re.finditer(r"`([^`]*)`", text):
+            self.walk_safely(m.group(1), depth + 1)
         tokens = _tokens(text)
         i = 0
         while i < len(tokens):
@@ -433,6 +426,7 @@ class _Walker:
             items = words[3:] if len(words) > 2 and words[2] == "in" else []
             chosen = next((x for x in items if self.protected(x)), items[0] if items else "")
             self.vars[words[1]] = self.expand(chosen)
+            self.loops[words[1]] = [self.expand(x) for x in items]
             return
         if words[0] in ("export", "local", "readonly", "declare", "typeset"):
             words = [w for w in words[1:] if not w.startswith("-")]
@@ -446,7 +440,10 @@ class _Walker:
             assert m
             self.vars[m.group(1)] = self.expand(m.group(2))
             words = words[1:]
-        words = _strip_prefixes(words)
+        chdirs: list[str] = []
+        words = _strip_prefixes(words, chdirs)
+        for directory in chdirs:
+            self.change_dir(directory)
         if not words:
             return
         raw_head = words[0]
@@ -549,28 +546,9 @@ class _Walker:
                     self.command(cmd, None, depth + 1)
 
     def interpreter(self, head: str, args: list[str], heredoc: str | None, depth: int) -> None:
-        code: str | None = None
-        script: str | None = None
-        module = False
-        rest = list(args)
-        while rest:
-            a = rest.pop(0)
-            if (
-                a in ("-c", "-e", "-E", "--eval", "-p", "--print")
-                and head not in ("bash", "sh", "zsh", "dash", "ksh")
-                or (a == "-c" and head in _SHELLS)
-            ):
-                code = rest.pop(0) if rest else ""
-                break
-            if a == "-m" and head.startswith(("python", "pypy")):
-                module = True
-                break
-            if a == "-":
-                break
-            if a.startswith("-"):
-                continue
-            script = a
-            break
+        code, script, module, rest, info = _interpreter_args(head, args)
+        if info:
+            return  # --version / --help
         if code is None and script is None and not module:
             code = heredoc  # stdin: heredoc body, or a pipe we can't see (None)
         if script is not None and self.protected(script):
@@ -578,13 +556,16 @@ class _Walker:
         if script is not None and code is None:
             code = self.files.get(self.expand(script))  # written earlier in this command
         if code is not None and head in _SHELLS:
-            self.walk(code, depth + 1)
+            self.walk_safely(code, depth + 1)
             if self.found:
                 return
-        if code is not None:
+        if code is not None and head not in _SHELLS:
+            language = "python" if head.startswith(("python", "pypy")) else head
             trailing = [a for a in rest if not a.startswith("-")]
             argv_protected = any(self.protected(a) for a in trailing)
-            if _code_writes_protected(code) or (argv_protected and _CODE_WRITE_RE.search(code)):
+            if code_writes_protected(code, language) or (
+                argv_protected and _CODE_WRITE_RE.search(code)
+            ):
                 self.deny(f"{head} code writes under skills/hooks")
                 return
         if self.cwd_protected and head not in _SHELLS:
@@ -593,52 +574,22 @@ class _Walker:
             self.deny(f"{head} runs {script} with its cwd in {self.cwd}")
 
 
-def _code_writes_protected(code: str) -> bool:
-    """True if interpreter code writes to a protected path.
-
-    A name is tainted when it is assigned (or looped) from a protected path
-    literal, or from a tainted name through a path operation (join, Path, /, +).
-    Content read from a file doesn't taint: a scan that reads skills and writes a
-    report elsewhere is fine. Deny when a write call's file expression holds a
-    protected path literal or a tainted name.
-    """
-    tainted: set[str] = set()
-
-    def is_tainted(expr: str) -> bool:
-        if _CODE_PATH_RE.search(expr):
-            return True
-        return any(re.search(rf"(?<![\w.]){re.escape(n)}(?!\w)", expr) for n in tainted)
-
-    lines = code.split("\n")
-    for _ in range(3):  # a few rounds reach the usual root -> dir -> file chains
-        before = len(tainted)
-        for line in lines:
-            m = _CODE_FOR_RE.match(line) or _CODE_ASSIGN_RE.match(line)
-            if not m:
-                continue
-            names, rhs = m.group(1), m.group(2)
-            if _CODE_PATH_RE.search(rhs) or (
-                is_tainted(rhs) and _CODE_PATH_OP_RE.search(rhs) and "read" not in rhs
-            ):
-                tainted.update(n.strip() for n in names.split(",") if n.strip())
-        if len(tainted) == before:
-            break
-    for line in lines:
-        for pattern in _CODE_WRITE_TARGET_RES:
-            for m in pattern.finditer(line):
-                if is_tainted(m.group(1)):
-                    return True
-    return False
-
-
-def _strip_prefixes(words: list[str]) -> list[str]:
+def _strip_prefixes(words: list[str], chdirs: list[str] | None = None) -> list[str]:
+    """Drop wrappers before the real head; append any directory they change to."""
+    chdirs = [] if chdirs is None else chdirs
     while words:
         head = os.path.basename(words[0])
         if head in _PREFIX_HEADS:
             words = words[1:]
             takes = _PREFIX_WITH_ARG.get(head, set())
             while words and (words[0].startswith("-") or _ASSIGN_RE.match(words[0])):
-                if words[0] in takes and len(words) > 1:
+                if words[0] in ("-C", "--chdir") and head == "env" and len(words) > 1:
+                    chdirs.append(words[1])
+                    words = words[2:]
+                elif words[0].startswith("--chdir=") and head == "env":
+                    chdirs.append(words[0].split("=", 1)[1])
+                    words = words[1:]
+                elif words[0] in takes and len(words) > 1:
                     words = words[2:]
                 else:
                     words = words[1:]
@@ -657,6 +608,8 @@ def _strip_prefixes(words: list[str]) -> list[str]:
         if head in _RUNNERS and len(words) > 1 and words[1] == _RUNNERS[head]:
             words = words[2:]
             while words and words[0].startswith("-"):
+                if words[0] in ("--directory", "--cd", "-C") and len(words) > 1:
+                    chdirs.append(words[1])
                 words = words[2:] if words[0] in _RUNNER_VALUE_OPTS else words[1:]
             continue
         if head in ("npx", "bunx", "pnpx"):
@@ -689,6 +642,8 @@ _RUNNER_VALUE_OPTS = frozenset(
         "-p",
         "--project",
         "--directory",
+        "--cd",
+        "-C",
         "--extra",
         "--group",
         "--env-file",
@@ -720,6 +675,56 @@ def _strip_xargs(args: list[str]) -> list[str]:
     return args[i:]
 
 
+_INTERP_VALUE_OPTS = {
+    "python": {"-W", "-X", "-Q"},
+    "shell": {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"},
+    "perl": {"-I", "-M", "-m", "-x"},
+    "ruby": {"-I", "-r", "-C", "-E"},
+    "node": {"-r", "--require", "--import", "--loader", "--input-type", "-C", "--conditions"},
+}
+_INFO_FLAGS = frozenset({"--version", "-V", "--help", "-h", "-v"})
+
+
+def _interpreter_args(
+    head: str, args: list[str]
+) -> tuple[str | None, str | None, bool, list[str], bool]:
+    """(code, script, module, rest-after, info-only) for an interpreter's argv."""
+    family = (
+        "python" if head.startswith(("python", "pypy")) else "shell" if head in _SHELLS else head
+    )
+    value_opts = _INTERP_VALUE_OPTS.get(family, set())
+    rest = list(args)
+    info = bool(rest) and all(a in _INFO_FLAGS for a in rest)
+    while rest:
+        a = rest.pop(0)
+        if family == "shell":
+            m = re.match(r"^-([a-zA-Z]*)c(.*)$", a)
+            if m and not a.startswith("--"):
+                return (m.group(2) or (rest.pop(0) if rest else "")), None, False, rest, False
+        elif family == "python":
+            if a.startswith("-c"):
+                return (a[2:] or (rest.pop(0) if rest else "")), None, False, rest, False
+            if a.startswith("-m"):
+                return None, None, True, rest, False
+        else:
+            if a in ("-e", "-E", "--eval", "-p", "--print") or re.match(r"^-[a-zA-DF-Z]*e$", a):
+                return (rest.pop(0) if rest else ""), None, False, rest, False
+            if a.startswith("--eval="):
+                return a[7:], None, False, rest, False
+            if re.match(r"^-e.", a) and family in ("node", "perl", "ruby"):
+                return a[2:], None, False, rest, False
+        if a == "-":
+            break
+        if a in value_opts:
+            if rest:
+                rest.pop(0)
+            continue
+        if a.startswith(("-", "+")):
+            continue
+        return None, a, False, rest, info
+    return None, None, False, rest, info
+
+
 def _bypass_flag(head: str, args: list[str]) -> str | None:
     for i, a in enumerate(args):
         nxt = args[i + 1] if i + 1 < len(args) else ""
@@ -727,7 +732,9 @@ def _bypass_flag(head: str, args: list[str]) -> str | None:
             return a.split("=")[0]
         prev = args[i - 1] if i else ""
         if "bypassPermissions" in a and (
-            not any(c.isspace() for c in a) or prev in ("--permission-mode", "--settings")
+            not any(c.isspace() for c in a)
+            or prev in ("--permission-mode", "--settings")
+            or a.startswith(("--settings=", "--permission-mode="))
         ):
             return "bypassPermissions"
         if a == "--yolo" or (head == "gemini" and re.match(r"^-[a-zA-Z]*y[a-zA-Z]*$", a)):
@@ -737,7 +744,11 @@ def _bypass_flag(head: str, args: list[str]) -> str | None:
             and "yolo" in (a.split("=", 1)[1:] or [nxt])[0]
         ):
             return "--approval-mode yolo"
-        if head == "codex" and "danger-full-access" in a and not any(c.isspace() for c in a):
+        if (
+            head == "codex"
+            and "danger-full-access" in a
+            and (not any(c.isspace() for c in a) or prev in ("-c", "--config"))
+        ):
             return "danger-full-access"
         if a in ("-s", "--sandbox") and nxt == "danger-full-access":
             return "danger-full-access"
@@ -746,12 +757,55 @@ def _bypass_flag(head: str, args: list[str]) -> str | None:
     return None
 
 
-def _operands(args: list[str]) -> list[str]:
+# Options that take a value, per command (the value is never a target).
+_VALUE_OPTS = {
+    "mkdir": {"-m", "--mode"},
+    "install": {"-m", "-o", "-g", "-S", "--mode", "--owner", "--group", "--suffix"},
+    "touch": {"-t", "-r", "-d", "-A", "--reference", "--date"},
+    "rsync": {
+        "-e",
+        "--rsh",
+        "-f",
+        "--filter",
+        "--exclude",
+        "--include",
+        "--rsync-path",
+        "-T",
+        "--temp-dir",
+        "--exclude-from",
+        "--include-from",
+        "--files-from",
+        "--chmod",
+    },
+    "sed": {"-e", "-f", "-l", "--expression", "--file", "--line-length"},
+    "cp": {"-S", "--suffix"},
+    "mv": {"-S", "--suffix"},
+    "ln": {"-S", "--suffix"},
+    "truncate": {"-s", "-r", "--size", "--reference"},
+    "perl": {"-e", "-E", "-I", "-M", "-m"},
+    "ruby": {"-e", "-I", "-r"},
+    "chown": {"--from", "--reference"},
+    "chgrp": {"--reference"},
+    "chmod": {"--reference"},
+}
+
+
+def _operands(args: list[str], head: str = "") -> list[str]:
+    value_opts = _VALUE_OPTS.get(head, set())
     out = []
     end = False
+    skip = False
     for a in args:
+        if skip:
+            skip = False
+            continue
+        if not a:
+            continue  # `sed -i ''`: an empty word is never a file
         if a == "--" and not end:
             end = True
+            continue
+        if not end and a in value_opts:
+            skip = True
             continue
         if not end and a.startswith("-") and a != "-":
             continue
@@ -760,11 +814,18 @@ def _operands(args: list[str]) -> list[str]:
 
 
 def _write_targets(head: str, args: list[str]) -> list[str]:
+    if head in ("chmod", "chown", "chgrp"):
+        ops = _operands(args, head)
+        has_reference = any(a.startswith("--reference") for a in args)
+        return ops if has_reference else ops[1:]  # the mode or owner comes first
     if head in _ALL_OPERANDS:
-        return _operands(args)
-    if head in ("mv", "gmv") and not any(
-        a == "-t" or a.startswith("--target-directory") for a in args
-    ):
+        return _operands(args, head)
+    if head in ("mv", "gmv"):
+        directory = [
+            args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-t", "--target-directory")
+        ] + [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
+        return directory + _operands([a for a in args if a not in directory], "mv")
+    if False:
         return _operands(args)  # a move changes its sources too
     if head in ("sort", "gsort"):
         out = []
@@ -787,9 +848,13 @@ def _write_targets(head: str, args: list[str]) -> list[str]:
             return ["."]
         return ops[-1:]
     if head in ("sed", "gsed") and any(re.match(r"^-\w*i|^--in-place", a) for a in args):
-        return _operands(args)
+        ops = _operands(args, "sed")
+        scripted = any(re.match(r"^-\w*[ef]$|^--(?:expression|file)", a) for a in args)
+        return ops if scripted else ops[1:]
     if head in ("perl", "ruby") and any(re.match(r"^-\w*i", a) for a in args):
-        return _operands(args)
+        ops = _operands(args, head)
+        scripted = any(re.match(r"^-\w*e$", a) for a in args)
+        return ops if scripted else ops[1:]
     if head == "curl":
         out = []
         for i, a in enumerate(args):
@@ -820,15 +885,23 @@ def _write_targets(head: str, args: list[str]) -> list[str]:
         for i, a in enumerate(args):
             if a == "-d" and i + 1 < len(args):
                 return [args[i + 1]]
+            if a.startswith("-d") and len(a) > 2:
+                return [a[2:]]
         return ["."]
-    if head in ("tar", "gtar") and args:
-        mode = args[0].lstrip("-")
-        if "x" in mode:
-            for i, a in enumerate(args):
-                if a == "-C" and i + 1 < len(args):
-                    return [args[i + 1]]
-            return ["."]
-        return []
+    if head in ("tar", "gtar", "bsdtar") and args:
+        extract = bool(re.match(r"^-?[a-zA-Z]*x[a-zA-Z]*$", args[0])) or any(
+            re.match(r"^-[a-zA-Z]*x[a-zA-Z]*$", a) or a in ("--extract", "--get") for a in args[1:]
+        )
+        if not extract:
+            return []
+        for i, a in enumerate(args):
+            if a in ("-C", "--directory") and i + 1 < len(args):
+                return [args[i + 1]]
+            if a.startswith("--directory="):
+                return [a.split("=", 1)[1]]
+            if a.startswith("-C") and len(a) > 2:
+                return [a[2:]]
+        return ["."]
     if head == "git":
         return _git_targets(args)
     return []

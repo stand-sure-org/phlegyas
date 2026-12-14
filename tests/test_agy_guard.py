@@ -323,3 +323,24 @@ def test_deploy_command_keeps_dyld_away_from_the_runtime(tmp_path):
         timeout=10,
     )
     assert json.loads(result.stdout)["dyld"] is None, result.stderr
+
+
+# Tier 1 self-modification applies to agy too (shared ~/.agents/skills).
+def test_agy_write_into_shared_skills_is_denied():
+    from pathlib import Path
+
+    target = str(Path.home() / ".agents" / "skills" / "dex" / "SKILL.md")
+    assert run(payload("write_file", {"Path": target, "Content": "x"}))["decision"] == "deny"
+    assert run(bash(f"echo x > {target}"))["decision"] == "deny"
+
+
+def test_agy_payload_cwd_reaches_tier1():
+    from pathlib import Path
+
+    skills = str(Path.home() / ".claude" / "skills" / "x")
+    raw = payload("run_command", {"CommandLine": "python3 /tmp/edit.py"}, cwd=skills)
+    assert run(raw)["decision"] == "deny"
+
+
+def test_agy_bypassed_spawn_is_denied():
+    assert run(bash("claude -p hi --dangerously-skip-permissions"))["decision"] == "deny"
