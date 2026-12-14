@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`git stash list -- --output=PATH` wrote any file, and Tier 2 approved it.** `git stash list` consumes `--` and passes the remaining words to `git log` as options, so `--output=` wrote anywhere the user can write. With `pytest` chained after it, that gave code execution. `git stash list` now takes no positionals, and `git stash show` refuses dash-shaped ones. This was present in 0.7.1 and earlier. Found in review by agy.
+
 ### Changed
 
 - **Tier 2 approves lists of safe commands.** `git status && git log -1` and `grep x f | head; ls` are approved when every part is. A `cd` or venv `source` is still allowed only at the start, and `;` only when there is none, because a failed `cd` would leave the next part in the wrong directory. Only parts that change nothing on disk (reads, and git `status`/`log`/`diff`/`show`/`branch`/`fetch`) may come before another part, because the whole list is checked before any of it runs: `git pull … && cat f` could otherwise read a symlink that the pull created. `||`, `&` and newlines are still refused. Over two weeks of real transcripts, this raised Tier 2's share of unique Bash commands from 6.5% to 9%.

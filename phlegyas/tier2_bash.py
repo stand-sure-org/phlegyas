@@ -352,8 +352,19 @@ _GIT = Spec(
         ),
         "stash": Spec(
             subcommands={
-                "list": Spec("safe git operation", valued={"--format": _ANY, "--pretty": _ANY}),
-                "show": Spec("safe git operation", flags=_fs("-p", "--stat"), max_pos=1),
+                # `stash list` eats `--` and passes the rest to `git log` as
+                # options (`-- --output=PATH` writes any file): no positionals.
+                "list": Spec(
+                    "safe git operation",
+                    valued={"--format": _ANY, "--pretty": _ANY},
+                    max_pos=0,
+                ),
+                "show": Spec(
+                    "safe git operation",
+                    flags=_fs("-p", "--stat"),
+                    max_pos=1,
+                    check=_no_dash_positional,
+                ),
             }
         ),
     }
@@ -676,8 +687,8 @@ _LEAVES_FILES_ALONE = frozenset(
         "true", "false", "hostname", "whoami", "uptime", "id", "whereis",
     }
 )  # fmt: skip
-# git subcommands that leave the work tree and index alone. `fetch` moves
-# remote-tracking refs only.
+# git subcommands that leave the work tree and index alone. `fetch` writes
+# refs under .git (remote-tracking, and tags with --tags), never the work tree.
 _GIT_LEAVES_FILES_ALONE = frozenset({"status", "log", "diff", "show", "branch", "fetch"})
 _GIT_STASH_LEAVES_FILES_ALONE = frozenset({"list", "show"})
 

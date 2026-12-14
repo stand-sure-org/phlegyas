@@ -209,3 +209,30 @@ def sub_secret(tmp_path):
 )
 def test_lists_keep_the_conservative_secret_scan(sub_secret, command):
     assert bash_reaches_secret(command, str(sub_secret))
+
+
+# Gemini re-review of #59: `git stash list` eats `--` and hands the rest to
+# `git log` as options, so `-- --output=PATH` wrote any file (on main too).
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git stash list -- --output=conftest.py",
+        'git stash list --format="format:x" -- --output=/tmp/out.txt',
+        "git stash list -- -p",
+        "git stash list stash@{0}",
+        "git stash list x",
+        "git stash show -- --output=x.txt",
+        "git stash show -- -p",
+        'git stash list --format="format:x" -- --output=conftest.py && pytest -q',
+    ],
+)
+def test_git_stash_takes_no_option_shaped_positionals(detector, command):
+    assert detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "command", ["git stash list", "git stash show -p", "git stash show stash@1"]
+)
+def test_plain_git_stash_reads_stay_safe(detector, command):
+    ok, _ = detector.is_safe("Bash", {"command": command})
+    assert ok is True, command
