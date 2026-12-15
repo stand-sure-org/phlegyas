@@ -11,6 +11,10 @@ line to put it in place, on stderr.
     sudo install -o root -g wheel -m 644 /tmp/trusted.json \\
         "/Library/Application Support/Phlegyas/trusted-scripts.json"
 
+    # A program pinned for some subcommands only (path must be called in full):
+    phlegyas-trust ~/.local/bin/mytool --subcommand audit --subcommand "pr watch" \\
+        --deny-flag "pr watch:--on-merge" --note "v0.1.0" > /tmp/trusted.json
+
     phlegyas-trust --list
     phlegyas-trust --verify
     phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install
@@ -46,7 +50,41 @@ def _emit(store: ScriptTrustStore) -> None:
     )
 
 
+def cmd_trust_binary(args: argparse.Namespace) -> int:
+    if args.with_:
+        print("Error: --with is for scripts; a pinned binary takes --subcommand", file=sys.stderr)
+        return 1
+    subcommands = [s.split() for s in args.subcommand]
+    names = {" ".join(words) for words in subcommands}
+    deny: dict[str, list[str]] = {}
+    for spec in args.deny_flag or ():
+        sub, sep, flag = spec.rpartition(":")
+        sub = " ".join(sub.split())
+        if not sep or sub not in names:
+            print(f"Error: --deny-flag {spec!r} must name a listed subcommand", file=sys.stderr)
+            return 1
+        deny.setdefault(sub, []).append(flag)
+    store = _load(args.store)
+    try:
+        entry = store.trust_binary(args.path, subcommands, deny_flags=deny, note=args.note)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Pinning {Path(args.path).resolve()} ({entry['content_hash']}) "
+        f"for subcommands: {', '.join(sorted(names))}",
+        file=sys.stderr,
+    )
+    _emit(store)
+    return 0
+
+
 def cmd_trust(args: argparse.Namespace) -> int:
+    if args.subcommand:
+        return cmd_trust_binary(args)
+    if args.deny_flag:
+        print("Error: --deny-flag needs --subcommand", file=sys.stderr)
+        return 1
     store = _load(args.store)
     try:
         entry = store.trust(args.path, note=args.note, dependencies=args.with_ or ())
@@ -71,9 +109,26 @@ def cmd_revoke(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    entries = _load(args.store).list_trusted()
+    store = _load(args.store)
+    entries = store.list_trusted()
+    binaries = store.list_binaries()
+    if binaries:
+        print(f"Pinned binaries ({len(binaries)}), full path only:")
+        for path, entry in sorted(binaries.items()):
+            print(f"\n  {path}")
+            print(f"    hash:        {entry['content_hash']}")
+            print(f"    approved_at: {entry.get('approved_at', '?')}")
+            if entry.get("note"):
+                print(f"    note:        {entry['note']}")
+            for sub in entry["subcommands"]:
+                refused = sub.get("deny_flags")
+                extra = f" (refuses {', '.join(refused)})" if refused else ""
+                print(f"    subcommand:  {' '.join(sub['words'])}{extra}")
+        if entries:
+            print()
     if not entries:
-        print("No trusted scripts.")
+        if not binaries:
+            print("No trusted scripts.")
         return 0
     print(f"Trusted scripts ({len(entries)}):")
     for path, entry in sorted(entries.items()):
@@ -91,7 +146,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     store = _load(args.store)
     problems = store.verify()
     if not problems:
-        print(f"All {len(store.list_trusted())} trusted script(s) verified.")
+        n_bin = len(store.list_binaries())
+        binaries = f" and {n_bin} pinned binar{'y' if n_bin == 1 else 'ies'}" if n_bin else ""
+        print(f"All {len(store.list_trusted())} trusted script(s){binaries} verified.")
         return 0
     print(f"Found {len(problems)} problem(s):", file=sys.stderr)
     for p in problems:
@@ -119,6 +176,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="DEP",
         help="Also pin a file the script sources or runs (repeatable)",
+    )
+    parser.add_argument(
+        "--subcommand",
+        action="append",
+        metavar="WORDS",
+        help='Pin PATH as a binary for this subcommand only, e.g. "hooks doctor" (repeatable)',
+    )
+    parser.add_argument(
+        "--deny-flag",
+        action="append",
+        metavar="SUBCOMMAND:FLAG",
+        help='A flag a pinned subcommand must not get, e.g. "pr watch:--on-merge"',
     )
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--list", action="store_true", help="List trusted scripts")
