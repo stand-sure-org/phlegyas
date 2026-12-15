@@ -7,9 +7,17 @@ global hook knobs (`hooks.*`). Allow: reading config, `push -n` (a dry run), and
 the same variables on commands that aren't git (`pre-commit install`).
 """
 
+import shlex
+
 import pytest
 
 from phlegyas.tier1_dangerous import DangerousPatternDetector
+
+
+def _nest(command, shell, depth):
+    for _ in range(depth):
+        command = f"{shell} -c {shlex.quote(command)}"
+    return command
 
 
 @pytest.fixture
@@ -110,6 +118,18 @@ def _bash(detector, command):
         "F=--no-verify; git commit $F -m x",
         'F=--no-verify && git push "$F" origin feat/x',
         "git commit $FLAGS --no-verify -m x",
+        # walker review: variable heads, xargs, find -exec, case, prefixes
+        "G=git; $G commit -n -m x",
+        "echo | xargs git commit --no-verify -m x",
+        "find . -maxdepth 0 -exec git commit -n -m x ';'",
+        "GIT commit -n -m x",
+        "Git push --no-verify",
+        "exec git commit -n -m x",
+        "command git commit -n -m x",
+        "nohup git push --no-verify &",
+        "nice -n 5 git commit -n -m x",
+        "time git commit -n -m x",
+        _nest("git commit --no-verify -m x", "sh", 6),
     ],
 )
 def test_git_hook_bypasses_are_denied(detector, command):

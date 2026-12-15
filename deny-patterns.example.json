@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "deny": [
+    {
+      "command": ["mytool", "hooks", "install-global"],
+      "unless_flags": ["--print-commands", "--dry-run", "--help", "-h"],
+      "reason": "installing global git hooks needs a human"
+    },
+    {
+      "command": ["mytool", "db", "drop"],
+      "reason": "dropping a database needs a human"
+    }
+  ]
+}

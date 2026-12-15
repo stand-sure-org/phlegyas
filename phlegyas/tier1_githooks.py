@@ -33,6 +33,7 @@ from phlegyas.tier1_selfmod import (
     _REDIR_OUT,
     _extract_heredocs,
     _strip_prefixes,
+    _strip_xargs,
     _substitutions,
     _tokens,
     _Unparseable,
@@ -118,7 +119,7 @@ def _hook_section(section: str) -> bool:
 
 def check_bash(command: str) -> str | None:
     """A reason when the command bypasses git hooks, else None."""
-    if not isinstance(command, str) or "git" not in command:
+    if not isinstance(command, str) or "git" not in command.casefold():
         return None
     walker = _Walker(command)
     walker.walk_safely(command, 0)
@@ -144,7 +145,10 @@ class _Walker:
             self.coarse(text)
 
     def walk(self, text: str, depth: int) -> None:
-        if depth > 4 or self.found:
+        if self.found:
+            return
+        if depth > 4:
+            self.coarse(text)  # nested past what we walk: the plain-text check
             return
         try:
             text, bodies = _extract_heredocs(text)
@@ -182,7 +186,7 @@ class _Walker:
     def coarse(self, text: str) -> None:
         """Text that doesn't tokenize: deny the plain shapes on one line."""
         for line in re.split(r"[;&|\n]", text):
-            if not re.search(r"(?:^|\s|/)git\s", line):
+            if not re.search(r"(?:^|[\s/'\"(])git\s", line, re.IGNORECASE):
                 continue
             if _bypass_text(line):
                 self.deny("hook bypass on a git command line (unparsed command)")
@@ -223,8 +227,25 @@ class _Walker:
         if not words:
             self.vars.update(env)  # `F=--no-verify` alone: a variable for later
             return
-        head = os.path.basename(words[0])
+        # `$G commit` with G=git; and macOS file systems ignore case (`GIT` runs git).
+        head = os.path.basename(self.expand(words[0])).casefold()
         args = words[1:]
+        if head == "xargs":
+            rest = _strip_xargs(args)
+            if rest:
+                self.command(rest, None, depth + 1)
+            return
+        if head == "find":
+            for i, a in enumerate(args):
+                if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                    cmd = []
+                    for b in args[i + 1 :]:
+                        if b in (";", "+", "\\;"):
+                            break
+                        cmd.append(b)
+                    if cmd:
+                        self.command(cmd, None, depth + 1)
+            return
         if head in _SHELLS:
             code = _shell_code(args)
             if code is None:
@@ -235,8 +256,12 @@ class _Walker:
         if head == "eval":
             self.walk_safely(" ".join(args), depth + 1)
             return
+        self.simple(head, [self.expand(a) for a in args], {**self.vars, **env})
+
+    def simple(self, head: str, args: list[str], env: dict[str, str]) -> None:
+        """One resolved simple command (prefixes stripped, variables expanded)."""
         if head == "git":
-            self.git({**self.vars, **env}, [self.expand(a) for a in args])
+            self.git(env, args)
 
     def expand(self, word: str) -> str:
         def sub(m: re.Match[str]) -> str:

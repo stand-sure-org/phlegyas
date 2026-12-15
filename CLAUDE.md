@@ -372,6 +372,27 @@ sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json "/Library/Applicati
 
 See `safe-patterns.example.json` in the repo root for a complete example with Terraform, kubectl, and custom MCP tool patterns.
 
+## Private Tier 1 Deny Rules
+
+`phlegyas/tier1_deny.py` loads deny rules from `/Library/Application Support/Phlegyas/deny-patterns.json`, so rules for private tools never ship in the public code. A deny list only tightens, so it applies whoever owns the file. Install it root-owned anyway (as below), or an agent could delete a rule; an unprotected file logs a `deny_patterns_unprotected` warning.
+
+```json
+{
+  "version": 1,
+  "deny": [
+    {"command": ["mytool", "hooks", "install-global"],
+     "unless_flags": ["--print-commands", "--dry-run"],
+     "reason": "installing global git hooks needs a human"}
+  ]
+}
+```
+
+A rule matches a command whose head (basename) is `command[0]` and whose non-option words contain the rest of `command` as a contiguous run, unless an argument is one of `unless_flags` (or `flag=value`). Commands are found through `sudo`/`env`/`cd … &&` prefixes, pipes, `bash -c`, `eval`, `$(...)`, heredoc-fed shells and variables. A missing or malformed file means no private rules. See `deny-patterns.example.json`.
+
+```bash
+sudo install -o root -g wheel -m 644 /tmp/deny-patterns.json "/Library/Application Support/Phlegyas/deny-patterns.json"
+```
+
 ## Slack Escalation
 
 When Tier 3 returns `ask_user` and Slack is configured, phlegyas escalates the decision to a human via an interactive Slack message with Approve/Deny buttons instead of falling back to an automatic deny.
@@ -601,6 +622,7 @@ phlegyas/
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
   tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks and ~/.config/git/hooks writes, bypassed agent spawns)
   tier1_githooks.py        # Tier 1: git hook bypass (--no-verify, core.hooksPath, SKIP=/ALLOW_*=, hooks.* config)
+  tier1_deny.py            # Tier 1: private deny rules from root-owned deny-patterns.json
   selfmod_code.py          # Interpreter code (Python via ast) that writes to skills/hooks
   tier2_safe.py            # Tier 2: Safe operation detection (tools, paths, project scope)
   tier2_bash.py            # Tier 2 Bash allow-list: heads, subcommands, flags, positionals
@@ -622,6 +644,7 @@ tests/
   conftest.py                  # Shared fixtures and test data
   test_tier1_dangerous.py      # Tier 1 tests
   test_tier1_githooks.py       # Tier 1 git hook-bypass tests
+  test_tier1_deny.py           # Tier 1 private deny rules (deny-patterns.json)
   test_tier2_safe.py           # Tier 2 tests
   test_tier2_allowlist.py      # Tier 2 Bash allow-only: red-team inputs, kept shapes, path facts
   test_tier2_safe_custom.py    # Custom safe patterns tests
