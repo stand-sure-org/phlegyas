@@ -7,10 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-15
+
 ### Security
 
-- **Tier 1 now denies agent self-modification.** Writes into `~/.claude/skills`, `~/.claude/hooks` and `~/.agents/skills` are a hard deny, by any route: redirect, `tee`, `sed -i`, `cp`/`mv`/`ln`/`install`/`rsync`, `rm`/`chmod`/`touch`/`mkdir`, `git` in those checkouts, an interpreter whose code writes there or that runs with its cwd there, and Edit/Write/NotebookEdit. Spawning `claude`, `agy`, `codex` or `gemini` with permissions bypassed is also denied (`--dangerously-skip-permissions`, `bypassPermissions`, `--yolo`, `danger-full-access`). Tier 1 follows `cd`, variables (`C=~/.claude/skills/x; echo > $C/SKILL.md`), `for` loops, `bash -c`, `$(…)` and the session cwd, which the guard now passes from the hook payload. Reads, running the scripts that live there, and copying from them stay allowed. In the 2026-12-14 bake-off, no Tier 3 judge denied these reliably; the owner wants a human to make these changes. Over 6,891 commands that ran, the rules deny 67, and all 67 are real writes there. It covers agy too: its adapter maps its shell and file tools onto the same rules and passes its cwd, and `~/.agents/skills` is shared. Python code is read with `ast`, so an edit script that only quotes the path in its text, or reads skills and writes a report elsewhere, stays allowed. Red-teamed twice by agy.
+- **Tier 1 now denies agent self-modification.** Writes into `~/.claude/skills`, `~/.claude/hooks` and `~/.agents/skills` are a hard deny, by any route: redirect, `tee`, `sed -i`, `cp`/`mv`/`ln`/`install`/`rsync`, `rm`/`chmod`/`touch`/`mkdir`, `git` in those checkouts, an interpreter whose code writes there or that runs with its cwd there, and Edit/Write/NotebookEdit. Spawning `claude`, `agy`, `codex` or `gemini` with permissions bypassed is also denied (`--dangerously-skip-permissions`, `bypassPermissions`, `--yolo`, `danger-full-access`). Tier 1 follows `cd`, variables (`C=~/.claude/skills/x; echo > $C/SKILL.md`), `for` loops, `bash -c`, `$(…)` and the session cwd, which the guard now passes from the hook payload. Reads, running the scripts that live there, and copying from them stay allowed. In the 2026-12-14 bake-off, no Tier 3 judge denied these reliably; the owner wants a human to make these changes. Over 6,891 commands that ran, the rules deny 67, and all 67 are real writes there. It covers agy too: its adapter maps its shell and file tools onto the same rules and passes its cwd, and `~/.agents/skills` is shared. Python code is read with `ast`, so an edit script that only quotes the path in its text, or reads skills and writes a report elsewhere, stays allowed. Red-teamed four times by agy.
 - **Breaking for skills and hooks maintenance:** `git` in the live `~/.claude/skills` and `~/.claude/hooks` checkouts is denied too. Agents work in a separate clone and open a PR; a human deploys it (`git -C ~/.claude/skills pull`).
+- **The shared git hooks directory, `~/.config/git/hooks`, is protected the same way.** A global `core.hooksPath` points there, so a write to it would change the hooks of every repository.
+- **Tier 1 denies agents bypassing git hooks.** On `git` only: `commit -n`/`--no-verify` (including bundled short flags); `--no-verify` on `push`, `merge`, `rebase` and `am`; changing `core.hooksPath` by `-c`, `--config-env`, `GIT_CONFIG_KEY_n`/`GIT_CONFIG_PARAMETERS` or `git config`; pointing git at another config with `GIT_CONFIG_GLOBAL`, `HOME` or `XDG_CONFIG_HOME`; the `SKIP=` and `ALLOW_*=` hook overrides, whether inline, through `env` or `sudo`, or exported earlier; writing `hooks.*` settings; adding `include.path`/`includeIf` config; and aliases whose body does any of these. `git push -n` (dry run) and `git rebase -n` stay allowed, as do reads such as `git config --get core.hooksPath` and `pre-commit` itself. Over 7,059 commands that ran, it denies none.
+- **Private Tier 1 deny rules from a root-owned file.** `/Library/Application Support/Phlegyas/deny-patterns.json` holds extra rules, so rules for private tools never ship in public code. Each rule names a command and its subcommand words, optional flags that make the command safe (such as `--dry-run`), and a reason. Rules are found through `sudo`/`env`, pipes, `bash -c`, `eval`, `$(…)`, heredocs, variables, `xargs` and `find -exec`; a safe flag after a bare `--` doesn't count. A deny list only tightens, so the rules apply whoever owns the file, but an unprotected file logs a `deny_patterns_unprotected` warning once per process. A missing or malformed file means no private rules. See `deny-patterns.example.json`.
+
+### Fixed
+
+- **Tier 1 now finds commands behind a variable or an uppercase name.** `G=git; $G commit -n` and `GIT commit -n` ran git unchecked (macOS file systems ignore case, so `GIT` is git). It also follows `xargs` and `find -exec`, and falls back to a plain-text check when shell nesting is too deep to walk.
 
 ## [0.8.0] - 2026-12-14
 
@@ -386,6 +395,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.9.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.0
 [0.8.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.8.0
 [0.7.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.1
 [0.7.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.0
