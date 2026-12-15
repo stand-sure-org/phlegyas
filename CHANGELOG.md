@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Pinned binaries: Tier 2.5 trusts a program by hash AND subcommand.** A `binaries` section in `trusted-scripts.json` pins a program by SHA-256 for listed subcommands only, and each subcommand can refuse flags. A call matches only when it runs the pinned file by its full path, the words right after it are a listed subcommand (no flags before it), no refused flag is given, and the hash matches. Binaries may be up to 64 MiB (scripts keep 1 MiB). `phlegyas-trust PATH --subcommand "hooks doctor" --deny-flag "pr watch:--on-merge"` prints the entry; `--list` and `--verify` show binaries. Agents must call the binary by its full path: a bare name still goes to the normal permission prompts.
+
+### Upgrading
+
+- Install the new runtime before a store with a `binaries` section. Older runtimes skip that section, so a rollback approves nothing rather than every subcommand.
+
 ### Security
 
 - **A broken `deny-patterns.json` no longer switches the private rules off quietly.** The file is parsed strictly, and an unreadable file (say, installed `-m 600`) counts as broken, not missing. A broken file falls back to the root-owned `deny-patterns.prev.json`, with a `deny_patterns_fallback` note in `guard.jsonl`. With no good previous file, the guard asks on every call until it is fixed (agy: `force_ask`); in `-p` runs and unattended agents that ask is a deny. The self-test reports a broken file without failing.

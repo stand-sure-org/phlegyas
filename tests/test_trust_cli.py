@@ -153,3 +153,35 @@ class TestParser:
         import phlegyas.trust_cli as cli
 
         assert not hasattr(cli, "pieces_checkpoint")
+
+
+class TestTrustBinary:
+    def test_pins_a_binary_for_listed_subcommands(self, script, installed, capsys):
+        argv = [str(script), "--subcommand", "audit", "--subcommand", "pr watch"]
+        argv += ["--deny-flag", "pr watch:--on-merge", "--note", "v0.1.0"]
+        assert main(argv) == 0
+        data, err = _emitted(capsys)
+        entry = data["binaries"][str(script.resolve())]
+        assert entry["subcommands"] == [
+            {"words": ["audit"]},
+            {"words": ["pr", "watch"], "deny_flags": ["--on-merge"]},
+        ]
+        assert "for subcommands: audit, pr watch" in err
+
+    def test_deny_flag_needs_a_listed_subcommand(self, script, installed, capsys):
+        argv = [str(script), "--subcommand", "audit", "--deny-flag", "fix:--apply"]
+        assert main(argv) == 1
+        assert "fix" in capsys.readouterr().err
+
+    def test_with_and_subcommand_do_not_mix(self, script, dep, installed, capsys):
+        assert main([str(script), "--subcommand", "audit", "--with", str(dep)]) == 1
+
+    def test_list_and_verify_show_binaries(self, script, installed, capsys):
+        main([str(script), "--subcommand", "audit"])
+        data, _ = _emitted(capsys)
+        installed(json.dumps(data))
+        assert main(["--list"]) == 0
+        out = capsys.readouterr().out
+        assert "Pinned binaries (1)" in out and "subcommand:  audit" in out
+        assert main(["--verify"]) == 0
+        assert "1 pinned binary" in capsys.readouterr().out

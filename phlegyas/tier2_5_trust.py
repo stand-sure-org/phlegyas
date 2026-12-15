@@ -67,6 +67,10 @@ TRUST_STORE_PATH = DEFAULT_TRUST_STORE_PATH  # read at call time; tests repoint 
 REQUIRED_UID = _policy.REQUIRED_UID
 
 MAX_HASHED_BYTES = 1024 * 1024  # scripts and their dependencies
+MAX_BINARY_BYTES = 64 * 1024 * 1024  # pinned binaries (the `binaries` section)
+BINARIES_KEY = "binaries"
+_BINARY_KEYS = {"content_hash", "subcommands", "approved_by", "approved_at", "note"}
+_SUBCOMMAND_KEYS = {"words", "deny_flags"}
 MAX_STORE_BYTES = 1024 * 1024
 
 # Anywhere in the raw command: these run code or start a new command even
@@ -87,17 +91,18 @@ class _TooLarge(Exception):
     pass
 
 
-def _hash_file(path: str) -> str:
+def _hash_file(path: str, limit: int | None = None) -> str:
     """SHA-256 of a regular file. Never blocks on FIFOs; caps the size."""
+    limit = MAX_HASHED_BYTES if limit is None else limit  # read at call time
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise _NotRegular(path)
-        if st.st_size > MAX_HASHED_BYTES:
+        if st.st_size > limit:
             raise _TooLarge(path)
         digest = hashlib.sha256()
-        remaining = MAX_HASHED_BYTES + 1
+        remaining = limit + 1
         while remaining > 0:
             chunk = os.read(fd, min(65536, remaining))
             if not chunk:
@@ -128,6 +133,76 @@ def _valid_entry(path: object, entry: object) -> bool:
     return isinstance(deps, dict) and all(
         isinstance(p, str) and p.startswith("/") and _valid_hash(h) for p, h in deps.items()
     )
+
+
+def _valid_binary(path: object, entry: object) -> bool:
+    """A pinned binary: absolute path, hash, and a non-empty list of subcommands."""
+    if not isinstance(path, str) or not path.startswith("/") or not isinstance(entry, dict):
+        return False
+    if set(entry) - _BINARY_KEYS or not _valid_hash(entry.get("content_hash")):
+        return False
+    subs = entry.get("subcommands")
+    if not isinstance(subs, list) or not subs:
+        return False
+    for sub in subs:
+        if not isinstance(sub, dict) or set(sub) - _SUBCOMMAND_KEYS:
+            return False
+        words, deny = sub.get("words"), sub.get("deny_flags", [])
+        if not isinstance(words, list) or not words:
+            return False
+        if not all(isinstance(w, str) and w and not w.startswith("-") for w in words):
+            return False
+        if not isinstance(deny, list) or not all(
+            isinstance(f, str) and f.startswith("-") for f in deny
+        ):
+            return False
+    return True
+
+
+def _allowed_subcommand(subcommands: list[dict], args: list[str]) -> bool:
+    """The words right after the binary are a listed subcommand, with no refused flag.
+
+    No flags may come before the subcommand: a flag's value could pose as one
+    (``tool --config audit hooks install-global``).
+    """
+    for sub in subcommands:
+        words = sub["words"]
+        if args[: len(words)] != words:
+            continue
+        deny = sub.get("deny_flags", [])
+        if any(a == f or a.startswith(f + "=") for a in args for f in deny):
+            return False
+        return True
+    return False
+
+
+def invoked_binary(command: object) -> tuple[str, list[str]] | None:
+    """(absolute path, arguments) for one plain invocation of a program by path."""
+    tokens = _plain_tokens(command)
+    if not tokens or tokens[0] in _SHELLS:
+        return None
+    target = tokens[0]
+    if command.strip().startswith("~/"):
+        target = os.path.expanduser("~") + target[1:]
+    if not target.startswith("/") or _EXPANDING & set(target):
+        return None
+    resolved = os.path.realpath(target)
+    return (resolved, tokens[1:]) if resolved == target else None
+
+
+def _plain_tokens(command: object) -> list[str] | None:
+    """The words of one plain command, or None for anything else."""
+    if not isinstance(command, str) or any(s in command for s in _REJECT_ANYWHERE):
+        return None
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes
+        return None
+    if not tokens or any(t and set(t) <= _OPERATOR_CHARS for t in tokens):
+        return None
+    return tokens
 
 
 def invoked_script(command: object) -> str | None:
@@ -168,6 +243,7 @@ class ScriptTrustStore:
 
     def __init__(self, store_path: Path | str | None = None, *, required_uid: int | None = None):
         self._data: dict[str, dict[str, Any]] = {}
+        self._binaries: dict[str, dict[str, Any]] = {}
         self.notes: tuple[str, ...] = ()
         if store_path is not None:
             self._load(Path(store_path), required_uid)
@@ -183,14 +259,13 @@ class ScriptTrustStore:
         ``not_regular:<p>``, ``too_large:<p>``. None means not a trusted
         plain invocation at all.
         """
-        if tool_name != "Bash" or not self._data:
+        if tool_name != "Bash" or not (self._data or self._binaries):
             return False, None
-        script = invoked_script(input_data.get("command"))
-        if script is None:
-            return False, None
-        entry = self._data.get(script)
+        command = input_data.get("command")
+        script = invoked_script(command)
+        entry = self._data.get(script) if script else None
         if entry is None:
-            return False, None
+            return self._binary_trusted(command)
 
         pinned = {script: entry["content_hash"], **entry.get("dependencies", {})}
         for path, expected in pinned.items():
@@ -200,10 +275,21 @@ class ScriptTrustStore:
                 return False, problem
         return True, "trusted_script"
 
+    def _binary_trusted(self, command: object) -> tuple[bool, str | None]:
+        call = invoked_binary(command) if self._binaries else None
+        entry = self._binaries.get(call[0]) if call else None
+        if entry is None or not _allowed_subcommand(entry["subcommands"], call[1]):
+            return False, None
+        problem = self._check(call[0], entry["content_hash"], MAX_BINARY_BYTES)
+        if problem:
+            logger.warning("Tier 2.5: %s", problem)
+            return False, problem
+        return True, "trusted_binary"
+
     @staticmethod
-    def _check(path: str, expected: str) -> str | None:
+    def _check(path: str, expected: str, limit: int | None = None) -> str | None:
         try:
-            actual = _hash_file(path)
+            actual = _hash_file(path, limit)
         except FileNotFoundError:
             return f"file_missing:{path}"
         except _NotRegular:
@@ -248,12 +334,56 @@ class ScriptTrustStore:
         except _TooLarge as exc:
             raise ValueError(f"Larger than {MAX_HASHED_BYTES} bytes: {path}") from exc
 
+    def trust_binary(
+        self,
+        path: str,
+        subcommands: Iterable[Iterable[str]],
+        deny_flags: dict[str, list[str]] | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Pin a binary for the listed subcommands only, in memory. Never writes to disk.
+
+        ``deny_flags`` maps a subcommand ("pr watch") to flags it must not be given.
+        """
+        resolved = os.path.realpath(path)
+        if not os.path.exists(resolved):
+            raise FileNotFoundError(f"Not found: {resolved}")
+        try:
+            content_hash = _hash_file(resolved, MAX_BINARY_BYTES)
+        except _NotRegular as exc:
+            raise ValueError(f"Not a regular file: {resolved}") from exc
+        except _TooLarge as exc:
+            raise ValueError(f"Larger than {MAX_BINARY_BYTES} bytes: {resolved}") from exc
+        deny_flags = deny_flags or {}
+        subs = []
+        for words in subcommands:
+            words = list(words)
+            sub: dict[str, Any] = {"words": words}
+            if deny_flags.get(" ".join(words)):
+                sub["deny_flags"] = list(deny_flags[" ".join(words)])
+            subs.append(sub)
+        entry = {
+            "content_hash": content_hash,
+            "subcommands": subs,
+            "approved_by": "human",
+            "approved_at": datetime.now(UTC).isoformat(),
+            "note": note,
+        }
+        if not _valid_binary(resolved, entry):
+            raise ValueError("subcommands must be non-empty words; deny flags start with -")
+        self._binaries[resolved] = entry
+        return entry
+
     def revoke(self, path: str) -> bool:
         for key in (os.path.realpath(path), path):
-            if key in self._data:
-                del self._data[key]
-                return True
+            for table in (self._data, self._binaries):
+                if key in table:
+                    del table[key]
+                    return True
         return False
+
+    def list_binaries(self) -> dict[str, dict[str, Any]]:
+        return json.loads(json.dumps(self._binaries))
 
     def list_trusted(self) -> dict[str, dict[str, Any]]:
         return json.loads(json.dumps(self._data))
@@ -273,10 +403,21 @@ class ScriptTrustStore:
                     if path != script:
                         item["dependency_of"] = script
                     problems.append(item)
+        for binary, entry in self._binaries.items():
+            problem = self._check(binary, entry["content_hash"], MAX_BINARY_BYTES)
+            if problem:
+                issue = problem.split(":", 1)[0]
+                item = {"path": binary, "issue": issue, "stored_hash": entry["content_hash"]}
+                if issue == "hash_mismatch":
+                    item["current_hash"] = _hash_file(binary, MAX_BINARY_BYTES)
+                problems.append(item)
         return problems
 
     def to_json(self) -> str:
-        return json.dumps(self._data, indent=2, sort_keys=True) + "\n"
+        data: dict[str, Any] = dict(self._data)
+        if self._binaries:
+            data[BINARIES_KEY] = self._binaries
+        return json.dumps(data, indent=2, sort_keys=True) + "\n"
 
     # ------------------------------------------------------------------
     # Loading
@@ -311,6 +452,13 @@ class ScriptTrustStore:
         if not isinstance(raw, dict):
             self.notes = (f"trust_store_invalid: {path}: not a JSON object",)
             return
+        binaries = raw.pop(BINARIES_KEY, {})
+        if isinstance(binaries, dict):
+            for binary, entry in binaries.items():
+                if _valid_binary(binary, entry):
+                    self._binaries[binary] = entry
+                else:
+                    logger.warning("Trust store binary entry dropped: %r", binary)
         for script, entry in raw.items():
             if _valid_entry(script, entry):
                 self._data[script] = entry

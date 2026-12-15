@@ -318,11 +318,30 @@ including in blocking mode.
 - Every call re-hashes the script and its pinned dependencies. Non-regular files and files over
   1 MiB never match. Tier 1 still runs first.
 
+### Pinned binaries (hash AND subcommand)
+A `binaries` section pins a program by SHA-256 for a list of subcommands only; each may refuse
+flags (`pr watch --on-merge` runs an executable). A call matches only when it runs the pinned
+file by its full path (absolute or `~/`; a bare name is resolved by the agent's shell, so its hash
+proves nothing), the words right after it are a listed subcommand (no flags before it), no
+refused flag is given, and the hash matches. Binaries may be up to 64 MiB. An entry must list at
+least one subcommand; there is no "all subcommands". Runtimes before 0.10 skip the section, so a
+rollback approves nothing.
+
+```json
+{"binaries": {"/Users/me/.local/bin/mytool": {
+  "content_hash": "sha256:…",
+  "subcommands": [{"words": ["audit"]}, {"words": ["pr", "watch"], "deny_flags": ["--on-merge"]}]
+}}}
+```
+
 ### CLI: `phlegyas-trust` (prints; you install with sudo)
 ```bash
 phlegyas-trust /path/to/script.sh --with /path/to/sourced.sh --note "why" > /tmp/trusted.json
 sudo install -o root -g wheel -m 644 /tmp/trusted.json \
   "/Library/Application Support/Phlegyas/trusted-scripts.json"
+
+phlegyas-trust ~/.local/bin/mytool --subcommand audit --subcommand "pr watch" \
+  --deny-flag "pr watch:--on-merge" --note "v0.1.0" > /tmp/trusted.json   # then install
 
 phlegyas-trust --list
 phlegyas-trust --verify
@@ -447,7 +466,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3338 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3376 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
