@@ -69,6 +69,11 @@ def _bash(command):
         "nohup mytool hooks install-global",
         "mytool hooks install-global -- --dry-run",
         _nest("mytool hooks install-global", "bash", 6),
+        # Coarse path (too deep to walk): unless_flags match whole words only.
+        _nest("mytool hooks install-global --no-dry-run", "bash", 6),
+        _nest("mytool hooks install-global --dry-runner", "bash", 6),
+        _nest("mytool --host x hooks install-global", "bash", 6),
+        _nest("mytool hooks install-global --print-commandsX", "bash", 6),
     ],
 )
 def test_private_rule_denies(store, command):
@@ -92,6 +97,9 @@ def test_private_rule_denies(store, command):
         "echo 'mytool hooks install-global'",
         "grep -rn 'hooks install-global' docs/",
         "other-tool hooks install-global",
+        _nest("mytool hooks install-global --dry-run", "bash", 6),
+        _nest("mytool hooks install-global --dry-run=true", "bash", 6),
+        _nest("mytool hooks install-global -h", "bash", 6),
     ],
 )
 def test_private_rule_allows(store, command):

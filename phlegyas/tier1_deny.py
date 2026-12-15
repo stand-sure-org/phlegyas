@@ -155,6 +155,11 @@ class _DenyWalker(_Walker):
                 pattern = r"(?:^|[\s/'\"(])" + r"\s+(?:\S+\s+)*?".join(map(re.escape, rule.command))
                 if re.search(pattern + r"(?:[\s'\")]|$)", line, re.IGNORECASE):
                     before = re.split(r"\s--(?:\s|$)", line)[0]
-                    if not any(f in before for f in rule.unless_flags):
+                    # Whole words, as in Rule.matches: `--dry-run` must not exempt
+                    # `--no-dry-run`, nor `-h` exempt `--host`. Quotes may wrap a word.
+                    if not any(
+                        re.search(r"(?:^|[\s'\"])" + re.escape(f) + r"(?=[=\s'\")]|$)", before)
+                        for f in rule.unless_flags
+                    ):
                         self.found = self.found or _REASON + rule.reason
                         return
