@@ -160,6 +160,20 @@ def test_unprotected_file_still_denies_and_says_so(store):
 
 
 @pytest.mark.unit
+def test_unprotected_file_warns_once_at_default_level(store, caplog, monkeypatch):
+    monkeypatch.setattr(tier1_deny, "_warned", set())
+    caplog.set_level("INFO", logger="phlegyas.tier1_deny")
+    for _ in range(3):
+        assert _bash("mytool hooks install-global")[0]
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelname == "WARNING" and "deny_patterns_unprotected" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
+@pytest.mark.unit
 def test_rules_apply_to_other_tools_aliased_as_bash(store):
     # The guard judges an aliased MCP shell tool as Bash; the detector sees "Bash".
     assert _bash("mytool hooks install-global")[0]

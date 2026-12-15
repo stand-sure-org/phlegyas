@@ -37,6 +37,7 @@ from pathlib import Path
 from phlegyas.tier1_githooks import _Walker
 
 logger = logging.getLogger(__name__)
+_warned: set[str] = set()  # notes already logged by this process
 
 DEFAULT_DENY_PATTERNS_PATH = Path("/Library/Application Support/Phlegyas/deny-patterns.json")
 DENY_PATTERNS_PATH = DEFAULT_DENY_PATTERNS_PATH  # read at call time; tests repoint it
@@ -74,7 +75,7 @@ class Rules:
 def _words(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list) or not value:
         return None
-    if not all(isinstance(w, str) and w.strip() and not w.isspace() for w in value):
+    if not all(isinstance(w, str) and w.strip() for w in value):
         return None
     return tuple(value)
 
@@ -131,7 +132,9 @@ def check_bash(command: str) -> str | None:
     if not any(rule.command[0].casefold() in folded for rule in rules.rules):
         return None  # no rule's head appears anywhere: nothing to walk
     for note in rules.notes:
-        logger.debug(note)
+        if note not in _warned:  # once per process, not once per command
+            _warned.add(note)
+            logger.warning(note)
     walker = _DenyWalker(command, rules.rules)
     walker.walk_safely(command, 0)
     return walker.found
