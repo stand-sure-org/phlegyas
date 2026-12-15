@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Install the new runtime before a store with a `binaries` section. Older runtimes skip that section, so a rollback approves nothing rather than every subcommand.
 
+## [0.9.1] - 2026-12-15
+
 ### Security
 
 - **A broken `deny-patterns.json` no longer switches the private rules off quietly.** The file is parsed strictly, and an unreadable file (say, installed `-m 600`) counts as broken, not missing. A broken file falls back to the root-owned `deny-patterns.prev.json`, with a `deny_patterns_fallback` note in `guard.jsonl`. With no good previous file, the guard asks on every call until it is fixed (agy: `force_ask`); in `-p` runs and unattended agents that ask is a deny. The self-test reports a broken file without failing.
@@ -418,6 +420,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.9.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.1
 [0.9.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.0
 [0.8.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.8.0
 [0.7.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.7.1
