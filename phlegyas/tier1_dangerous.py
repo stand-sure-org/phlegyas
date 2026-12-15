@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from phlegyas.shell_text import dequote_words, inert_skeleton
+from phlegyas.tier1_githooks import check_bash as _githooks_bash
 from phlegyas.tier1_selfmod import check_bash as _selfmod_bash
 from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 
@@ -204,6 +205,10 @@ class DangerousPatternDetector:
             selfmod = _selfmod_file(tool_name, input_data, cwd)
         if selfmod:
             return True, selfmod
+        if tool_name == "Bash":
+            githooks = _githooks_bash(input_data.get("command") or "")
+            if githooks:
+                return True, githooks
 
         if tool_name == "Bash":
             command = input_data.get("command", "")

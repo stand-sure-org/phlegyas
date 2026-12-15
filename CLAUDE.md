@@ -600,6 +600,7 @@ phlegyas/
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
   tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks and ~/.config/git/hooks writes, bypassed agent spawns)
+  tier1_githooks.py        # Tier 1: git hook bypass (--no-verify, core.hooksPath, SKIP=/ALLOW_*=, hooks.* config)
   selfmod_code.py          # Interpreter code (Python via ast) that writes to skills/hooks
   tier2_safe.py            # Tier 2: Safe operation detection (tools, paths, project scope)
   tier2_bash.py            # Tier 2 Bash allow-list: heads, subcommands, flags, positionals
@@ -620,6 +621,7 @@ phlegyas/
 tests/
   conftest.py                  # Shared fixtures and test data
   test_tier1_dangerous.py      # Tier 1 tests
+  test_tier1_githooks.py       # Tier 1 git hook-bypass tests
   test_tier2_safe.py           # Tier 2 tests
   test_tier2_allowlist.py      # Tier 2 Bash allow-only: red-team inputs, kept shapes, path facts
   test_tier2_safe_custom.py    # Custom safe patterns tests
