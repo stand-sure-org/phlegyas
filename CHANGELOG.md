@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A broken `deny-patterns.json` no longer switches the private rules off quietly.** The file is parsed strictly, and an unreadable file (say, installed `-m 600`) counts as broken, not missing. A broken file falls back to the root-owned `deny-patterns.prev.json`, with a `deny_patterns_fallback` note in `guard.jsonl`. With no good previous file, the guard asks on every call until it is fixed (agy: `force_ask`); in `-p` runs and unattended agents that ask is a deny. The self-test reports a broken file without failing.
+- **Tier 1 resolves `'/'.join([...])` and `os.sep.join(...)` paths** in Python code, so building a skills or hooks path that way no longer hides a write or a `subprocess` `cwd=`.
+
+### Upgrading from 0.9.0
+
+- Rebuild and install the runtime as usual, then add the new script to `libexec`: `sudo install -o root -g wheel -m 755 deploy/install-deny-patterns.sh "/Library/Application Support/Phlegyas/libexec/"`.
+- Reinstall your current `deny-patterns.json` once through it, so a `deny-patterns.prev.json` exists to fall back to: `sudo "/Library/Application Support/Phlegyas/libexec/install-deny-patterns.sh" FILE`.
+- Parsing is now strict: an unknown key or a bad entry makes the whole file invalid, and every call asks until it is fixed. Check your file first with `python -m phlegyas.tier1_deny --check FILE` from the new runtime.
+
+### Added
+
+- **`deploy/install-deny-patterns.sh`** validates a deny-patterns file with the installed runtime (as `nobody`), keeps the current file as `deny-patterns.prev.json` if it is valid, and renames the new one into place; an invalid file is refused. Install it into `libexec` with the other scripts. `python -m phlegyas.tier1_deny --check FILE|-` validates a file by itself.
+
 ## [0.9.0] - 2026-12-15
 
 ### Security

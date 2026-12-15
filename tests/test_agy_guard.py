@@ -344,3 +344,38 @@ def test_agy_payload_cwd_reaches_tier1():
 
 def test_agy_bypassed_spawn_is_denied():
     assert run(bash("claude -p hi --dangerously-skip-permissions"))["decision"] == "deny"
+
+
+# --- broken deny-patterns.json: force_ask (agy's allowlist can't wave it through)
+
+
+@pytest.fixture
+def deny_file(tmp_path, monkeypatch):
+    from phlegyas import tier1_deny
+
+    path = tmp_path / "deny-patterns.json"
+    monkeypatch.setattr(tier1_deny, "DENY_PATTERNS_PATH", path)
+    return path
+
+
+def test_broken_deny_file_forces_ask(deny_file):
+    deny_file.write_text("{ broken")
+    decision = run(bash("ls"))
+    assert decision["decision"] == "force_ask"
+    assert "deny-patterns.json" in decision["reason"]
+
+
+def test_broken_deny_file_still_denies_tier1(deny_file):
+    deny_file.write_text("{ broken")
+    assert run(bash("rm -r" + "f /"))["decision"] == "deny"
+
+
+def test_missing_deny_file_changes_nothing(deny_file):
+    assert run(bash("ls"))["decision"] == "ask"
+
+
+def test_broken_deny_file_forces_ask_for_unmapped_tools_too(deny_file):
+    deny_file.write_text("{ broken")
+    assert run(payload("some_unmapped_tool", {}))["decision"] == "force_ask"
+    deny_file.unlink()
+    assert run(payload("some_unmapped_tool", {}))["decision"] == "ask"

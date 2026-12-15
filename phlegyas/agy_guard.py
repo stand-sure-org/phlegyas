@@ -174,6 +174,22 @@ def _decision(decision: str, reason: str) -> dict[str, str]:
     return {"decision": decision, "reason": f"phlegyas: {reason}"}
 
 
+def _deny_patterns_broken() -> str | None:
+    """Why to force a prompt when deny-patterns.json is broken, else None."""
+    try:
+        from phlegyas import tier1_deny
+
+        deny_rules = tier1_deny.load_rules()
+    except Exception:  # noqa: BLE001 - unsure means ask the human
+        return "could not check deny-patterns.json; confirm it"
+    if deny_rules.state != "invalid":
+        return None
+    return (
+        f"{tier1_deny.DENY_PATTERNS_PATH} is broken ({deny_rules.error}); its private "
+        "deny rules are off until it is fixed"
+    )
+
+
 def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str, str]:
     """Judge one agy PreToolUse payload. Never returns ``allow``."""
     try:
@@ -183,6 +199,9 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
 
     mapped = to_phlegyas(name, args)
     if mapped is None:
+        broken = _deny_patterns_broken()
+        if broken:
+            return _decision(FORCE_ASK, broken)
         return _decision(ASK, f"{name} is not checked by phlegyas")
     tool_name, input_data = mapped
 
@@ -204,6 +223,12 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
             )
         if problem:
             return _decision(DENY, problem)
+
+    # A broken deny-patterns.json (no good previous copy) means its private rules
+    # are off: force a prompt until it is fixed. `ask` would let agy's allowlist pass it.
+    broken = _deny_patterns_broken()
+    if broken:
+        return _decision(FORCE_ASK, broken)
 
     try:
         secret = _names_secret(tool_name, input_data, _payload_cwd(raw))

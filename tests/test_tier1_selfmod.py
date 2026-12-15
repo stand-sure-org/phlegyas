@@ -6,6 +6,7 @@ live there, copying *from* them, and mentions in text.
 """
 
 import os
+import shlex
 
 import pytest
 
@@ -862,4 +863,50 @@ def test_file_tools_into_shared_git_hooks_are_denied(detector, tool):
     ],
 )
 def test_reading_and_running_shared_git_hooks_is_allowed(detector, command):
+    assert not _bash(detector, command)
+
+
+# --- str.join paths and subprocess cwd= (follow-ups after 0.9.0) -----------------
+
+
+def _py(code):
+    return "python3 -c " + shlex.quote(code)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import subprocess; subprocess.run(['touch','a'], cwd='/'.join(['~', '.claude', 'skills']))",
+        "import os; p = '/'.join([os.path.expanduser('~'), '.claude', 'hooks', 'x']); "
+        "open(p, 'w').write('x')",
+        "import os; p = os.sep.join([os.environ['HOME'], '.agents', 'skills', 'x']); "
+        "open(p, 'w').write('x')",
+        "import subprocess; d = '/'.join(('~', '.config', 'git', 'hooks')); "
+        "subprocess.run('touch pre-commit', shell=True, cwd=d)",
+        "import subprocess, sys; subprocess.run(['touch', 'a'], cwd=sys.argv[1])",
+    ],
+)
+def test_joined_paths_and_argv_cwd_are_denied(detector, code):
+    command = _py(code)
+    if "sys.argv" in code:
+        command += " ~/.claude/skills/x"
+    assert _bash(detector, command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "code",
+    [
+        "print('/'.join(['~', '.claude', 'skills']))",
+        "import os; p = '/'.join(['/tmp', 'x']); open(p, 'w').write('x')",
+        "import subprocess; subprocess.run(['touch','a'], cwd='/'.join(['/tmp', 'build']))",
+        "import subprocess, sys; subprocess.run(['touch', 'a'], cwd=sys.argv[1])",
+        "', '.join(['a', 'b'])",
+    ],
+)
+def test_harmless_joins_are_allowed(detector, code):
+    command = _py(code)
+    if "sys.argv" in code:
+        command += " /tmp/x"
     assert not _bash(detector, command)

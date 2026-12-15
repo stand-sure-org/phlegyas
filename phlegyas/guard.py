@@ -49,6 +49,7 @@ class Verdict(NamedTuple):
     code: int
     tier: str
     reason: str | None = None
+    ask: bool = False  # proceed to a permission prompt (stdout JSON, exit 0)
 
 
 def _block(reason: str) -> int:
@@ -63,6 +64,26 @@ def _deny(tier: str, reason: str) -> Verdict:
 
 def _allow(tier: str, reason: str | None = None) -> Verdict:
     return Verdict(PROCEED, tier, reason)
+
+
+def _ask(tier: str, reason: str) -> Verdict:
+    """Make Claude Code prompt the user, even for an allow-listed call. Exit 0."""
+    return Verdict(PROCEED, tier, reason, ask=True)
+
+
+def _emit_ask(reason: str) -> None:
+    decision = {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": reason,
+    }
+    sys.stdout.write(json.dumps({"hookSpecificOutput": decision}) + "\n")
+    sys.stdout.flush()
+
+
+def _add_notes(seen: dict, notes) -> None:
+    if notes:
+        seen["notes"] = [*(seen.get("notes") or ()), *notes]
 
 
 def _tool_call(raw: str) -> tuple[str, dict] | None:
@@ -138,6 +159,12 @@ def main(
     except BaseException as exc:  # noqa: BLE001 - anything else would exit non-blocking
         verdict = _deny("guard_error", f"guard error ({type(exc).__name__}: {exc}); failing closed")
     code = BLOCK if verdict.code != PROCEED else PROCEED
+    if code == PROCEED and verdict.ask:
+        try:
+            _emit_ask(verdict.reason or "phlegyas asks for confirmation")
+        except BaseException as exc:  # noqa: BLE001 - an ask that can't be sent blocks
+            verdict = _deny("guard_error", f"could not ask ({type(exc).__name__}); failing closed")
+            code = BLOCK
     _record(env, verdict, code, seen)
     return code
 
@@ -150,7 +177,7 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
         audit_log.record_decision(
             env,
             hook="claude",
-            decision="allow" if code == PROCEED else "deny",
+            decision="deny" if code != PROCEED else ("ask" if verdict.ask else "allow"),
             tier=verdict.tier,
             tool=seen.get("tool"),
             input_data=seen.get("input"),
@@ -207,6 +234,25 @@ def _judge(
         _notify_slack_sync(tool_name, input_data, f"BLOCKED (Tier 1): {reason}", "critical", ctx)
         return _deny("tier1_dangerous", str(reason))
 
+    # A deny-patterns.json that is present but broken (with no good previous
+    # copy) must not let its rules lapse quietly: ask on every call until fixed.
+    try:
+        from phlegyas import tier1_deny
+
+        deny_rules = tier1_deny.load_rules()
+        _add_notes(seen, deny_rules.notes)
+        tier1_deny.warn_once(deny_rules.notes)
+    except Exception as exc:  # noqa: BLE001
+        deny_rules = None
+        _add_notes(seen, [f"deny_patterns_unchecked: {type(exc).__name__}: {exc}"])
+    if deny_rules is not None and deny_rules.state == "invalid":
+        return _ask(
+            "deny_patterns_invalid",
+            f"phlegyas: {tier1_deny.DENY_PATTERNS_PATH} is broken ({deny_rules.error}), so "
+            "its private deny rules are off. Fix it: validate with `python -m "
+            "phlegyas.tier1_deny --check FILE`, then install it with sudo.",
+        )
+
     # Tier 2: an allowlist optimisation; a failure here just means Tier 3.
     try:
         from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
@@ -214,8 +260,7 @@ def _judge(
         is_safe, category = False, None
         if clean:
             store = SafePatternStore()
-            if store.notes:
-                seen["notes"] = store.notes
+            _add_notes(seen, store.notes)
             is_safe, category = SafeOperationDetector(user_store=store).is_safe(
                 judged_name, judged_input
             )
@@ -315,6 +360,15 @@ def self_test() -> int:
         from phlegyas.policy import DEFAULT_POLICY  # noqa: F401
     except Exception as exc:  # noqa: BLE001
         problems.append(f"{type(exc).__name__}: {exc}")
+
+    try:  # report only: a broken rules file must not block installing a runtime
+        from phlegyas import tier1_deny
+
+        deny_rules = tier1_deny.load_rules()
+        if deny_rules.state in ("invalid", "fallback"):
+            sys.stderr.write(f"phlegyas guard self-test: WARNING: {deny_rules.notes[0]}\n")
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"phlegyas guard self-test: WARNING: deny-patterns unchecked: {exc}\n")
 
     if problems:
         for problem in problems:
