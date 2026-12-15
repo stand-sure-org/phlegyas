@@ -387,11 +387,18 @@ See `safe-patterns.example.json` in the repo root for a complete example with Te
 }
 ```
 
-A rule matches a command whose head (basename) is `command[0]` and whose non-option words contain the rest of `command` as a contiguous run, unless an argument is one of `unless_flags` (or `flag=value`). Commands are found through `sudo`/`env`/`cd … &&` prefixes, pipes, `bash -c`, `eval`, `$(...)`, heredoc-fed shells and variables. A missing or malformed file means no private rules. See `deny-patterns.example.json`.
+A rule matches a command whose head (basename) is `command[0]` and whose non-option words contain the rest of `command` as a contiguous run, unless an argument is one of `unless_flags` (or `flag=value`). Commands are found through `sudo`/`env`/`cd … &&` prefixes, pipes, `bash -c`, `eval`, `$(...)`, heredoc-fed shells and variables. See `deny-patterns.example.json`.
+
+The file is parsed strictly, so a typo can't silently drop a rule: unknown keys, a wrong `version` or a bad entry make the whole file invalid. Keys starting with `_` are comments. A missing file means no private rules. A file that is present but broken (or unreadable, say installed `-m 600`) falls back to `deny-patterns.prev.json` if that is root-owned and valid, with a `deny_patterns_fallback` note in `guard.jsonl`. With no good previous file, the guard asks on every call (after the Tier 1 deny) and the agy adapter returns `force_ask`, until it is fixed; in `-p` runs and unattended agents that ask is a deny. The guard self-test reports a broken file but still passes, so a fixed runtime can always be installed.
+
+Install with the root-owned script, which validates the file with the installed runtime and keeps the current one as `deny-patterns.prev.json` (only if it is valid). An invalid file is refused and nothing changes:
 
 ```bash
-sudo install -o root -g wheel -m 644 /tmp/deny-patterns.json "/Library/Application Support/Phlegyas/deny-patterns.json"
+python -m phlegyas.tier1_deny --check /tmp/deny-patterns.json   # optional dry run
+sudo "/Library/Application Support/Phlegyas/libexec/install-deny-patterns.sh" /tmp/deny-patterns.json
 ```
+
+Install the script itself once, next to `install-runtime.sh`: `sudo install -o root -g wheel -m 755 deploy/install-deny-patterns.sh "/Library/Application Support/Phlegyas/libexec/"`. A file installed by hand has no `.prev.json` until the first install through the script.
 
 ## Slack Escalation
 
@@ -440,7 +447,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3284 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3338 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -644,7 +651,8 @@ tests/
   conftest.py                  # Shared fixtures and test data
   test_tier1_dangerous.py      # Tier 1 tests
   test_tier1_githooks.py       # Tier 1 git hook-bypass tests
-  test_tier1_deny.py           # Tier 1 private deny rules (deny-patterns.json)
+  test_tier1_deny.py           # Tier 1 private deny rules (deny-patterns.json): strict parse, fallback
+  test_install_deny_patterns.py # deploy/install-deny-patterns.sh: validate, keep previous, install
   test_tier2_safe.py           # Tier 2 tests
   test_tier2_allowlist.py      # Tier 2 Bash allow-only: red-team inputs, kept shapes, path facts
   test_tier2_safe_custom.py    # Custom safe patterns tests

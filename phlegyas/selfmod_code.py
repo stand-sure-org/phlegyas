@@ -236,6 +236,14 @@ class _PyEval:
     def _call_value(self, node: ast.Call) -> str | None:
         func = node.func
         name = self.qual(func)
+        # SEP.join([...]): '/'.join(['~', '.claude', 'skills']), os.sep.join(...)
+        if isinstance(func, ast.Attribute) and func.attr == "join" and len(node.args) == 1:
+            sep = "/" if self.qual(func.value) in ("os.sep", "os.path.sep") else None
+            if isinstance(func.value, ast.Constant) and isinstance(func.value.value, str):
+                sep = func.value.value
+            items = node.args[0]
+            if sep is not None and isinstance(items, ast.List | ast.Tuple):
+                return sep.join(self.value(e) or _UNKNOWN for e in items.elts)
         args = [self.value(a) for a in node.args]
         if name in ("Path.home", "pathlib.Path.home"):
             return HOME

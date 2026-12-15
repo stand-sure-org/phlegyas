@@ -50,7 +50,7 @@ It builds into `$S` from the commit, smoke-tests, then switches `$S/current`. If
 Only if the `libexec` scripts changed (step 2), after the human has read that diff, check out the target tag and reinstall them:
 
 ```
-! sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh deploy/phlegyas-guard.sh "/Library/Application Support/Phlegyas/libexec/"
+! sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh deploy/phlegyas-guard.sh deploy/install-deny-patterns.sh "/Library/Application Support/Phlegyas/libexec/"
 ```
 
 Then install the release root-owned, right after building it:

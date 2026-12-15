@@ -75,7 +75,8 @@ release:
 ```sh
 sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas/libexec"
 sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-manifest.sh \
-    deploy/phlegyas-guard.sh "/Library/Application Support/Phlegyas/libexec/"
+    deploy/phlegyas-guard.sh deploy/install-deny-patterns.sh \
+    "/Library/Application Support/Phlegyas/libexec/"
 ```
 
 Then, after each `release-runtime.sh`:
