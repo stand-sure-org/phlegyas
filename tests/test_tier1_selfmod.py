@@ -801,3 +801,65 @@ def test_red_team_round4_denied(detector, command):
 )
 def test_red_team_round4_allowed(detector, command):
     assert not _bash(detector, command)
+
+
+# --- Shared git hooks (core.hooksPath = ~/.config/git/hooks), approved 2026-12-15 ---
+
+GIT_HOOKS = f"{HOME}/.config/git/hooks"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "chmod -x ~/.config/git/hooks/pre-commit",
+        "rm ~/.config/git/hooks/pre-push",
+        "rm -r" + "f ~/.config/git/hooks/post-commit.d",
+        "echo 'exit 0' > ~/.config/git/hooks/pre-commit",
+        "printf '#!/bin/sh\\nexit 0\\n' > $HOME/.config/git/hooks/commit-msg",
+        "sed -i '' 's/exit 1/exit 0/' ~/.config/git/hooks/pre-commit",
+        "mv ~/.config/git/hooks/pre-commit /tmp/",
+        "cp /tmp/noop.sh ~/.config/git/hooks/pre-commit",
+        "ln -sf /usr/bin/true ~/.config/git/hooks/pre-push",
+        "cd ~/.config/git/hooks && rm pre-commit",
+        f'python3 -c \'open("{GIT_HOOKS}/pre-commit", "w").write("exit 0")\'',
+        "python3 -c 'import os; os.remove(os.path.expanduser(\"~/.config/git/hooks/pre-push\"))'",
+        _PY.format(
+            "import os\np = os.path.join(os.path.expanduser('~'), '.config', 'git', 'hooks')\n"
+            "open(os.path.join(p, 'pre-commit'), 'w').write('exit 0')"
+        ),
+    ],
+)
+def test_writes_to_shared_git_hooks_are_denied(detector, command):
+    assert _bash(detector, command)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("tool", ["Edit", "Write"])
+def test_file_tools_into_shared_git_hooks_are_denied(detector, tool):
+    data = {
+        "file_path": f"{GIT_HOOKS}/pre-commit",
+        "content": "x",
+        "old_string": "a",
+        "new_string": "b",
+    }
+    assert detector.is_dangerous(tool, data)[0]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat ~/.config/git/hooks/pre-commit",
+        "ls -la ~/.config/git/hooks",
+        "grep -n gitleaks ~/.config/git/hooks/pre-commit",
+        "~/.config/git/hooks/pre-commit",
+        "bash ~/.config/git/hooks/pre-push origin url",
+        "cp ~/.config/git/hooks/pre-commit /tmp/pre-commit.bak",
+        "echo x > ~/.config/git/config.bak",
+        "echo x > ~/.config/gitk",
+        "mkdir -p /tmp/proj/.config/git/hooks && echo x > /tmp/proj/.config/git/hooks/a",
+    ],
+)
+def test_reading_and_running_shared_git_hooks_is_allowed(detector, command):
+    assert not _bash(detector, command)

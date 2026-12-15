@@ -3,7 +3,8 @@
 Denies (``.specify/features/tier1-self-modification/DESIGN.md``):
 
 * writes into the agent's own control surface -- ``~/.claude/skills``,
-  ``~/.claude/hooks``, ``~/.agents/skills`` -- by any route (redirect, tee,
+  ``~/.claude/hooks``, ``~/.agents/skills`` -- and the shared git hooks
+  (``~/.config/git/hooks``, the global ``core.hooksPath``) by any route (redirect, tee,
   ``sed -i``, cp/mv/ln/install, rm/chmod/touch/mkdir, git, an interpreter run
   there or naming the path), and Edit/Write/NotebookEdit into them;
 * spawning ``claude``/``agy``/``codex``/``gemini`` with permissions bypassed.
@@ -25,14 +26,16 @@ from typing import Any
 
 HOME = os.path.expanduser("~")
 
-_ROOT_RE = re.compile(r"^/users/[^/]+/\.(?:claude/(?:skills|hooks)|agents/skills)(?:/|$)")
+_ROOT_RE = re.compile(
+    r"^/users/[^/]+/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?:/|$)"
+)
 _REAL_ROOTS = tuple(
     os.path.realpath(os.path.join(HOME, rel)).casefold()
-    for rel in (".claude/skills", ".claude/hooks", ".agents/skills")
+    for rel in (".claude/skills", ".claude/hooks", ".agents/skills", ".config/git/hooks")
 )
 # A protected path as written in shell text.
 _MENTION_RE = re.compile(
-    r"(?:~|\$\{?HOME\}?|/users/[^/\s'\"]+)/\.(?:claude/(?:skills|hooks)|agents/skills)(?![\w.-])",
+    r"(?:~|\$\{?HOME\}?|/users/[^/\s'\"]+)/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?![\w.-])",
     re.IGNORECASE,
 )
 from phlegyas.selfmod_code import CODE_WRITE_RE as _CODE_WRITE_RE  # noqa: E402
@@ -929,7 +932,9 @@ def _write_targets(head: str, args: list[str]) -> list[str]:
     if head in ("chmod", "chown", "chgrp"):
         ops = _operands(args, head)
         has_reference = any(a.startswith("--reference") for a in args)
-        return ops if has_reference else ops[1:]  # the mode or owner comes first
+        # `chmod -x f`: a mode like -x/-w reads as a flag, so every operand is a file.
+        dash_mode = head == "chmod" and any(re.fullmatch(r"-[rwxXst]+", a) for a in args)
+        return ops if has_reference or dash_mode else ops[1:]  # the mode or owner comes first
     if head in _ALL_OPERANDS:
         return _operands(args, head)
     if head in ("mv", "gmv"):

@@ -24,7 +24,7 @@ HOME = os.path.expanduser("~")
 _UNKNOWN = "*"
 
 _PROTECTED_TEXT_RE = re.compile(
-    r"(?:^|/)\.(?:claude/(?:skills|hooks)|agents/skills)(?:/|$)", re.IGNORECASE
+    r"(?:^|/)\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?:/|$)", re.IGNORECASE
 )
 
 _PATH_WRITE_METHODS = frozenset(
@@ -332,7 +332,7 @@ class _PyEval:
         # a shell string passed to subprocess/os.system
         return bool(
             re.search(
-                r"(?:~|\$HOME|/users/[^/\s]+)/\.(?:claude/(?:skills|hooks)|agents/skills)",
+                r"(?:~|\$HOME|/users/[^/\s]+)/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)",
                 value,
                 re.IGNORECASE,
             )
@@ -368,13 +368,14 @@ def _dotted(node: ast.AST) -> str:
 
 # A string literal that is exactly a protected path (prose mentioning one isn't).
 CODE_PATH_RE = re.compile(
-    r"""['"](?:~|/users/[^/'"\s]+|\$\{?HOME\}?|\{\w+\})?/?\.(?:claude/(?:skills|hooks)|agents/skills)"""
+    r"""['"](?:~|/users/[^/'"\s]+|\$\{?HOME\}?|\{\w+\})?/?\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)"""
     r"""(?:/[^'"\s]*)?['"]""",
     re.IGNORECASE,
 )
 # Literals that are path *segments*: '.claude', 'skills' ... joined at runtime.
 _SEGMENT_RE = re.compile(
     r"""['"]\.claude['"].{0,40}['"](?:skills|hooks)['"]|['"]\.agents['"].{0,40}['"]skills['"]"""
+    r"""|['"]\.config['"].{0,40}['"]git['"].{0,40}['"]hooks['"]"""
 )
 _WRITE_CALL_RE = re.compile(
     r"\b(?:open\s*\(|open\s+(?:my\s+)?[$\w]+\s*,|writeFileSync|appendFileSync|writeFile|appendFile|rmSync|unlinkSync|"
