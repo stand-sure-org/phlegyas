@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-15
+
 ### Added
 
 - **Pinned binaries: Tier 2.5 trusts a program by hash AND subcommand.** A `binaries` section in `trusted-scripts.json` pins a program by SHA-256 for listed subcommands only, and each subcommand can refuse flags. A call matches only when it runs the pinned file by its full path, the words right after it are a listed subcommand (no flags before it), no refused flag is given, and the hash matches. Binaries may be up to 64 MiB (scripts keep 1 MiB). `phlegyas-trust PATH --subcommand "hooks doctor" --deny-flag "pr watch:--on-merge"` prints the entry; `--list` and `--verify` show binaries. Agents must call the binary by its full path: a bare name still goes to the normal permission prompts.
 
-### Upgrading
+### Upgrading from 0.9.1
 
 - Install the new runtime before a store with a `binaries` section. Older runtimes skip that section, so a rollback approves nothing rather than every subcommand.
 
@@ -420,6 +422,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.10.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.10.0
 [0.9.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.1
 [0.9.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.0
 [0.8.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.8.0
