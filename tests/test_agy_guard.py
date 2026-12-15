@@ -372,3 +372,10 @@ def test_broken_deny_file_still_denies_tier1(deny_file):
 
 def test_missing_deny_file_changes_nothing(deny_file):
     assert run(bash("ls"))["decision"] == "ask"
+
+
+def test_broken_deny_file_forces_ask_for_unmapped_tools_too(deny_file):
+    deny_file.write_text("{ broken")
+    assert run(payload("some_unmapped_tool", {}))["decision"] == "force_ask"
+    deny_file.unlink()
+    assert run(payload("some_unmapped_tool", {}))["decision"] == "ask"

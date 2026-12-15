@@ -41,7 +41,8 @@ def base(tmp_path) -> Path:
     b = tmp_path / "Phlegyas"
     rel = b / "runtime" / "releases" / "0.9.1-abc"
     (rel / "bin").mkdir(parents=True)
-    py = rel / "bin" / "python"
+    (rel / "python" / "bin").mkdir(parents=True)
+    py = rel / "python" / "bin" / "python3"  # bin/python is a symlink, as in a real runtime
     # Runs this checkout's phlegyas (the venv may point at another checkout).
     code = (
         "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); m = sys.argv[3]; "
@@ -49,6 +50,7 @@ def base(tmp_path) -> Path:
     )
     py.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -c "{code}" "{REPO_ROOT}" "$@"\n')
     py.chmod(0o755)
+    (rel / "bin" / "python").symlink_to("../python/bin/python3")
     (b / "runtime" / "current").symlink_to("releases/0.9.1-abc")
     return b
 
@@ -155,3 +157,11 @@ def test_needs_an_installed_runtime(tmp_path, base):
     assert proc.returncode != 0
     assert "runtime" in proc.stderr
     assert not (base / "deny-patterns.json").exists()
+
+
+def test_root_checks_the_resolved_python_not_the_symlink():
+    # A runtime's bin/python is a symlink; check_root_owned refuses symlinks, so
+    # as root it must check (and run) the resolved interpreter.
+    text = INSTALL.read_text()
+    assert 'PY=$(realpath "$PY")' in text
+    assert text.index('PY=$(realpath "$PY")') < text.index('check_root_owned "$PY"')

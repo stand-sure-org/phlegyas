@@ -66,6 +66,12 @@ RT=$(cd -P "$BASE/runtime/current" 2>/dev/null && pwd -P) \
     || die "no installed guard runtime at $BASE/runtime/current: install one first"
 PY="$RT/bin/python"
 [ -x "$PY" ] || die "no python in the installed guard runtime ($PY)"
+# bin/python is a symlink into the runtime; check and run the real interpreter.
+PY=$(realpath "$PY") || die "can't resolve the runtime python ($PY)"
+case "$PY" in
+    "$RT"/*) ;;
+    *) die "the runtime python resolves outside the runtime: $PY" ;;
+esac
 
 if [ "$AS_ROOT" -eq 1 ]; then
     check_root_owned "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
