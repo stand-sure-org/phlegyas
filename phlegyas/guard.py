@@ -85,6 +85,20 @@ def _tool_call(raw: str) -> tuple[str, dict] | None:
     return tool_name, input_data
 
 
+def _payload_cwd(raw: str) -> str | None:
+    """The session's cwd: the payload's ``cwd``, else this hook's own (it runs there)."""
+    try:
+        cwd = json.loads(raw).get("cwd")
+    except (json.JSONDecodeError, AttributeError):
+        cwd = None
+    if isinstance(cwd, str) and os.path.isabs(cwd):
+        return cwd
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
 def _session_context(env: Mapping[str, str]) -> dict[str, str]:
     ctx = {"repo": Path(os.getcwd()).name}
     for key, var in (
@@ -177,9 +191,10 @@ def _judge(
         from phlegyas.tier1_dangerous import DangerousPatternDetector
 
         detector = DangerousPatternDetector()
-        is_dangerous, reason = detector.is_dangerous(tool_name, input_data)
+        cwd = _payload_cwd(raw)
+        is_dangerous, reason = detector.is_dangerous(tool_name, input_data, cwd=cwd)
         if not is_dangerous and judged_name != tool_name:
-            is_dangerous, reason = detector.is_dangerous(judged_name, judged_input)
+            is_dangerous, reason = detector.is_dangerous(judged_name, judged_input, cwd=cwd)
     except Exception as exc:  # noqa: BLE001
         if resolved.fail_open:
             return _allow("tier1_unavailable_fail_open", f"{type(exc).__name__}: {exc}")

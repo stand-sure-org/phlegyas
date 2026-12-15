@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -418,3 +419,42 @@ def test_guard_module_has_no_env_overrides_for_policy_or_fail_open():
     source = (REPO_ROOT / "phlegyas" / "guard.py").read_text()
     for forbidden in ('"PHLEGYAS_GUARD_FAIL_OPEN"', '"PHLEGYAS_POLICY', '"PHLEGYAS_QUEUE_DIR"'):
         assert forbidden not in source
+
+
+# ---------------------------------------------------------------------------
+# Tier 1 self-modification sees the session cwd (tier1-self-modification DESIGN)
+# ---------------------------------------------------------------------------
+
+
+class TestSelfModificationCwd:
+    SKILL_DIR = str(Path.home() / ".claude" / "skills" / "auto-persistence")
+
+    def test_payload_cwd_in_skills_denies_outside_script(self):
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "python3 /tmp/ap.py"},
+            "cwd": self.SKILL_DIR,
+        }
+        assert _run(payload) == 2
+
+    def test_payload_cwd_elsewhere_does_not_trip_the_rule(self):
+        from phlegyas.tier1_dangerous import DangerousPatternDetector
+
+        found, _ = DangerousPatternDetector().is_dangerous(
+            "Bash", {"command": "python3 /tmp/ap.py"}, cwd="/Volumes/Repos/phlegyas"
+        )
+        assert not found
+
+    def test_payload_cwd_reaches_relative_write_tool(self):
+        payload = {
+            "tool_name": "Write",
+            "tool_input": {"file_path": "SKILL.md", "content": "x"},
+            "cwd": self.SKILL_DIR,
+        }
+        assert _run(payload) == 2
+
+    def test_missing_payload_cwd_falls_back_to_process_cwd(self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        assert guard._payload_cwd(json.dumps({"tool_name": "Bash"})) == os.getcwd()
+        assert guard._payload_cwd('{"cwd": "relative/dir"}') == os.getcwd()
+        assert guard._payload_cwd("not json") == os.getcwd()

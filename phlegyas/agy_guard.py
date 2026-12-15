@@ -100,10 +100,10 @@ def _parse(raw: str) -> tuple[str, dict[str, Any]]:
     return name, args
 
 
-def _tier1(tool_name: str, input_data: dict[str, Any]) -> bool:
+def _tier1(tool_name: str, input_data: dict[str, Any], cwd: str | None = None) -> bool:
     from phlegyas.tier1_dangerous import DangerousPatternDetector
 
-    return DangerousPatternDetector().is_dangerous(tool_name, input_data)[0]
+    return DangerousPatternDetector().is_dangerous(tool_name, input_data, cwd=cwd)[0]
 
 
 def _load_trust_store():
@@ -187,7 +187,7 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
     tool_name, input_data = mapped
 
     try:
-        dangerous = _tier1(tool_name, input_data)
+        dangerous = _tier1(tool_name, input_data, _payload_cwd(raw))
     except Exception as exc:  # noqa: BLE001
         if _fail_open(env, policy):
             return _decision(ASK, f"Tier 1 unavailable ({type(exc).__name__}); policy fails open")
