@@ -256,6 +256,10 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 64
     try:
         raw = sys.stdin.buffer.read() if args[1] == "-" else Path(args[1]).read_bytes()
+        from phlegyas.tier2_safe import MAX_SAFE_PATTERNS_BYTES
+
+        if len(raw) > MAX_SAFE_PATTERNS_BYTES:  # the guard would refuse to read it
+            raise ValueError(f"bigger than {MAX_SAFE_PATTERNS_BYTES} bytes")
         rules = parse(raw)
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"invalid deny-patterns file {args[1]}: {exc}\n")
