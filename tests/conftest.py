@@ -73,6 +73,14 @@ def isolated_queue_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_deny_patterns(tmp_path, monkeypatch):
+    """Never read this machine's live deny-patterns.json; tests opt in with their own."""
+    from phlegyas import tier1_deny
+
+    monkeypatch.setattr(tier1_deny, "DENY_PATTERNS_PATH", tmp_path / "no-deny-patterns.json")
+
+
+@pytest.fixture(autouse=True)
 def osascript_calls(monkeypatch):
     """Capture osascript invocations instead of showing real notifications."""
     calls: list[list[str]] = []

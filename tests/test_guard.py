@@ -458,3 +458,94 @@ class TestSelfModificationCwd:
         assert guard._payload_cwd(json.dumps({"tool_name": "Bash"})) == os.getcwd()
         assert guard._payload_cwd('{"cwd": "relative/dir"}') == os.getcwd()
         assert guard._payload_cwd("not json") == os.getcwd()
+
+
+# ---------------------------------------------------------------------------
+# Broken deny-patterns.json: ask on every call (after Tier 1), never silently lapse
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deny_file(tmp_path, monkeypatch):
+    from phlegyas import tier1_deny
+
+    path = tmp_path / "deny-patterns.json"
+    monkeypatch.setattr(tier1_deny, "DENY_PATTERNS_PATH", path)
+    return path
+
+
+def _run_out(payload, capsys) -> tuple[int, str]:
+    capsys.readouterr()
+    code = _run(payload)
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "payload", [SAFE, AMBIGUOUS, {"tool_name": "Read", "tool_input": {"file_path": "/tmp/x"}}]
+)
+def test_broken_deny_file_asks_on_every_call(deny_file, capsys, payload):
+    deny_file.write_text("{ broken")
+    code, out = _run_out(payload, capsys)
+    assert code == 0
+    decision = json.loads(out)["hookSpecificOutput"]
+    assert decision["hookEventName"] == "PreToolUse"
+    assert decision["permissionDecision"] == "ask"
+    assert "deny-patterns.json" in decision["permissionDecisionReason"]
+
+
+@pytest.mark.unit
+def test_broken_deny_file_still_denies_tier1(deny_file, capsys):
+    deny_file.write_text("{ broken")
+    code, out = _run_out(DANGEROUS, capsys)
+    assert code == 2
+    assert out == ""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("content", [None, '{"version": 1, "deny": []}'])
+def test_missing_or_valid_deny_file_prints_nothing(deny_file, capsys, content):
+    if content is not None:
+        deny_file.write_text(content)
+    code, out = _run_out(SAFE, capsys)
+    assert (code, out) == (0, "")
+
+
+@pytest.mark.unit
+def test_broken_deny_file_ask_is_logged(deny_file, capsys, monkeypatch):
+    from phlegyas import audit_log
+
+    calls = []
+    monkeypatch.setattr(audit_log, "record_decision", lambda env, **kw: calls.append(kw))
+    deny_file.write_text("{ broken")
+    _run_out(SAFE, capsys)
+    assert calls[0]["decision"] == "ask"
+    assert calls[0]["tier"] == "deny_patterns_invalid"
+    assert any(n.startswith("deny_patterns_invalid:") for n in calls[0]["notes"])
+
+
+@pytest.mark.unit
+def test_fallback_note_reaches_the_log_with_tier2_notes(deny_file, capsys, monkeypatch):
+    import os as _os
+
+    from phlegyas import audit_log, tier2_safe
+
+    monkeypatch.setattr(tier2_safe, "SAFE_PATTERNS_REQUIRED_UID", _os.getuid())
+    deny_file.write_text("{ broken")
+    prev = deny_file.with_name("deny-patterns.prev.json")
+    prev.write_text('{"version": 1, "deny": []}')
+    prev.chmod(0o644)
+    calls = []
+    monkeypatch.setattr(audit_log, "record_decision", lambda env, **kw: calls.append(kw))
+    code, out = _run_out(SAFE, capsys)
+    assert (code, out) == (0, "")  # the previous file is used; no ask
+    assert any(n.startswith("deny_patterns_fallback:") for n in calls[0]["notes"])
+
+
+@pytest.mark.unit
+def test_self_test_reports_a_broken_deny_file_but_passes(deny_file, capsys):
+    deny_file.write_text("{ broken")
+    assert guard.self_test() == 0  # a broken rules file must not block installing a runtime
+    captured = capsys.readouterr()
+    assert "self-test: ok" in captured.out
+    assert "deny-patterns" in captured.err
