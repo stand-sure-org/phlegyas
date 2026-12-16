@@ -172,6 +172,8 @@ def build_request(line: Mapping[str, Any], owner_policy: str, model: str) -> dic
         "max_tokens": 8000,
         "system": system,
         "messages": [{"role": "user", "content": user}],
+        # Structured outputs + effort (Messages API output_config); the model's reply
+        # is JSON matching SCHEMA. Smoke-tested live on 2026-12-16.
         "output_config": {
             "format": {"type": "json_schema", "schema": SCHEMA},
             "effort": DEFAULT_EFFORT,
@@ -348,14 +350,16 @@ def main(argv: list[str] | None = None) -> int:
     client = Anthropic()
     home = Path.home()
     while True:
+        failed = False
         try:
             run_once(
                 home=home, client=client, model=args.model, max_usd_per_day=args.max_usd_per_day
             )
         except Exception as exc:  # noqa: BLE001 - stay up; launchd restarts are noisy
             print(f"shadow-judge: pass failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            failed = True
         if args.once:
-            return 0
+            return 1 if failed else 0
         time.sleep(args.interval)
 
 

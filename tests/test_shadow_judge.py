@@ -244,3 +244,15 @@ def test_daemon_survives_a_failing_pass(monkeypatch, capsys):
     with pytest.raises(StopIteration):
         sj.main([])
     assert "disk full" in capsys.readouterr().err
+
+
+def test_once_exits_non_zero_when_the_pass_fails(monkeypatch, capsys):
+    import anthropic
+
+    def run_once(**kw):
+        raise OSError("disk full")
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda: object())
+    monkeypatch.setattr(sj, "run_once", run_once)
+    assert sj.main(["--once"]) == 1
