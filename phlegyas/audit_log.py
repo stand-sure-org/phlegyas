@@ -95,7 +95,7 @@ def record_decision(
     input_data: Any,
     reason: str | None = None,
     judged_as: str | None = None,
-    context: Mapping[str, str] | None = None,
+    context: Mapping[str, Any] | None = None,
     notes: tuple[str, ...] | list[str] | None = None,
 ) -> None:
     """Append one decision. Never raises."""

@@ -606,3 +606,49 @@ def test_self_test_reports_a_broken_deny_file_but_passes(deny_file, capsys):
     captured = capsys.readouterr()
     assert "self-test: ok" in captured.out
     assert "deny-patterns" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# Decision log: the approval mode the guard resolved, and why
+# ---------------------------------------------------------------------------
+
+
+def _logged(monkeypatch, payload, *, env=None, policy=DEFAULT_POLICY) -> dict:
+    from phlegyas import audit_log
+
+    calls = []
+    monkeypatch.setattr(audit_log, "record_decision", lambda env, **kw: calls.append(kw))
+    _run(payload, env=env, policy=policy)
+    assert len(calls) == 1
+    return calls[0]["context"] or {}
+
+
+@pytest.mark.unit
+def test_log_records_interactive_advisory_mode(monkeypatch):
+    ctx = _logged(monkeypatch, SAFE, env={})
+    assert ctx["mode"] == "advisory"
+    assert ctx["noninteractive"] is False
+    assert "entrypoint" not in ctx
+
+
+@pytest.mark.unit
+def test_log_records_noninteractive_blocking_mode_and_entrypoint(monkeypatch):
+    ctx = _logged(monkeypatch, SAFE, env={"CLAUDE_CODE_ENTRYPOINT": "sdk-ts"})
+    assert ctx["mode"] == "blocking"  # DEFAULT_POLICY blocks unattended sessions
+    assert ctx["noninteractive"] is True
+    assert ctx["entrypoint"] == "sdk-ts"
+
+
+@pytest.mark.unit
+def test_log_records_entrypoint_of_an_interactive_session(monkeypatch):
+    ctx = _logged(monkeypatch, SAFE, env={"CLAUDE_CODE_ENTRYPOINT": "cli"})
+    assert (ctx["mode"], ctx["noninteractive"], ctx["entrypoint"]) == ("advisory", False, "cli")
+
+
+@pytest.mark.unit
+def test_logged_mode_fields_reach_the_jsonl_line(tmp_path):
+    env = {"HOME": str(tmp_path), "PHLEGYAS_NONINTERACTIVE": "1"}
+    policy = DEFAULT_POLICY.replace(approval_mode_noninteractive="advisory")
+    assert _run(SAFE, env=env, policy=policy) == 0
+    line = json.loads((tmp_path / "Library/Logs/phlegyas/guard.jsonl").read_text().splitlines()[-1])
+    assert (line["mode"], line["noninteractive"]) == ("advisory", True)

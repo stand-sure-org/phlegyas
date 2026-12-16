@@ -204,6 +204,11 @@ def _judge(
     resolved = _resolve(env, policy)
     ctx = _session_context(env)
     seen["ctx"] = {k: v for k, v in ctx.items() if k != "repo"}
+    # Which mode applied, and the signal behind it, so a log reader can tell
+    # unattended sessions (blocking candidates) from interactive ones.
+    seen["ctx"].update(mode=resolved.approval_mode, noninteractive=resolved.noninteractive)
+    if env.get("CLAUDE_CODE_ENTRYPOINT"):
+        seen["ctx"]["entrypoint"] = env["CLAUDE_CODE_ENTRYPOINT"]
 
     # Tool aliases (root-owned policy only) let the tiers judge an MCP shell or
     # file tool's payload as Bash or Read. `clean` False: never auto-approve.
