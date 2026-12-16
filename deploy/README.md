@@ -312,6 +312,29 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `hook_blocking` still writes its signed approval events to
   `~/.claude/phlegyas-hook-audit.jsonl`; that file is unchanged.
 
+## Shadow judge (optional)
+
+`phlegyas.shadow_judge` follows `guard.jsonl`. For each call from an unattended session
+(`noninteractive: true`) that passed through only because the policy is `advisory`, it
+asks a model (Opus 5.5, effort low) what it would have decided, and appends one line to
+`~/Library/Logs/phlegyas/judge.jsonl`: the guard line's time, the tool, the masked input,
+`verdict` (`approve`, `ask_user`, `deny`, `error` or `skipped`), category, confidence,
+reasoning, `clipped` (the logged input was truncated), `cached`, cost and latency.
+
+It decides nothing and writes no queue file. Review the `deny` and `ask_user` lines: they
+are the calibration set before a judge gets to decide.
+
+- Repeated inputs are answered from a cache; a daily spend cap (`--max-usd-per-day`,
+  default 5) records `skipped` once reached. State (log offset, spend, cache) is in
+  `~/Library/Application Support/phlegyas/shadow-judge-state.json`.
+- `shadow-judge.heartbeat` in the log folder holds the time of the last pass.
+- The owner-policy paragraph in the prompt comes from
+  `/Library/Application Support/Phlegyas/judge-owner-policy.txt` when that file is
+  root-owned and not group/other-writable; otherwise a generic default is used.
+- Run it under launchd with `fnox exec` supplying `ANTHROPIC_API_KEY`: see
+  `deploy/shadow-judge.plist.example`. After installing a new runtime, restart it with
+  `launchctl kickstart -k gui/$(id -u)/io.phlegyas.shadow-judge`.
+
 ## Launcher contract
 
 Managed settings run:

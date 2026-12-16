@@ -98,6 +98,11 @@ or `! pip install -U phlegyas` in its venv, or a `git pull` plus `pip install -e
 
 Settings hot-reload, but ask the human to restart running Claude Code and agy sessions so none keeps an old hook set.
 
+If the shadow judge LaunchAgent is loaded (`launchctl print gui/$(id -u)/io.phlegyas.shadow-judge`), it keeps running the old release until restarted:
+```
+! launchctl kickstart -k gui/$(id -u)/io.phlegyas.shadow-judge
+```
+
 ## Rollback
 
 ```sh
