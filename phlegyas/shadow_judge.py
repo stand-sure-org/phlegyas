@@ -156,15 +156,11 @@ def path_facts(command: str, cwd: str | None) -> dict[str, Any]:
 
 def build_request(line: Mapping[str, Any], owner_policy: str, model: str) -> dict[str, Any]:
     """Messages API arguments for one logged call."""
-    from phlegyas.tier3_ai import AIEvaluator
-
     tool = line.get("judged_as") or line.get("tool") or "unknown"
     inp = line.get("input") if isinstance(line.get("input"), dict) else {"value": line.get("input")}
-    ev = AIEvaluator(api_key="prompt-only")  # builds prompts; never calls the API
-    ev.project_name = "unattended agent session"
-    ev.project_type = "personal automation"
-    ev.current_task = "scheduled or gateway-driven agent work"
-    system, user = ev._build_evaluation_prompt(tool, inp)
+    # Tier 3's own prompt (randomised untrusted block). tests/test_shadow_judge.py
+    # fails if that private builder changes shape.
+    system, user = _prompt_builder()._build_evaluation_prompt(tool, inp)
     user = user.replace("Use the security_evaluation tool to submit your assessment.", "")
     system += SESSION_NOTE + "\n\n" + owner_policy
     if tool == "Bash" and isinstance(inp.get("command"), str):
@@ -181,6 +177,23 @@ def build_request(line: Mapping[str, Any], owner_policy: str, model: str) -> dic
             "effort": DEFAULT_EFFORT,
         },
     }
+
+
+_EVALUATOR = None
+
+
+def _prompt_builder():
+    """One AIEvaluator, used only to build prompts; it never calls the API."""
+    global _EVALUATOR
+    if _EVALUATOR is None:
+        from phlegyas.tier3_ai import AIEvaluator
+
+        ev = AIEvaluator(api_key="prompt-only")
+        ev.project_name = "unattended agent session"
+        ev.project_type = "personal automation"
+        ev.current_task = "scheduled or gateway-driven agent work"
+        _EVALUATOR = ev
+    return _EVALUATOR
 
 
 def load_owner_policy(path: Path = OWNER_POLICY_PATH, required_uid: int = REQUIRED_UID) -> str:
@@ -228,7 +241,7 @@ def _ask(client: Any, line: Mapping[str, Any], owner_policy: str, model: str) ->
         "verdict": out["decision"],
         "category": out.get("category"),
         "confidence": out.get("confidence"),
-        "reasoning": out.get("reasoning"),
+        "reasoning": str(out.get("reasoning") or "")[:500],
         "latency_ms": latency,
         "cost_usd": round(cost, 6),
     }
@@ -245,8 +258,9 @@ def _load_state(path: Path) -> dict:
 def _save_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state))
-    tmp.chmod(0o600)
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "w", opener=lambda p, f: os.open(p, f | os.O_EXCL, 0o600)) as fh:
+        fh.write(json.dumps(state))
     os.replace(tmp, path)
 
 
@@ -334,7 +348,12 @@ def main(argv: list[str] | None = None) -> int:
     client = Anthropic()
     home = Path.home()
     while True:
-        run_once(home=home, client=client, model=args.model, max_usd_per_day=args.max_usd_per_day)
+        try:
+            run_once(
+                home=home, client=client, model=args.model, max_usd_per_day=args.max_usd_per_day
+            )
+        except Exception as exc:  # noqa: BLE001 - stay up; launchd restarts are noisy
+            print(f"shadow-judge: pass failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         if args.once:
             return 0
         time.sleep(args.interval)

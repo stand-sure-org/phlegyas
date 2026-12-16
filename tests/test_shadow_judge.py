@@ -213,3 +213,34 @@ def test_owner_policy_file_must_be_root_owned(tmp_path):
     assert sj.load_owner_policy(path, required_uid=os.getuid()) == "mine"
     assert sj.load_owner_policy(path, required_uid=os.getuid() + 1) == sj.DEFAULT_OWNER_POLICY
     assert sj.load_owner_policy(tmp_path / "absent", required_uid=0) == sj.DEFAULT_OWNER_POLICY
+
+
+def test_state_file_is_private_and_reasoning_is_capped(home):
+    _write(_log(home), _line())
+    _run(home, FakeClient(verdict={**FakeClient().verdict, "reasoning": "r" * 2000}))
+    state = home / sj.STATE_REL
+    assert state.stat().st_mode & 0o777 == 0o600
+    assert len(_judged(home)[0]["reasoning"]) == 500
+
+
+def test_daemon_survives_a_failing_pass(monkeypatch, capsys):
+    import anthropic
+
+    passes = []
+
+    def run_once(**kw):
+        passes.append(1)
+        if len(passes) == 1:
+            raise OSError("disk full")
+
+    def sleep(_):
+        if len(passes) > 1:
+            raise StopIteration  # second pass ran: the loop survived the first
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda: object())
+    monkeypatch.setattr(sj, "run_once", run_once)
+    monkeypatch.setattr(sj.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        sj.main([])
+    assert "disk full" in capsys.readouterr().err
