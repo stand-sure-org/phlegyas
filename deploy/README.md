@@ -291,12 +291,19 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 {"ts": "2026-12-07T22:14:03.512Z", "hook": "claude", "decision": "deny",
  "tier": "tier1_dangerous", "tool": "mcp__openclaw__exec", "judged_as": "Bash",
  "reason": "...", "input": {"command": "..."}, "cwd": "/Users/me/dogs/brodie",
- "agent": "brodie", "version": "0.5.0"}
+ "agent": "brodie", "mode": "blocking", "noninteractive": true,
+ "entrypoint": "sdk-ts", "version": "0.11.0"}
 ```
 
 - `tier` is one of `tier1_dangerous`, `tier1_unavailable`, `tier1_unavailable_fail_open`,
   `tier2_safe`, `tier2_5_trusted_script`, `tier3_human_approved`, `tier3_human_denied`,
   `advisory_passthrough`, `unparseable`, `guard_error`, or `agy`.
+- `mode` is the approval mode the guard applied (`advisory` or `blocking`), and
+  `noninteractive` whether it took the session for an unattended one (a `CYGNUS_*` ID,
+  `PHLEGYAS_NONINTERACTIVE`, or an `sdk*` entrypoint). `entrypoint` is
+  `CLAUDE_CODE_ENTRYPOINT` when set. Use them to check how a session will be treated
+  before you set `approval_mode_noninteractive` to `blocking`. Lines that stop before the
+  policy is read (`unparseable`, `guard_error`) have none of the three.
 - Inputs are masked (`phlegyas/sanitize.py`) and truncated; a line is at most 8 KiB.
 - The folder is 0700 and the file 0600. The log is never read back by phlegyas, and a
   logging failure never changes a decision.

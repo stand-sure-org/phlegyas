@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `guard.jsonl` lines record the approval mode the guard applied (`mode`), whether it took the session for an unattended one (`noninteractive`), and `CLAUDE_CODE_ENTRYPOINT` (`entrypoint`). They show which sessions a `blocking` `approval_mode_noninteractive` would hold before you turn it on.
+
 ## [0.10.0] - 2026-12-15
 
 ### Added
