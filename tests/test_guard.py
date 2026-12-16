@@ -348,9 +348,45 @@ def _child_env(home: Path, **extra: str) -> dict[str, str]:
     return env
 
 
-def _guard_proc(payload, *, home: Path, cwd: Path | None = None, **extra: str):
+# Runs phlegyas.guard as `-m` would, after pointing tier1_deny at the test's deny
+# file. The guard has no knob for this on purpose (see
+# test_guard_module_has_no_env_overrides_for_policy_or_fail_open), so the child
+# repoints the module attribute itself, the way the in-process fixtures do.
+_HERMETIC_BOOT = (
+    "import runpy, sys\n"
+    "from pathlib import Path\n"
+    "import phlegyas.tier1_deny as tier1_deny\n"
+    "tier1_deny.DENY_PATTERNS_PATH = Path(sys.argv.pop(1))\n"
+    "runpy.run_module('phlegyas.guard', run_name='__main__', alter_sys=True)\n"
+)
+
+
+def _guard_proc(
+    payload,
+    *,
+    home: Path,
+    cwd: Path | None = None,
+    deny_patterns: Path | None = None,
+    launcher: bool = False,
+    **extra: str,
+):
+    """Run the guard in a child Python with ``-I``.
+
+    By default the child reads ``deny_patterns`` (or an absent file under
+    ``home``) instead of the installed deny-patterns.json, so a developer's
+    private rules, or a broken installed file, can't change the result.
+    ``launcher=True`` runs the exact launcher form (``-m phlegyas.guard``) and
+    reads the installed file: use it only where the outcome can't depend on it.
+    """
+    if launcher:
+        if deny_patterns is not None:
+            raise ValueError("launcher=True reads the installed deny file")
+        argv = [sys.executable, "-I", "-m", "phlegyas.guard"]
+    else:
+        deny = deny_patterns or home / "no-deny-patterns.json"
+        argv = [sys.executable, "-I", "-c", _HERMETIC_BOOT, str(deny)]
     return subprocess.run(
-        [sys.executable, "-I", "-m", "phlegyas.guard"],
+        argv,
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -383,16 +419,37 @@ class TestSubprocess:
         assert proc.returncode == 0, proc.stderr
 
     def test_cwd_package_cannot_shadow(self, tmp_path, shadow_pkg):
-        proc = _guard_proc(DANGEROUS, home=tmp_path, cwd=shadow_pkg)
+        proc = _guard_proc(DANGEROUS, home=tmp_path, cwd=shadow_pkg, launcher=True)
         assert proc.returncode == 2, proc.stderr
 
     def test_pythonpath_package_cannot_shadow(self, tmp_path, shadow_pkg):
-        proc = _guard_proc(DANGEROUS, home=tmp_path, PYTHONPATH=str(shadow_pkg))
+        proc = _guard_proc(DANGEROUS, home=tmp_path, PYTHONPATH=str(shadow_pkg), launcher=True)
         assert proc.returncode == 2, proc.stderr
 
     def test_env_fail_open_has_no_effect_on_tier1(self, tmp_path):
         proc = _guard_proc(DANGEROUS, home=tmp_path, PHLEGYAS_GUARD_FAIL_OPEN="1")
         assert proc.returncode == 2
+
+    def test_private_deny_rules_come_from_the_test_file(self, tmp_path):
+        """The child obeys the deny file the test hands it, never the installed one."""
+        deny = tmp_path / "deny-patterns.json"
+        deny.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "deny": [{"command": ["git", "status"], "reason": "test-only rule"}],
+                }
+            )
+        )
+        proc = _guard_proc(SAFE, home=tmp_path, deny_patterns=deny)
+        assert proc.returncode == 2, proc.stderr
+        assert "test-only rule" in proc.stderr
+
+    def test_default_child_has_no_private_deny_rules(self, tmp_path):
+        """Without a deny file argument the child sees an absent file: no private rules."""
+        proc = _guard_proc(SAFE, home=tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert "deny-patterns" not in proc.stderr + proc.stdout
 
     def test_import_graph_stays_light(self, tmp_path):
         """Tier 1 runs on every tool call; signing and SDKs load only when needed."""
