@@ -191,7 +191,7 @@ def test_prompt_marks_input_untrusted_and_adds_owner_policy_and_facts(home):
     user = call["messages"][0]["content"]
     assert "untrusted" in user.lower()
     assert "Facts computed by the guard" in user
-    assert '"effective_cwd": "/private/tmp"' in user
+    assert f'"effective_cwd": "{os.path.realpath("/tmp")}"' in user  # /private/tmp on macOS
     assert '"home dot-directory"' in user
     assert call["output_config"]["format"]["type"] == "json_schema"
 
