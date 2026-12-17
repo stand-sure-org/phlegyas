@@ -295,6 +295,14 @@ def _judge(
         from phlegyas import hook_blocking
 
         config = hook_blocking.get_blocking_config(resolved, env)
+        # The queue file holds the original call; a responder also needs these.
+        config.context = {
+            "cwd": _payload_cwd(raw),
+            "judged_as": judged_name,
+            "noninteractive": resolved.noninteractive,
+        }
+        if env.get("CLAUDE_CODE_ENTRYPOINT"):
+            config.context["entrypoint"] = env["CLAUDE_CODE_ENTRYPOINT"]
         if hook_blocking.run_blocking_delegation(tool_name, input_data, config) != 0:
             return _deny("tier3_human_denied", "approval denied or timed out")
         return _allow("tier3_human_approved")

@@ -3,8 +3,9 @@ Blocking approval hook logic for Cygnus fleet workers.
 
 This module contains the core logic for the blocking mode of the
 phlegyas-guardrail hook. In blocking mode, the hook creates a pending
-approval in the file queue and polls for resolution through a two-phase
-delegation chain: supervisor first, then human escalation.
+approval in the file queue and polls for resolution through a delegation
+chain: supervisor first, then (if the policy turns it on) an automatic
+responder, then human escalation.
 
 The hook script (~/.claude/hooks/phlegyas-guardrail.py) imports from
 this module — keeping it a thin entrypoint while all testable logic
@@ -23,6 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from phlegyas import file_queue
 from phlegyas.file_queue import FileQueueWriter
@@ -41,6 +43,7 @@ try:
         DecisionVerifier,
         WaitingRequest,
         jsonl_audit,
+        read_small_file,
     )
 
     _SIGNING_IMPORT_ERROR: ImportError | None = None
@@ -48,6 +51,10 @@ except ImportError as _exc:  # pragma: no cover - exercised in a subprocess test
     _SIGNING_IMPORT_ERROR = _exc
 
 APPROVE, DENY, ESCALATE = "approve", "deny", "escalate_to_human"
+
+# The responder rewrites this file (epoch seconds) while it is running.
+RESPONDER_HEARTBEAT_REL = Path("Library/Logs/phlegyas/responder.heartbeat")
+RESPONDER_HEARTBEAT_MAX_AGE = 90
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +102,11 @@ class BlockingConfig:
     trust_dir: Path | None = None  # None: signing.TRUST_DIR
     trust_uid: int = REQUIRED_UID
     audit_path: Path | None = None  # None: next to the queue dir
+    # Automatic responder, asked before the human. 0: no such phase.
+    responder_timeout: int = 0
+    responder_heartbeat: Path | None = None
+    # What the guard knows about the call (cwd, judged_as, ...), for the queue file.
+    context: dict[str, Any] = field(default_factory=dict)
 
     def audit_sink(self) -> AuditFn:
         if _SIGNING_IMPORT_ERROR is not None:
@@ -127,6 +139,7 @@ def get_blocking_config(
         # Polling cadence is not a security switch, but keep it sane.
         return value if 0.05 <= value <= 10.0 else default
 
+    home = env.get("HOME", "")
     return BlockingConfig(
         supervisor_timeout=resolved.supervisor_timeout_seconds,
         human_timeout=resolved.human_timeout_seconds,
@@ -138,6 +151,9 @@ def get_blocking_config(
         cygnus_api_url=env.get("CYGNUS_API_URL", "http://localhost:4000"),
         require_signed_decisions=resolved.require_signed_decisions,
         remote_ceiling=resolved.remote_ceiling,
+        # Interactive sessions have a human at hand: ask them, not the responder.
+        responder_timeout=resolved.responder_timeout_seconds if resolved.noninteractive else 0,
+        responder_heartbeat=Path(home) / RESPONDER_HEARTBEAT_REL if os.path.isabs(home) else None,
     )
 
 
@@ -172,7 +188,8 @@ def create_waiting_request(
     try:
         request_id = str(uuid.uuid4())
         now = datetime.now(UTC).replace(microsecond=0)
-        ttl = config.supervisor_timeout + config.human_timeout + 60  # buffer
+        # Every phase plus a buffer: the verifier denies once this has passed.
+        ttl = config.supervisor_timeout + config.responder_timeout + config.human_timeout + 60
         operation = signing.operation_of(tool_name, input_data)
         operation_fields = {
             "operation": operation,
@@ -206,6 +223,7 @@ def create_waiting_request(
             supervisor_id=config.supervisor_id,
             source="hook",
             operation_fields=operation_fields,
+            context=config.context,
         )
 
         if result is None:
@@ -429,6 +447,26 @@ def notify_human_escalation(
 
 
 # ---------------------------------------------------------------------------
+# Responder
+# ---------------------------------------------------------------------------
+
+
+def responder_alive(heartbeat: Path | None, clock: Callable[[], float] = time.time) -> bool:
+    """True when the responder wrote its heartbeat recently. Never raises.
+
+    The file is user-writable, so this is a liveness check, not a control: a
+    forged heartbeat only delays the human's notification.
+    """
+    if heartbeat is None:
+        return False
+    try:
+        age = clock() - int(read_small_file(heartbeat, 64))
+    except Exception:  # noqa: BLE001 - missing, unreadable or garbage: not running
+        return False
+    return -5 <= age <= RESPONDER_HEARTBEAT_MAX_AGE
+
+
+# ---------------------------------------------------------------------------
 # Full delegation chain
 # ---------------------------------------------------------------------------
 
@@ -439,14 +477,16 @@ def run_blocking_delegation(
     config: BlockingConfig,
 ) -> int:
     """
-    Run the two-phase blocking delegation chain.
+    Run the blocking delegation chain.
 
     Phase 1: Notify supervisor, poll for supervisor_timeout seconds.
+    Responder phase: if configured and running, poll for responder_timeout
+    seconds. Nobody is notified; the responder watches the queue.
     Phase 2: Escalate to human, poll for human_timeout seconds.
 
     If supervisor_id is absent, skip Phase 1 and go directly to Phase 2.
-    Under ``enforce`` Phase 1 is skipped too: no supervisor decision can
-    verify until P3 grants exist. With no trust anchor installed,
+    Under ``enforce`` Phase 1 and the responder phase are skipped too: no
+    supervisor decision can verify until P3 grants exist. With no trust anchor installed,
     ``enforce`` denies at once (nothing could approve).
 
     Returns:
@@ -493,6 +533,7 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
     input_summary = FileQueueWriter.summarize_input(tool_name, input_data)
 
     has_supervisor = config.supervisor_id is not None and config.workflow_id is not None
+    result = None
 
     # Phase 1: Supervisor delegation
     if has_supervisor and mode != "enforce":
@@ -510,7 +551,24 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
             return 0
         if result == DENY:
             return 2
-        # ESCALATE or None (timeout): fall through to Phase 2
+        # ESCALATE or None (timeout): fall through
+
+    # Responder phase, unless the supervisor asked for a human
+    if config.responder_timeout > 0 and mode != "enforce" and result != ESCALATE:
+        if responder_alive(config.responder_heartbeat):
+            result = poll_for_resolution(
+                request_id=request.request_id,
+                timeout_seconds=config.responder_timeout,
+                poll_interval=config.poll_interval,
+                queue_dir=config.queue_dir,
+                verifier=verifier,
+            )
+            if result == APPROVE:
+                return 0
+            if result == DENY:
+                return 2
+        else:
+            audit("responder_not_running", {"request_id": request.request_id})
 
     # Phase 2: Human escalation
     verifier.escalated = True
