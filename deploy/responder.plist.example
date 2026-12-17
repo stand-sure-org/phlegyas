@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Queue responder (phlegyas.responder). Replace USER with your short name, copy to
+     ~/Library/LaunchAgents/io.phlegyas.responder.plist, then:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.phlegyas.responder.plist
+     fnox supplies ANTHROPIC_API_KEY; it is never written here. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.phlegyas.responder</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/fnox</string>
+    <string>exec</string>
+    <string>--</string>
+    <string>/Library/Application Support/Phlegyas/runtime/current/bin/python</string>
+    <string>-I</string>
+    <string>-m</string>
+    <string>phlegyas.responder</string>
+    <string>--max-usd-per-day</string>
+    <string>5</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/USER</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/USER/Library/Logs/phlegyas/responder.err.log</string>
+</dict>
+</plist>
