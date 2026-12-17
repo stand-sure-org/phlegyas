@@ -52,6 +52,9 @@ class Policy:
     remote_ceiling: str = "moderate_risk"
     supervisor_timeout_seconds: int = 60
     human_timeout_seconds: int = 120
+    # How long an automatic responder may answer an unattended session before a
+    # human is notified. 0: no such phase.
+    responder_timeout_seconds: int = 0
     tool_aliases: tuple[ToolAlias, ...] = ()
     protected: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
@@ -78,6 +81,7 @@ class ResolvedPolicy:
     protected: bool
     notes: tuple[str, ...]
     tool_aliases: tuple[ToolAlias, ...] = ()
+    responder_timeout_seconds: int = 0
 
     @property
     def blocking(self) -> bool:
@@ -106,7 +110,11 @@ def check_owner_and_mode(path: Path, required_uid: int, what: str) -> str | None
 
 
 def _positive_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return _non_negative_int(value) and value > 0
+
+
+def _non_negative_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 _VALIDATORS = {
@@ -118,6 +126,7 @@ _VALIDATORS = {
     "remote_ceiling": lambda v: v in CATEGORIES,
     "supervisor_timeout_seconds": _positive_int,
     "human_timeout_seconds": _positive_int,
+    "responder_timeout_seconds": _non_negative_int,
     "tool_aliases": lambda v: parse_aliases(v) is not None,
 }
 
@@ -237,6 +246,8 @@ def resolve_policy(policy: Policy, env: Mapping[str, str]) -> ResolvedPolicy:
         notes=tuple(notes),
         # Never from env: an alias lets Tier 2 approve a tool.
         tool_aliases=policy.tool_aliases,
+        # Never from env either: it lets something other than a human answer.
+        responder_timeout_seconds=policy.responder_timeout_seconds,
     )
 
 

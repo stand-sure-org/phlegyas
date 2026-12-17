@@ -312,6 +312,27 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `hook_blocking` still writes its signed approval events to
   `~/.claude/phlegyas-hook-audit.jsonl`; that file is unchanged.
 
+### Optional: responder window (in `policy.json`)
+
+`"responder_timeout_seconds": 30` gives an automatic responder that long to answer a blocked
+call from an **unattended** session before a human is notified. The default, 0, means no such
+phase. phlegyas does not ship a responder yet, so leave it at 0 unless you run your own.
+
+- The responder watches the queue folder. Each request has the full call in `operation`, and
+  `context` holds `cwd`, `entrypoint`, `noninteractive` and `judged_as` (the tool an alias maps
+  it to). It answers by setting `status` to `approved`, `denied` or `escalate_to_human`.
+- `operation` is **not masked**. Mask it before sending it anywhere.
+- It must write the current epoch time to `~/Library/Logs/phlegyas/responder.heartbeat` at least
+  every 90 seconds. With an older heartbeat the guard skips the phase, notifies the human right
+  away and records `responder_not_running` in `phlegyas-hook-audit.jsonl`.
+- A Cygnus supervisor is asked first. If it escalates, the request goes straight to the human.
+- The phase is skipped under `"require_signed_decisions": "enforce"`. Under `warn`, any process
+  running as you can set `status`, so this saves interruptions; it is not a control on a
+  misbehaving agent.
+- Only the root-owned policy can set it; no environment variable does.
+- **Check `policy.json` before installing it.** One bad value makes the guard ignore the whole
+  file, and the built-in defaults block unattended sessions.
+
 ## Shadow judge (optional)
 
 `phlegyas.shadow_judge` follows `guard.jsonl`. For each call from an unattended session
@@ -380,7 +401,8 @@ Every failure exits **2**, with its own message:
   on Claude Code 2.1.341; pinned-managed-commands DESIGN Q1). It needs Claude Code 2.1.295 or later;
   older versions ignore it and let a failed guard's call through.
 - `timeout` is in **seconds**: 240 is `human_timeout + supervisor_timeout + 60` under the default
-  policy. **If you raise the policy timeouts, raise this to match.** Otherwise Claude Code kills
+  policy. **If you raise the policy timeouts or set `responder_timeout_seconds`, raise this to
+  match.** Otherwise Claude Code kills
   the guard mid-wait, and `onFailure: "block"` turns that into a denial.
 
 ## agy (Antigravity CLI)

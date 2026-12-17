@@ -56,6 +56,7 @@ class FileQueueWriter:
         supervisor_id: str | None = None,
         source: str | None = None,
         operation_fields: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> Path | None:
         """
         Write pending approval to a JSON file atomically.
@@ -67,7 +68,9 @@ class FileQueueWriter:
         backward compatibility. *operation_fields* (``operation``,
         ``operation_c14n``, ``op_hash``, computed by the caller and kept in
         its memory) make it a version 3 record (DESIGN section 5.1). The v2
-        fields stay, because existing readers use them.
+        fields stay, because existing readers use them. *context* (cwd,
+        entrypoint, judged_as, ...) is for readers judging the call; no
+        signature covers it.
         """
         try:
             self._ensure_dir()
@@ -102,6 +105,8 @@ class FileQueueWriter:
                 data["supervisor_id"] = supervisor_id
             if source is not None:
                 data["source"] = source
+            if context:
+                data["context"] = context
 
             final_path = self.queue_dir / f"{pending.request_id}.json"
             tmp_path = self.queue_dir / f"{pending.request_id}.json.tmp"
