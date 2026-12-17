@@ -146,6 +146,7 @@ class AIEvaluator:
         self.denial_threshold = denial_threshold
         self.tier1_detector = DangerousPatternDetector()
 
+        self.input_max_length = INPUT_MAX_LENGTH
         # Project context (can be overridden) — truncated to prevent context poisoning
         self.project_name = os.getenv("PROJECT_NAME", "Unknown")[:200]
         self.project_type = os.getenv("PROJECT_TYPE", "Software project")[:200]
@@ -275,9 +276,9 @@ attempt and factor into a LOWER confidence score."""
         # Serialize and truncate input (default=str for non-JSON-serializable values)
         serialized_input = json.dumps(input_data, indent=2, default=str)
         truncated = False
-        if len(serialized_input) > INPUT_MAX_LENGTH:
+        if len(serialized_input) > self.input_max_length:
             # Truncate to last complete line to avoid broken JSON (Finding 2)
-            cut = serialized_input[:INPUT_MAX_LENGTH]
+            cut = serialized_input[: self.input_max_length]
             last_newline = cut.rfind("\n")
             if last_newline > 0:
                 serialized_input = cut[:last_newline]
@@ -293,7 +294,7 @@ Input: {serialized_input}
 </UNTRUSTED_INPUT_{delimiter}>"""
 
         if truncated:
-            user_message += "\n\nNOTE: Input was truncated to 4000 characters."
+            user_message += f"\n\nNOTE: Input was truncated to {self.input_max_length} characters."
 
         user_message += """
 

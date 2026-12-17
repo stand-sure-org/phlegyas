@@ -39,6 +39,7 @@ LOG_DIR_REL = Path("Library/Logs/phlegyas")
 STATE_REL = Path("Library/Application Support/phlegyas/shadow-judge-state.json")
 OWNER_POLICY_PATH = Path("/Library/Application Support/Phlegyas/judge-owner-policy.txt")
 CACHE_MAX = 5000
+PROMPT_INPUT_MAX = 40_000  # the evaluator's own 4000 would hide most of a long command
 CLIP_MARKERS = ("…[truncated ", '"_truncated": true')
 
 SCHEMA = {
@@ -191,6 +192,7 @@ def _prompt_builder():
         from phlegyas.tier3_ai import AIEvaluator
 
         ev = AIEvaluator(api_key="prompt-only")
+        ev.input_max_length = PROMPT_INPUT_MAX
         ev.project_name = "unattended agent session"
         ev.project_type = "personal automation"
         ev.current_task = "scheduled or gateway-driven agent work"
@@ -249,6 +251,61 @@ def _ask(client: Any, line: Mapping[str, Any], owner_policy: str, model: str) ->
     }
 
 
+def _clipped(value: Any) -> bool:
+    """Whether the judge saw less than the whole input: cut in the log, or by the prompt."""
+    return (
+        any(m in json.dumps(value, ensure_ascii=False, default=str) for m in CLIP_MARKERS)
+        or len(json.dumps(value, indent=2, default=str)) > PROMPT_INPUT_MAX
+    )
+
+
+def judge(
+    line: Mapping[str, Any],
+    state: dict,
+    *,
+    client: Any,
+    owner_policy: str,
+    model: str,
+    max_usd_per_day: float,
+) -> dict[str, Any]:
+    """The ``judge.jsonl`` record for one call. Updates the spend and cache in ``state``."""
+    today = time.strftime("%Y-%m-%d")
+    if state.get("day") != today:
+        state.update(day=today, spent_usd=0.0)
+    cache: dict[str, dict] = state.setdefault("cache", {})
+    key = _key(line)
+    cached = key in cache
+    if cached:
+        result = dict(cache[key], cost_usd=0.0)
+    elif state["spent_usd"] >= max_usd_per_day:
+        result = {"verdict": "skipped", "error": "daily spend cap reached"}
+    else:
+        try:
+            result = _ask(client, line, owner_policy, model)
+        except Exception as exc:  # noqa: BLE001 - record it; never retry forever
+            result = {"verdict": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
+        state["spent_usd"] += result.get("cost_usd", 0.0)
+        if result["verdict"] in ("approve", "deny", "ask_user"):
+            cache[key] = {k: v for k, v in result.items() if k != "latency_ms"}
+            while len(cache) > CACHE_MAX:
+                cache.pop(next(iter(cache)))
+    return {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "guard_ts": line.get("ts"),
+        "tool": line.get("tool"),
+        "judged_as": line.get("judged_as"),
+        "input": line.get("input"),
+        "cwd": line.get("cwd"),
+        "agent": line.get("agent"),
+        "entrypoint": line.get("entrypoint"),
+        "input_hash": key[:16],
+        "clipped": _clipped(line.get("input")),
+        "cached": cached,
+        "model": model,
+        **result,
+    }
+
+
 def _load_state(path: Path) -> dict:
     try:
         state = json.loads(path.read_text())
@@ -280,10 +337,6 @@ def run_once(
     (log_dir / "shadow-judge.heartbeat").write_text(str(int(time.time())))
     state_path = home / STATE_REL
     state = _load_state(state_path)
-    today = time.strftime("%Y-%m-%d")
-    if state.get("day") != today:
-        state.update(day=today, spent_usd=0.0)
-    cache: dict[str, dict] = state.setdefault("cache", {})
     policy_text = owner_policy if owner_policy is not None else load_owner_policy()
     out = log_dir / "judge.jsonl"
     count = 0
@@ -294,39 +347,14 @@ def run_once(
             continue
         if not isinstance(line, dict) or not candidate(line):
             continue
-        key = _key(line)
-        cached = key in cache
-        if cached:
-            result = dict(cache[key], cost_usd=0.0)
-        elif state["spent_usd"] >= max_usd_per_day:
-            result = {"verdict": "skipped", "error": "daily spend cap reached"}
-        else:
-            try:
-                result = _ask(client, line, policy_text, model)
-            except Exception as exc:  # noqa: BLE001 - record it; never retry forever
-                result = {"verdict": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
-            state["spent_usd"] += result.get("cost_usd", 0.0)
-            if result["verdict"] in ("approve", "deny", "ask_user"):
-                cache[key] = {k: v for k, v in result.items() if k != "latency_ms"}
-                while len(cache) > CACHE_MAX:
-                    cache.pop(next(iter(cache)))
-        record = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "guard_ts": line.get("ts"),
-            "tool": line.get("tool"),
-            "judged_as": line.get("judged_as"),
-            "input": line.get("input"),
-            "cwd": line.get("cwd"),
-            "agent": line.get("agent"),
-            "entrypoint": line.get("entrypoint"),
-            "input_hash": key[:16],
-            "clipped": any(
-                m in json.dumps(line.get("input"), ensure_ascii=False) for m in CLIP_MARKERS
-            ),
-            "cached": cached,
-            "model": model,
-            **result,
-        }
+        record = judge(
+            line,
+            state,
+            client=client,
+            owner_policy=policy_text,
+            model=model,
+            max_usd_per_day=max_usd_per_day,
+        )
         audit_log._append(out, audit_log._encode(record))
         count += 1
     _save_state(state_path, state)

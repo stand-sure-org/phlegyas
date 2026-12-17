@@ -466,7 +466,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3436 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3471 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -487,6 +487,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_blocking_hook.py` - Blocking hook unit tests (25 tests)
 - `tests/test_blocking_hook_integration.py` - Blocking hook integration tests (5 tests)
 - `tests/test_responder_phase.py` - Responder window in the blocking hook (34 tests)
+- `tests/test_responder.py` - Queue responder (35 tests)
 - `tests/test_trust_cli.py` - Trust CLI tests (22 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
@@ -664,6 +665,7 @@ phlegyas/
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   shadow_judge.py          # Follows guard.jsonl; records a judge's verdict on unattended passthroughs (judge.jsonl)
+  responder.py             # Answers unattended queue requests in the policy's window (approves; records the judge)
   guard.py                 # PreToolUse hook entry point (python -I -m phlegyas.guard); exits only 0 or 2
   agy_guard.py             # agy (Antigravity CLI) PreToolUse adapter; deny / force_ask / ask, never allow
   agy_rules.py             # awk/sort invocations an agy allowlist would let through (denied by agy_guard)

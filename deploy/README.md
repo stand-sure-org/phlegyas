@@ -316,9 +316,24 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 `"responder_timeout_seconds": 30` gives an automatic responder that long to answer a blocked
 call from an **unattended** session before a human is notified. The default, 0, means no such
-phase. phlegyas does not ship a responder yet, so leave it at 0 unless you run your own.
+phase. `phlegyas.responder` is that responder.
 
-- The responder watches the queue folder. Each request has the full call in `operation`, and
+**It approves every request it may answer**, then records what the shadow judge would have
+decided in `judge.jsonl` (`"source": "responder"`, with `request_id`, `op_hash` and `answered`).
+The verdict doesn't count yet. Use it to check that answering works and to collect verdicts, not
+to stop anything: Tier 1 still does that.
+
+- It answers only requests from unattended sessions with no Cygnus supervisor, created after it
+  started and still inside the window. With the window at 0 it answers nothing.
+- Run it under launchd: see `deploy/responder.plist.example`. Start it and check its heartbeat
+  before setting the window. After installing a new runtime, restart it with
+  `launchctl kickstart -k gui/$(id -u)/io.phlegyas.responder`.
+- Its daily spend cap (`--max-usd-per-day`, default 5) is separate from the shadow judge's. Past
+  the cap it still approves, and records `skipped`.
+
+To write your own:
+
+- A responder watches the queue folder. Each request has the full call in `operation`, and
   `context` holds `cwd`, `entrypoint`, `noninteractive` and `judged_as` (the tool an alias maps
   it to). It answers by setting `status` to `approved`, `denied` or `escalate_to_human`.
 - `operation` is **not masked**. Mask it before sending it anywhere.

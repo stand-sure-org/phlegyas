@@ -9,10 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Responder window** (`responder_timeout_seconds` in `policy.json`, default 0 = off): in blocking mode, an automatic responder may answer an unattended session's request before a human is notified. Skipped when its heartbeat is over 90 seconds old. No responder ships yet. See "Responder window" in `deploy/README.md`.
+- **Responder window** (`responder_timeout_seconds` in `policy.json`, default 0 = off): in blocking mode, an automatic responder may answer an unattended session's request before a human is notified. Skipped when its heartbeat is over 90 seconds old. See "Responder window" in `deploy/README.md`.
+- **Responder** (`python -m phlegyas.responder`): answers requests inside that window. At this stage it approves every request it may answer and records the shadow judge's verdict, on the full masked input, in `judge.jsonl`. `deploy/responder.plist.example` runs it under launchd.
 - Approval requests from the blocking hook record `context`: the call's `cwd`, `entrypoint`, `noninteractive` and `judged_as`.
 - **Shadow judge** (`python -m phlegyas.shadow_judge`): follows `guard.jsonl` and records what a Tier 3 judge (Opus 5.5) would have decided for each unattended call that passed through in advisory mode, in `judge.jsonl`. It changes no decision. Cached by input, with a daily spend cap and a heartbeat file; `deploy/shadow-judge.plist.example` runs it under launchd. See "Shadow judge" in `deploy/README.md`.
 - `guard.jsonl` lines record the approval mode the guard applied (`mode`), whether it took the session for an unattended one (`noninteractive`), and `CLAUDE_CODE_ENTRYPOINT` (`entrypoint`). They show which sessions a `blocking` `approval_mode_noninteractive` would hold before you turn it on.
+
+### Fixed
+
+- The shadow judge sees up to 40,000 characters of an input. The evaluator's 4,000-character cut, made back to the last line break, left almost nothing of a long one-line command. `clipped` now reports that cut too. The MCP server's Tier 3 limit is unchanged.
 
 ## [0.10.0] - 2026-12-15
 
