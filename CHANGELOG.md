@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
 ### Added
 
 - **Responder window** (`responder_timeout_seconds` in `policy.json`, default 0 = off): in blocking mode, an automatic responder may answer an unattended session's request before a human is notified. Skipped when its heartbeat is over 90 seconds old. See "Responder window" in `deploy/README.md`.
@@ -19,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `guard.jsonl` named every blocking-mode answer `tier3_human_approved` or `tier3_human_denied`, including ones from the responder or a supervisor. The tier now names who answered: `tier3_responder_approved`, `tier3_supervisor_approved` and `tier3_supervisor_denied` join the two `tier3_human_*` labels, which remain for humans, timeouts and anything unrecognised. The name comes from the signed decision's signer, or else from the queue file's `decided_by`. That field is unsigned, so the label is a record, not proof.
 - The shadow judge sees up to 40,000 characters of an input. The evaluator's 4,000-character cut, made back to the last line break, left almost nothing of a long one-line command. `clipped` now reports that cut too. The MCP server's Tier 3 limit is unchanged.
+
+### Upgrading from 0.10.0
+
+- Nothing changes until you opt in. `responder_timeout_seconds` defaults to 0, and the shadow judge and responder run only if you load their LaunchAgents.
+- After installing the runtime, restart whichever of `io.phlegyas.shadow-judge` and `io.phlegyas.responder` you run (`launchctl kickstart -k gui/$(id -u)/<label>`). They run from the runtime folder.
+- Turn the window on (`"responder_timeout_seconds": 30` in `policy.json`) only after the responder is running. The guard skips the window while the responder's heartbeat is missing or more than 90 seconds old. Keep supervisor + responder + human timeouts under the managed hook's `timeout`.
+- A guard approval doesn't grant Claude Code's own permissions. In a `-p` session the call still needs an allow rule, or Claude Code refuses it.
 
 ## [0.10.0] - 2026-12-15
 
@@ -435,6 +444,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.11.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.11.0
 [0.10.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.10.0
 [0.9.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.1
 [0.9.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.0
