@@ -116,6 +116,11 @@ class DecisionVerifier:
     # Set once the human phase starts: a leftover supervisor escalation in
     # the status field then means "keep waiting", not a resolution.
     escalated: bool = False
+    # Who answered, once scan() returns APPROVE or DENY: a signed decision's
+    # signer kind, or the queue file's ``decided_by`` (unsigned, so a claim).
+    # None on expiry or when nothing says. Only labels the decision log.
+    decided_by: str | None = field(default=None, init=False)
+    _author: str | None = field(default=None, init=False, repr=False)
     _reported: set[str] = field(default_factory=set, init=False, repr=False)
 
     # -- public ---------------------------------------------------------------
@@ -131,6 +136,7 @@ class DecisionVerifier:
     # -- internals ------------------------------------------------------------
 
     def _scan(self) -> str | None:
+        self.decided_by = None
         if self.clock() >= self.request.expires_at:
             return DENY
 
@@ -139,6 +145,7 @@ class DecisionVerifier:
         unsigned_approve = False
         if status in _UNSIGNED_APPROVE:
             if self.mode == "off":
+                self.decided_by = self._author
                 return APPROVE
             if self.mode == "warn":
                 self._once("unsigned", "decision_unsigned", {"status": status})
@@ -153,23 +160,35 @@ class DecisionVerifier:
         # An unsigned deny beats everything (fail closed); otherwise the
         # section 5.6 precedence picks among the valid signed decisions.
         if unsigned_deny:
+            self.decided_by = self._author
             return DENY
         best = self._best(signed)
         if best is not None:
-            return self._consume(best)
+            result = self._consume(best)
+            if result is not None:
+                self.decided_by = best[0].signer_kind
+            return result
         if unsigned_approve:
+            self.decided_by = self._author
             return APPROVE
         if status == ESCALATE and not self.escalated:
             return ESCALATE
         return None
 
     def _status(self) -> str | None:
+        """The queue file's status; also keeps its ``decided_by`` in ``_author``."""
+        self._author = None
         path = self.queue_dir / f"{self.request.request_id}.json"
         try:
             data = json.loads(read_small_file(path, MAX_STATUS_BYTES))
         except (_Unreadable, ValueError):
             return None
-        status = data.get("status") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        author = data.get("decided_by")
+        if isinstance(author, str) and author:
+            self._author = author[:64]
+        status = data.get("status")
         return status if isinstance(status, str) else None
 
     def _valid_decisions(self) -> list[tuple[Decision, str]]:

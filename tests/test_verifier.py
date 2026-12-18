@@ -296,3 +296,54 @@ def test_unexpected_error_is_contained(queue, events, human, monkeypatch):
     monkeypatch.setattr(v, "_scan", lambda: 1 / 0)
     assert v.scan() is None
     assert _names(events) == ["verifier_error"]
+
+
+# --- who decided (for the guard's decision log) ---------------------------------
+
+
+def _status_by(queue, status, decided_by):
+    record = {"request_id": RID, "status": status, "decided_by": decided_by}
+    (queue / f"{RID}.json").write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize(
+    ("status", "decided_by", "result"),
+    [
+        ("approved", "responder", APPROVE),
+        ("approved", "supervisor:cygnus-1", APPROVE),
+        ("denied", "human:chris", DENY),
+    ],
+)
+def test_unsigned_answer_reports_who_wrote_it(queue, events, human, status, decided_by, result):
+    _status_by(queue, status, decided_by)
+    v = _verifier(queue, events, human, mode="warn")
+    assert v.scan() == result
+    assert v.decided_by == decided_by
+
+
+@pytest.mark.parametrize("decided_by", [None, 7, {"x": 1}, "", "r" * 200])
+def test_odd_decided_by_is_dropped_or_clipped(queue, events, human, decided_by):
+    _status_by(queue, "approved", decided_by)
+    v = _verifier(queue, events, human, mode="warn")
+    assert v.scan() == APPROVE
+    if isinstance(decided_by, str) and decided_by:
+        assert v.decided_by == decided_by[:64]
+    else:
+        assert v.decided_by is None
+
+
+def test_signed_answer_reports_the_signer_kind(queue, events, human):
+    _decide(queue, human)
+    v = _verifier(queue, events, human, mode="enforce")
+    assert v.scan() == APPROVE
+    assert v.decided_by == "human"
+
+
+def test_nobody_decided_while_waiting_or_on_expiry(queue, events, human):
+    v = _verifier(queue, events, human, mode="warn")
+    assert v.scan() is None
+    assert v.decided_by is None
+    late = _verifier(queue, events, human, mode="warn", clock=lambda: NOW + timedelta(hours=1))
+    _status_by(queue, "approved", "responder")
+    assert late.scan() == DENY
+    assert late.decided_by is None

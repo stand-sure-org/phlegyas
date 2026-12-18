@@ -71,6 +71,21 @@ def _ask(tier: str, reason: str) -> Verdict:
     return Verdict(PROCEED, tier, reason, ask=True)
 
 
+def _answered_by(decided_by: object) -> str:
+    """Who to name in a blocking decision's tier: responder, supervisor or human.
+
+    Unsigned ``decided_by`` values are claims, so this only labels the log.
+    Anything unrecognised, a timeout included, stays ``human`` as before.
+    """
+    if decided_by == "responder":
+        return "responder"
+    if isinstance(decided_by, str) and (
+        decided_by == "supervisor" or decided_by.startswith("supervisor:")
+    ):
+        return "supervisor"
+    return "human"
+
+
 def _emit_ask(reason: str) -> None:
     decision = {
         "hookEventName": "PreToolUse",
@@ -303,9 +318,11 @@ def _judge(
         }
         if env.get("CLAUDE_CODE_ENTRYPOINT"):
             config.context["entrypoint"] = env["CLAUDE_CODE_ENTRYPOINT"]
-        if hook_blocking.run_blocking_delegation(tool_name, input_data, config) != 0:
-            return _deny("tier3_human_denied", "approval denied or timed out")
-        return _allow("tier3_human_approved")
+        approved = hook_blocking.run_blocking_delegation(tool_name, input_data, config) == 0
+        who = _answered_by(config.decided_by)
+        if not approved:
+            return _deny(f"tier3_{who}_denied", "approval denied or timed out")
+        return _allow(f"tier3_{who}_approved")
 
     # Advisory: pass through, notify only for autonomous agents.
     if ctx.get("agent") and ctx["agent"] != "interactive":
