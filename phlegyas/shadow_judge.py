@@ -311,6 +311,8 @@ def judge(
                 }
             else:
                 result = {"verdict": "error", "error": message}
+                if outage:  # a failed probe still restarts the back-off
+                    outage["last_probe"] = time.time()
         else:
             state.pop("unavailable", None)
         state["spent_usd"] += result.get("cost_usd", 0.0)

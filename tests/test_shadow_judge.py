@@ -360,3 +360,20 @@ def test_a_failed_log_write_still_saves_the_offset(home, monkeypatch):
     monkeypatch.undo()
     _run(home, client, notify=lambda msg: None)
     assert len(client.calls) == 1  # not judged (and paid for) twice
+
+
+def test_a_failed_probe_during_an_outage_restarts_the_back_off(home):
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=lambda msg: None, probe_seconds=0)
+    _write(_log(home), _line(input={"command": "ls /f"}), _line(input={"command": "ls /g"}))
+    client = FakeClient(exc=_StatusError(500, "overloaded"))
+    _run(home, client, notify=lambda msg: None, probe_seconds=3600)
+    assert len(client.calls) == 0  # still inside the back-off from the first run
+    _write(_log(home), _line(input={"command": "ls /h"}), _line(input={"command": "ls /i"}))
+    client = FakeClient(exc=_StatusError(500, "overloaded"))
+    sj_state = home / sj.STATE_REL
+    state = json.loads(sj_state.read_text())
+    state["unavailable"]["last_probe"] = 0
+    sj_state.write_text(json.dumps(state))
+    _run(home, client, notify=lambda msg: None, probe_seconds=3600)
+    assert len(client.calls) == 1  # one probe, then back off again
