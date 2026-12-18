@@ -84,6 +84,32 @@ class TestRecords:
         assert rec["decision"] == "deny"
         assert rec["tier"] == "tier3_human_denied"
 
+    @pytest.mark.parametrize(
+        ("decided_by", "code", "tier"),
+        [
+            ("responder", 0, "tier3_responder_approved"),
+            ("supervisor:cygnus-1", 0, "tier3_supervisor_approved"),
+            ("supervisor:cygnus-1", 2, "tier3_supervisor_denied"),
+            ("human:chris", 0, "tier3_human_approved"),
+            ("human", 0, "tier3_human_approved"),
+            (None, 0, "tier3_human_approved"),
+            (None, 2, "tier3_human_denied"),
+            ("responder-impostor", 0, "tier3_human_approved"),
+        ],
+    )
+    def test_blocking_decision_names_who_answered(self, home, monkeypatch, decided_by, code, tier):
+        from phlegyas import hook_blocking
+
+        def fake_run(tool_name, input_data, config):
+            config.decided_by = decided_by
+            return code
+
+        monkeypatch.setattr(hook_blocking, "run_blocking_delegation", fake_run)
+        blocking = DEFAULT_POLICY.replace(approval_mode="blocking")
+        assert _run(AMBIGUOUS, home, policy=blocking) == code
+        (rec,) = _lines(home)
+        assert rec["tier"] == tier
+
     def test_agent_context_is_recorded(self, home):
         _run(SAFE, home, CYGNUS_AGENT_ID="agent-7", CYGNUS_TASK_ID="t-1")
         (rec,) = _lines(home)

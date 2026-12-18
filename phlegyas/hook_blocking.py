@@ -107,6 +107,8 @@ class BlockingConfig:
     responder_heartbeat: Path | None = None
     # What the guard knows about the call (cwd, judged_as, ...), for the queue file.
     context: dict[str, Any] = field(default_factory=dict)
+    # Output: who answered (DecisionVerifier.decided_by), for the guard's log.
+    decided_by: str | None = None
 
     def audit_sink(self) -> AuditFn:
         if _SIGNING_IMPORT_ERROR is not None:
@@ -530,6 +532,21 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
         queue_dir=config.queue_dir,
         audit=audit,
     )
+    try:
+        return _delegate(tool_name, input_data, config, verifier, audit, mode)
+    finally:
+        config.decided_by = verifier.decided_by
+
+
+def _delegate(
+    tool_name: str,
+    input_data: dict,
+    config: BlockingConfig,
+    verifier: DecisionVerifier,
+    audit: AuditFn,
+    mode: str,
+) -> int:
+    request_id = verifier.request.request_id
     input_summary = FileQueueWriter.summarize_input(tool_name, input_data)
 
     has_supervisor = config.supervisor_id is not None and config.workflow_id is not None
@@ -537,10 +554,10 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
 
     # Phase 1: Supervisor delegation
     if has_supervisor and mode != "enforce":
-        notify_supervisor(request.request_id, tool_name, input_summary, config)
+        notify_supervisor(request_id, tool_name, input_summary, config)
 
         result = poll_for_resolution(
-            request_id=request.request_id,
+            request_id=request_id,
             timeout_seconds=config.supervisor_timeout,
             poll_interval=config.poll_interval,
             queue_dir=config.queue_dir,
@@ -557,7 +574,7 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
     if config.responder_timeout > 0 and mode != "enforce" and result != ESCALATE:
         if responder_alive(config.responder_heartbeat):
             result = poll_for_resolution(
-                request_id=request.request_id,
+                request_id=request_id,
                 timeout_seconds=config.responder_timeout,
                 poll_interval=config.poll_interval,
                 queue_dir=config.queue_dir,
@@ -568,14 +585,14 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
             if result == DENY:
                 return 2
         else:
-            audit("responder_not_running", {"request_id": request.request_id})
+            audit("responder_not_running", {"request_id": request_id})
 
     # Phase 2: Human escalation
     verifier.escalated = True
-    notify_human_escalation(request.request_id, tool_name, input_summary, config)
+    notify_human_escalation(request_id, tool_name, input_summary, config)
 
     result = poll_for_resolution(
-        request_id=request.request_id,
+        request_id=request_id,
         timeout_seconds=config.human_timeout,
         poll_interval=config.poll_interval,
         queue_dir=config.queue_dir,

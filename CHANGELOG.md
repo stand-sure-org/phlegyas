@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `guard.jsonl` named every blocking-mode answer `tier3_human_approved` or `tier3_human_denied`, including ones from the responder or a supervisor. The tier now names who answered: `tier3_responder_approved`, `tier3_supervisor_approved` and `tier3_supervisor_denied` join the two `tier3_human_*` labels, which remain for humans, timeouts and anything unrecognised. The name comes from the signed decision's signer, or else from the queue file's `decided_by`. That field is unsigned, so the label is a record, not proof.
 - The shadow judge sees up to 40,000 characters of an input. The evaluator's 4,000-character cut, made back to the last line break, left almost nothing of a long one-line command. `clipped` now reports that cut too. The MCP server's Tier 3 limit is unchanged.
 
 ## [0.10.0] - 2026-12-15

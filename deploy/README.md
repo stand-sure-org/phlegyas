@@ -296,7 +296,8 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 ```
 
 - `tier` is one of `tier1_dangerous`, `tier1_unavailable`, `tier1_unavailable_fail_open`,
-  `tier2_safe`, `tier2_5_trusted_script`, `tier3_human_approved`, `tier3_human_denied`,
+  `tier2_safe`, `tier2_5_trusted_script`, `tier3_responder_approved`,
+  `tier3_supervisor_approved`, `tier3_supervisor_denied`, `tier3_human_approved`, `tier3_human_denied`,
   `advisory_passthrough`, `unparseable`, `guard_error`, or `agy`.
 - `mode` is the approval mode the guard applied (`advisory` or `blocking`), and
   `noninteractive` whether it took the session for an unattended one (a `CYGNUS_*` ID,

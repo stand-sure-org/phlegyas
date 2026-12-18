@@ -54,7 +54,7 @@ def _config(tmp_path: Path, **changes) -> BlockingConfig:
     return BlockingConfig(**{**values, **changes})
 
 
-def _run(config: BlockingConfig, status: str | None = None) -> int:
+def _run(config: BlockingConfig, status: str | None = None, decided_by: str | None = None) -> int:
     """Run the delegation; a thread sets ``status`` as soon as the request appears."""
 
     def answer():
@@ -63,6 +63,8 @@ def _run(config: BlockingConfig, status: str | None = None) -> int:
             for path in config.queue_dir.glob("*.json"):
                 data = json.loads(path.read_text())
                 data["status"] = status
+                if decided_by is not None:
+                    data["decided_by"] = decided_by
                 tmp = path.with_suffix(".new")
                 tmp.write_text(json.dumps(data))
                 os.replace(tmp, path)
@@ -299,3 +301,17 @@ def test_guard_passes_the_call_context(monkeypatch):
             "entrypoint": "sdk-cli",
         },
     }
+
+
+class TestDecidedBy:
+    """The guard labels its decision log with who answered (config.decided_by)."""
+
+    def test_responder_answer_is_reported(self, tmp_path, notified):
+        config = _config(tmp_path, supervisor_timeout=0)
+        assert _run(config, "approved", decided_by="responder") == 0
+        assert config.decided_by == "responder"
+
+    def test_timeout_reports_nobody(self, tmp_path, notified):
+        config = _config(tmp_path, responder_timeout=1, human_timeout=1)
+        assert _run(config) == 2
+        assert config.decided_by is None
