@@ -15,6 +15,7 @@ jobs:
     uses: stand-sure-org/Oui-DELIVER/.github/workflows/claude-code-review.yml@main
     with:
       allow_approve: true
+      use_wif: true
       additional_context: |
         phlegyas is an MCP server that provides AI-powered permission approval for
         Claude Code using a three-tier intelligent evaluation system. It enables
@@ -24,5 +25,3 @@ jobs:
         - Tier 1 (Dangerous): Instant denial using regex pattern matching for destructive operations
         - Tier 2 (Safe): Instant approval for known-safe operations (read-only tools, tests, builds)
         - Tier 3 (AI): Claude AI evaluation for ambiguous cases with confidence thresholds
-    secrets:
-      anthropicKey: ${{ secrets.ANTHROPIC_API_KEY }}
