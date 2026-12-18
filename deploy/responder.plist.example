@@ -20,8 +20,11 @@
     <string>--max-usd-per-day</string>
     <string>5</string>
   </array>
+  <!-- fnox reads fnox.toml from this folder and its parents: use the folder whose
+       fnox.toml supplies ANTHROPIC_API_KEY (e.g. your phlegyas checkout), so the key
+       need not sit in a fnox.toml above every other tool you run. -->
   <key>WorkingDirectory</key>
-  <string>/Users/USER</string>
+  <string>/Users/USER/path/to/phlegyas</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

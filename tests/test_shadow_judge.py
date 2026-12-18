@@ -256,3 +256,124 @@ def test_once_exits_non_zero_when_the_pass_fails(monkeypatch, capsys):
     monkeypatch.setattr(anthropic, "Anthropic", lambda: object())
     monkeypatch.setattr(sj, "run_once", run_once)
     assert sj.main(["--once"]) == 1
+
+
+# --- the judge's API is unavailable (usage limit, auth, billing) -------------
+
+
+class _StatusError(Exception):
+    """Shaped like anthropic.APIStatusError: carries a status_code."""
+
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+USAGE_LIMIT = _StatusError(400, "You have reached your specified workspace API usage limits.")
+
+
+def _status(home) -> dict:
+    return json.loads((home / "Library/Logs/phlegyas/shadow-judge.status").read_text())
+
+
+@pytest.mark.parametrize(
+    "exc, unavailable",
+    [
+        (USAGE_LIMIT, True),
+        (_StatusError(400, "Your credit balance is too low"), True),
+        (_StatusError(401, "invalid x-api-key"), True),
+        (_StatusError(403, "permission"), True),
+        (_StatusError(429, "rate limited"), True),
+        (_StatusError(400, "messages: field required"), False),  # our bug, not an outage
+        (_StatusError(500, "overloaded"), False),
+        (RuntimeError("boom"), False),
+    ],
+)
+def test_which_errors_mean_unavailable(exc, unavailable):
+    assert sj.is_unavailable(exc) is unavailable
+
+
+def test_outage_is_recorded_as_unavailable_not_error(home):
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=lambda msg: None)
+    row = _judged(home)[0]
+    assert row["verdict"] == "unavailable"
+    assert "usage limits" in row["error"]
+
+
+def test_outage_stops_calling_the_api_for_the_rest_of_the_run(home):
+    _write(
+        _log(home), _line(), _line(input={"command": "ls /a"}), _line(input={"command": "ls /b"})
+    )
+    client = FakeClient(exc=USAGE_LIMIT)
+    assert _run(home, client, notify=lambda msg: None) == 3
+    assert len(client.calls) == 1
+    assert [r["verdict"] for r in _judged(home)] == ["unavailable"] * 3
+
+
+def test_outage_writes_status_and_notifies_once(home):
+    sent = []
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=sent.append)
+    status = _status(home)
+    assert status["state"] == "unavailable" and status["since"]
+    _write(_log(home), _line(input={"command": "ls /c"}))
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=sent.append, probe_seconds=0)
+    assert len(sent) == 1  # a transition notifies, a continuing outage doesn't
+
+
+def test_outage_waits_before_probing_again(home):
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=lambda msg: None)
+    _write(_log(home), _line(input={"command": "ls /d"}))
+    client = FakeClient()
+    _run(home, client, notify=lambda msg: None, probe_seconds=3600)
+    assert client.calls == []
+    assert _judged(home)[-1]["verdict"] == "unavailable"
+
+
+def test_recovery_clears_status_and_notifies(home):
+    sent = []
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=sent.append)
+    _write(_log(home), _line(input={"command": "ls /e"}))
+    _run(home, FakeClient(), notify=sent.append, probe_seconds=0)
+    assert _judged(home)[-1]["verdict"] == "approve"
+    assert _status(home)["state"] == "ok"
+    assert len(sent) == 2
+
+
+def test_status_is_ok_on_a_healthy_run(home):
+    _run(home, FakeClient(), notify=lambda msg: None)
+    assert _status(home)["state"] == "ok"
+
+
+def test_a_failed_log_write_still_saves_the_offset(home, monkeypatch):
+    _write(_log(home), _line())
+    client = FakeClient()
+
+    def broken(path, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sj.audit_log, "_append", broken)
+    _run(home, client, notify=lambda msg: None)
+    monkeypatch.undo()
+    _run(home, client, notify=lambda msg: None)
+    assert len(client.calls) == 1  # not judged (and paid for) twice
+
+
+def test_a_failed_probe_during_an_outage_restarts_the_back_off(home):
+    _write(_log(home), _line())
+    _run(home, FakeClient(exc=USAGE_LIMIT), notify=lambda msg: None, probe_seconds=0)
+    _write(_log(home), _line(input={"command": "ls /f"}), _line(input={"command": "ls /g"}))
+    client = FakeClient(exc=_StatusError(500, "overloaded"))
+    _run(home, client, notify=lambda msg: None, probe_seconds=3600)
+    assert len(client.calls) == 0  # still inside the back-off from the first run
+    _write(_log(home), _line(input={"command": "ls /h"}), _line(input={"command": "ls /i"}))
+    client = FakeClient(exc=_StatusError(500, "overloaded"))
+    sj_state = home / sj.STATE_REL
+    state = json.loads(sj_state.read_text())
+    state["unavailable"]["last_probe"] = 0
+    sj_state.write_text(json.dumps(state))
+    _run(home, client, notify=lambda msg: None, probe_seconds=3600)
+    assert len(client.calls) == 1  # one probe, then back off again

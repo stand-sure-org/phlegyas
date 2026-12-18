@@ -244,6 +244,9 @@ class ScriptTrustStore:
     def __init__(self, store_path: Path | str | None = None, *, required_uid: int | None = None):
         self._data: dict[str, dict[str, Any]] = {}
         self._binaries: dict[str, dict[str, Any]] = {}
+        # Top-level sections this runtime doesn't know (a newer one added them).
+        # Never matched; kept only so re-emitting the store doesn't drop them.
+        self._other: dict[str, Any] = {}
         self.notes: tuple[str, ...] = ()
         if store_path is not None:
             self._load(Path(store_path), required_uid)
@@ -414,7 +417,8 @@ class ScriptTrustStore:
         return problems
 
     def to_json(self) -> str:
-        data: dict[str, Any] = dict(self._data)
+        data: dict[str, Any] = dict(self._other)
+        data.update(self._data)
         if self._binaries:
             data[BINARIES_KEY] = self._binaries
         return json.dumps(data, indent=2, sort_keys=True) + "\n"
@@ -460,6 +464,11 @@ class ScriptTrustStore:
                 else:
                     logger.warning("Trust store binary entry dropped: %r", binary)
         for script, entry in raw.items():
+            if not script.startswith("/"):
+                # Script keys are absolute paths, so this is a section from a
+                # newer runtime: keep it for to_json, never match on it.
+                self._other[script] = entry
+                continue
             if _valid_entry(script, entry):
                 self._data[script] = entry
             else:

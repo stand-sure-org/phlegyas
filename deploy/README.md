@@ -364,7 +364,14 @@ are the calibration set before a judge gets to decide.
 - Repeated inputs are answered from a cache; a daily spend cap (`--max-usd-per-day`,
   default 5) records `skipped` once reached. State (log offset, spend, cache) is in
   `~/Library/Application Support/phlegyas/shadow-judge-state.json`.
-- `shadow-judge.heartbeat` in the log folder holds the time of the last pass.
+- `shadow-judge.heartbeat` in the log folder holds the time of the last pass. A fresh
+  heartbeat doesn't mean verdicts are arriving: check `shadow-judge.status` too.
+- `shadow-judge.status` says `ok`, or `unavailable` with `since` and `error`, when the API
+  refuses everyone: a usage or billing limit, a bad key, or rate limiting (401, 402, 403,
+  429, or a 400 naming a usage, credit, billing or spend limit). Then rows are recorded
+  as `unavailable`, not `error`, and the API is asked again at most every 5 minutes. A
+  macOS notification fires when it becomes unavailable and when it recovers. Rows recorded
+  as `unavailable` are not judged again later, so a burst of 429s costs those verdicts.
 - The owner-policy paragraph in the prompt comes from
   `/Library/Application Support/Phlegyas/judge-owner-policy.txt` when that file is
   root-owned and not group/other-writable; otherwise a generic default is used.

@@ -110,6 +110,30 @@ class TestEntries:
         again = ScriptTrustStore(path)
         assert again.list_trusted() == store.list_trusted()
 
+    def test_to_json_keeps_sections_it_does_not_know(self, script, tmp_path):
+        # A newer runtime may add a section (e.g. standing rules). An older CLI
+        # re-emitting the store must not silently drop it.
+        future = {"version": 1, "rules": {"r1": {"role": "maintainer"}}}
+        path = _write_store(tmp_path / "fut" / "trusted-scripts.json", {"standing_rules": future})
+        s = ScriptTrustStore(path)
+        s.trust(str(script))
+        out = json.loads(s.to_json())
+        assert out["standing_rules"] == future
+        assert str(script.resolve()) in out
+
+    def test_unknown_sections_never_match(self, tmp_path):
+        path = _write_store(
+            tmp_path / "fut2" / "trusted-scripts.json",
+            {"standing_rules": {"version": 1}},
+        )
+        s = ScriptTrustStore(path)
+        assert s.list_trusted() == {}
+        assert s.is_trusted("Bash", _bash("standing_rules")) == (False, None)
+
+    def test_invalid_script_entries_are_still_dropped(self, tmp_path):
+        path = _write_store(tmp_path / "bad" / "trusted-scripts.json", {"/abs/x.sh": {"oops": 1}})
+        assert "/abs/x.sh" not in json.loads(ScriptTrustStore(path).to_json())
+
     def test_verify_clean(self, store, script, dep):
         store.trust(str(script), dependencies=[str(dep)])
         assert store.verify() == []
