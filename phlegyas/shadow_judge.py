@@ -18,17 +18,24 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
+import re
+import subprocess
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from phlegyas import audit_log
 from phlegyas.policy import REQUIRED_UID, check_owner_and_mode
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_MODEL = "claude-opus-5-5"
+# While the API is unavailable, ask it again at most this often.
+PROBE_SECONDS = 300
 DEFAULT_EFFORT = "low"
 PRICES = {  # $ per MTok (input, output)
     "claude-opus-5-5": (4.00, 20.00),
@@ -267,8 +274,14 @@ def judge(
     owner_policy: str,
     model: str,
     max_usd_per_day: float,
+    probe_seconds: float = PROBE_SECONDS,
 ) -> dict[str, Any]:
-    """The ``judge.jsonl`` record for one call. Updates the spend and cache in ``state``."""
+    """The ``judge.jsonl`` record for one call. Updates the spend and cache in ``state``.
+
+    While the API is unavailable (see :func:`is_unavailable`) the record's verdict is
+    ``unavailable`` and the API is asked again at most once every ``probe_seconds``.
+    """
+    outage = state.get("unavailable")
     today = time.strftime("%Y-%m-%d")
     if state.get("day") != today:
         state.update(day=today, spent_usd=0.0)
@@ -279,18 +292,34 @@ def judge(
         result = dict(cache[key], cost_usd=0.0)
     elif state["spent_usd"] >= max_usd_per_day:
         result = {"verdict": "skipped", "error": "daily spend cap reached"}
+    elif outage and time.time() - outage.get("last_probe", 0) < probe_seconds:
+        result = {
+            "verdict": "unavailable",
+            "error": f"judge unavailable since {outage.get('since')}: {outage.get('error')}"[:300],
+        }
     else:
         try:
             result = _ask(client, line, owner_policy, model)
         except Exception as exc:  # noqa: BLE001 - record it; never retry forever
-            result = {"verdict": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
+            message = f"{type(exc).__name__}: {exc}"[:300]
+            if is_unavailable(exc):
+                result = {"verdict": "unavailable", "error": message}
+                state["unavailable"] = {
+                    "since": (outage or {}).get("since") or _now(),
+                    "error": message,
+                    "last_probe": time.time(),
+                }
+            else:
+                result = {"verdict": "error", "error": message}
+        else:
+            state.pop("unavailable", None)
         state["spent_usd"] += result.get("cost_usd", 0.0)
         if result["verdict"] in ("approve", "deny", "ask_user"):
             cache[key] = {k: v for k, v in result.items() if k != "latency_ms"}
             while len(cache) > CACHE_MAX:
                 cache.pop(next(iter(cache)))
     return {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "ts": _now(),
         "guard_ts": line.get("ts"),
         "tool": line.get("tool"),
         "judged_as": line.get("judged_as"),
@@ -304,6 +333,55 @@ def judge(
         "model": model,
         **result,
     }
+
+
+# Errors that mean the API won't answer anyone for a while: a usage or billing
+# limit, a bad or revoked key, sustained rate limiting. Anything else (our own
+# malformed request, a 5xx the SDK already retried) stays a per-row "error".
+_UNAVAILABLE_STATUS = frozenset({401, 402, 403, 429})
+_UNAVAILABLE_400 = ("usage limit", "credit balance", "billing", "spend limit")
+
+
+def is_unavailable(exc: BaseException) -> bool:
+    """Whether ``exc`` means the judge's API is out of service, not that one call failed."""
+    status = getattr(exc, "status_code", None)
+    if status in _UNAVAILABLE_STATUS:
+        return True
+    if status == 400:
+        text = str(exc).lower()
+        return any(marker in text for marker in _UNAVAILABLE_400)
+    return False
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def notify_macos(message: str) -> None:
+    """A macOS notification about the judge's health. Never raises."""
+    if sys.platform != "darwin":
+        return
+    try:
+        text = re.sub(r"[^\x20-\x7E]", "", message)[:200].replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.run(
+            ["osascript", "-e", f'display notification "{text}" with title "Phlegyas judge"'],
+            timeout=3,
+            capture_output=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - a notification must never stop the judge
+        logger.warning("judge notification failed: %s", exc)
+
+
+def _write_status(log_dir: Path, state: dict) -> None:
+    """``shadow-judge.status``: ``ok``, or ``unavailable`` with since and error."""
+    outage = state.get("unavailable")
+    status = {"state": "unavailable" if outage else "ok", "ts": _now()}
+    if outage:
+        status.update(since=outage.get("since"), error=outage.get("error"))
+    try:
+        _save_state(log_dir / "shadow-judge.status", status)
+    except OSError as exc:
+        logger.warning("judge status not written: %s", exc)
 
 
 def _load_state(path: Path) -> dict:
@@ -330,13 +408,20 @@ def run_once(
     owner_policy: str | None = None,
     model: str = DEFAULT_MODEL,
     max_usd_per_day: float = 5.0,
+    notify: Callable[[str], None] | None = None,
+    probe_seconds: float = PROBE_SECONDS,
 ) -> int:
-    """Judge every new candidate line; return how many were recorded."""
+    """Judge every new candidate line; return how many were recorded.
+
+    Writes ``shadow-judge.status`` each run, and calls ``notify`` (default: a macOS
+    notification) when the judge's API becomes unavailable or recovers.
+    """
     log_dir = home / LOG_DIR_REL
     log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     (log_dir / "shadow-judge.heartbeat").write_text(str(int(time.time())))
     state_path = home / STATE_REL
     state = _load_state(state_path)
+    was_unavailable = bool(state.get("unavailable"))
     policy_text = owner_policy if owner_policy is not None else load_owner_policy()
     out = log_dir / "judge.jsonl"
     count = 0
@@ -354,10 +439,19 @@ def run_once(
             owner_policy=policy_text,
             model=model,
             max_usd_per_day=max_usd_per_day,
+            probe_seconds=probe_seconds,
         )
-        audit_log._append(out, audit_log._encode(record))
+        try:
+            audit_log._append(out, audit_log._encode(record))
+        except OSError as exc:  # keep going: the offset must still be saved below
+            logger.warning("judge record not written: %s", exc)
         count += 1
     _save_state(state_path, state)
+    _write_status(log_dir, state)
+    outage = state.get("unavailable")
+    if bool(outage) != was_unavailable:
+        message = f"judge unavailable: {outage.get('error')}" if outage else "judge recovered"
+        (notify or notify_macos)(message)
     return count
 
 
