@@ -84,24 +84,6 @@ def test_pending_approval_nudges_without_macos_notifier(monkeypatch) -> None:
     assert calls == [("Bash", "abcdef123456")]
 
 
-@pytest.mark.parametrize("fn", ["notify_supervisor", "notify_human_escalation"])
-def test_blocking_hook_notifications_nudge(monkeypatch, fn) -> None:
-    import inspect
-
-    from phlegyas import hook_blocking
-
-    calls = []
-    monkeypatch.setattr(nudgehound, "approval_waiting", lambda *a, **k: calls.append(a) or True)
-    monkeypatch.setattr(hook_blocking.MacOSNotifier, "notify", lambda *a, **k: None)
-    monkeypatch.setattr(hook_blocking.urllib.request, "urlopen", lambda *a, **k: None)
-    func = getattr(hook_blocking, fn)
-    names = list(inspect.signature(func).parameters)
-    args = {"request_id": "abcdef123456", "tool_name": "Bash", "input_summary": "x"}
-    kwargs = {n: args.get(n, hook_blocking.BlockingConfig()) for n in names}
-    func(**kwargs)
-    assert calls == [("Bash", "abcdef123456")]
-
-
 def test_judge_outage_nudges(tmp_path, monkeypatch) -> None:
     from phlegyas import shadow_judge
 
@@ -110,3 +92,78 @@ def test_judge_outage_nudges(tmp_path, monkeypatch) -> None:
     shadow_judge._nudge_outage({"error": "402"})
     shadow_judge._nudge_outage(None)
     assert calls == [("suspicious", "phlegyas judge unavailable: 402", "normal")]
+
+
+def test_approval_waiting_paws_at_the_door(tmp_path) -> None:
+    nudgehound.approval_waiting("Bash", "abcdef123456", env={nudgehound.ENV: str(tmp_path)})
+    assert json.loads(_files(tmp_path)[0].read_text())["pose"] == "door"
+
+
+def test_unknown_pose_writes_nothing(tmp_path) -> None:
+    assert not nudgehound.nudge("attention", "x", pose="dance", env={nudgehound.ENV: str(tmp_path)})
+    assert _files(tmp_path) == []
+
+
+def test_no_pose_key_without_a_pose(tmp_path) -> None:
+    nudgehound.nudge("suspicious", "x", env={nudgehound.ENV: str(tmp_path)})
+    assert "pose" not in json.loads(_files(tmp_path)[0].read_text())
+
+
+def _account_home(monkeypatch, home) -> None:
+    """The account database's home (what pwd returns), independent of $HOME."""
+
+    class Entry:
+        pw_dir = str(home)
+
+    monkeypatch.setattr(nudgehound.pwd, "getpwuid", lambda uid: Entry())
+
+
+def test_guard_side_nudge_ignores_home_from_the_environment(tmp_path, monkeypatch) -> None:
+    real = tmp_path / "real"
+    evil = tmp_path / "evil" / "Library" / "Application Support" / "NudgeHound" / "drop"
+    evil.mkdir(parents=True)
+    _account_home(monkeypatch, real)
+    monkeypatch.setenv("HOME", str(tmp_path / "evil"))
+    env = {nudgehound.ENV: "~/Library/Application Support/NudgeHound/drop"}
+    assert not nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    env = {nudgehound.ENV: str(evil)}
+    assert not nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    assert _files(evil) == []
+
+
+def test_guard_side_nudge_only_writes_to_the_default_folder(tmp_path, monkeypatch) -> None:
+    default = tmp_path / "home" / "Library" / "Application Support" / "NudgeHound" / "drop"
+    default.mkdir(parents=True)
+    _account_home(monkeypatch, tmp_path / "home")
+    monkeypatch.setenv("HOME", "/nonexistent")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env = {nudgehound.ENV: str(elsewhere)}
+    assert not nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    assert _files(elsewhere) == []
+    env = {nudgehound.ENV: "~/Library/Application Support/NudgeHound/drop"}
+    assert nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    assert len(_files(default)) == 1
+
+
+@pytest.mark.parametrize("fn", ["notify_supervisor", "notify_human_escalation"])
+def test_blocking_hook_nudges_default_folder_only_and_survives_errors(monkeypatch, fn) -> None:
+    import inspect
+
+    from phlegyas import hook_blocking
+
+    seen = []
+
+    def boom(*a, **k):
+        seen.append(k)
+        raise RuntimeError("x")
+
+    notified = []
+    monkeypatch.setattr(nudgehound, "approval_waiting", boom)
+    monkeypatch.setattr(hook_blocking.MacOSNotifier, "notify", lambda *a, **k: notified.append(1))
+    monkeypatch.setattr(hook_blocking.urllib.request, "urlopen", lambda *a, **k: None)
+    func = getattr(hook_blocking, fn)
+    args = {"request_id": "abcdef123456", "tool_name": "Bash", "input_summary": "x"}
+    names = list(inspect.signature(func).parameters)
+    func(**{n: args.get(n, hook_blocking.BlockingConfig()) for n in names})
+    assert seen == [{"default_folder_only": True}] and notified == [1]

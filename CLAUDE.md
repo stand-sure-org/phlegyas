@@ -248,7 +248,7 @@ ruff check --fix phlegyas/ tests/
 - `PHLEGYAS_QUEUE_ENABLED` (default: `true`) - Enable file-based pending approval queue
 - `PHLEGYAS_QUEUE_DIR` (default: `~/.claude/pending-approvals`) - File queue directory
 - `PHLEGYAS_NOTIFY_MACOS` (default: `true` on darwin) - Enable macOS system notifications
-- `PHLEGYAS_NUDGEHOUND_DIR` (default: unset) - NudgeHound drop folder; when set, pending approvals and judge outages also send a dog
+- `PHLEGYAS_NUDGEHOUND_DIR` (default: unset) - NudgeHound drop folder; when set, pending approvals and judge outages also send a dog. From the guard, only NudgeHound's default drop folder is used (see deploy/README.md)
 
 **Project Context (improves AI decisions):**
 - `PROJECT_NAME` (default: `Unknown`) - Your project name
