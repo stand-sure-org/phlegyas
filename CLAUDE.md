@@ -391,6 +391,24 @@ sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json "/Library/Applicati
 
 See `safe-patterns.example.json` in the repo root for a complete example with Terraform, kubectl, and custom MCP tool patterns.
 
+## Ask-Gate Standing Rules (groundwork)
+
+Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. Nothing consults them yet; the guard's gated-actions step and the SessionStart hook come next.
+
+```bash
+opa build -t wasm -e phlegyas/askgate/covers -e phlegyas/askgate/rules_for_role \
+    examples/askgate-rules.rego -o /tmp/askgate.tar.gz
+phlegyas-rules check --wasm /tmp/askgate.tar.gz --cwd . --class merge_own_pr_green
+phlegyas-rules build /tmp/askgate.tar.gz --note "v1" > /tmp/trusted.json   # then sudo install, as for phlegyas-trust
+phlegyas-rules show
+```
+
+- Only `policy.wasm` is pinned, never the bundle (it carries the Rego source). This adds friction, not secrecy: rules hold no secrets.
+- Strict load: an unknown key, a wrong `version`, a hash mismatch, wrong entry points or a module needing host built-ins (`builtins` export not empty) means no rules, with a `standing_rules_invalid` note. No rules never covers anything.
+- `covers` returns the set of rule ids that apply; the smallest id wins. The classes in `askgate.NEVER_PROMOTED` are never covered.
+- `resolve_role(payload, env)`: kind (`interactive`/`unattended`), the repository enclosing `cwd` (Tier 2's resolver) and its github.com `origin` as lowercase `owner/name`. Env claims (`CYGNUS_*`, `PHLEGYAS_NONINTERACTIVE`, SDK entrypoints) only narrow to `unattended`.
+- `wasmtime` is imported lazily. Each evaluation gets a fuel budget, and memory is capped at 16 MiB.
+
 ## Private Tier 1 Deny Rules
 
 `phlegyas/tier1_deny.py` loads deny rules from `/Library/Application Support/Phlegyas/deny-patterns.json`, so rules for private tools never ship in the public code. A deny list only tightens, so it applies whoever owns the file. Install it root-owned anyway (as below), or an agent could delete a rule; an unprotected file logs a `deny_patterns_unprotected` warning.
@@ -468,7 +486,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3510 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3590 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -491,6 +509,9 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_responder_phase.py` - Responder window in the blocking hook (36 tests)
 - `tests/test_responder.py` - Queue responder (35 tests)
 - `tests/test_trust_cli.py` - Trust CLI tests (22 tests)
+- `tests/test_askgate.py` - Ask-gate role and standing rules (49 tests)
+- `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
+- `tests/test_rules_cli.py` - Rules CLI (13 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
 
@@ -665,6 +686,9 @@ phlegyas/
   audit_log.py             # Guard decision log (~/Library/Logs/phlegyas/guard.jsonl); never raises
   supervisor_policy.py     # Supervisor delegation policy enforcement
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
+  askgate.py               # Ask-gate: resolve_role (facts only; env narrows) + standing rules from the trust store
+  opa_wasm.py              # Evaluates OPA policy.wasm in-process (wasmtime, ABI 1.2+ fast path); fails closed
+  rules_cli.py             # CLI for pinning ask-gate standing rules (phlegyas-rules)
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   shadow_judge.py          # Follows guard.jsonl; records a judge's verdict on unattended passthroughs (judge.jsonl)
   responder.py             # Answers unattended queue requests in the policy's window (approves; records the judge)

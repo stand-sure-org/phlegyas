@@ -416,6 +416,18 @@ class ScriptTrustStore:
                 problems.append(item)
         return problems
 
+    def section(self, name: str) -> Any:
+        """A non-script section (such as ``standing_rules``) as loaded, or None. Never matched."""
+        return self._other.get(name)
+
+    def set_section(self, name: str, value: Any) -> None:
+        if name.startswith("/") or name == BINARIES_KEY:
+            raise ValueError(f"{name!r} is not a section name")
+        self._other[name] = value
+
+    def remove_section(self, name: str) -> bool:
+        return self._other.pop(name, None) is not None
+
     def to_json(self) -> str:
         data: dict[str, Any] = dict(self._other)
         data.update(self._data)
