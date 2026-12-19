@@ -1,0 +1,203 @@
+"""Gated actions (phlegyas/gated_actions.py): finding merges, and the guard step."""
+
+from __future__ import annotations
+
+import pytest
+
+from phlegyas import gated_actions as ga
+
+
+def _bash(command: str) -> ga.GatedAction | None:
+    return ga.find("Bash", {"command": command})
+
+
+@pytest.mark.parametrize(
+    ("command", "repo"),
+    [
+        ("gh pr merge 5", None),
+        ("gh pr merge 5 --squash --delete-branch", None),
+        ("gh pr merge -R Stand-Sure-Org/Phlegyas 5", "stand-sure-org/phlegyas"),
+        ("gh pr merge --repo stand-sure-org/phlegyas 5", "stand-sure-org/phlegyas"),
+        ("gh pr merge --repo=stand-sure-org/phlegyas 5", "stand-sure-org/phlegyas"),
+        ("gh pr merge 5 -Rstand-sure-org/phlegyas", "stand-sure-org/phlegyas"),
+        ("gh pr merge -R github.com/stand-sure-org/phlegyas 5", "stand-sure-org/phlegyas"),
+        ("gh pr merge -R https://github.com/stand-sure-org/phlegyas 5", "stand-sure-org/phlegyas"),
+        ("gh api -X PUT repos/stand-sure-org/phlegyas/pulls/5/merge", "stand-sure-org/phlegyas"),
+        ("gh pr merge https://github.com/Other/Repo/pull/7", "other/repo"),
+        ("gh api --method PUT /repos/o/n/pulls/5/merge -f merge_method=squash", "o/n"),
+    ],
+)
+def test_plain_merges(command, repo) -> None:
+    action = _bash(command)
+    assert action is not None and action.plain
+    assert action.github_repo == repo
+    assert action.argv[0] == "gh"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd /tmp && gh pr merge 5",
+        "gh pr checks 5 && gh pr merge 5",
+        "echo y | gh pr merge 5",
+        "bash -c 'gh pr merge 5'",
+        "sudo gh pr merge 5",
+        "env GH_TOKEN=x gh pr merge 5",
+        "GH_REPO=o/n gh pr merge 5",
+        "x=$(gh pr merge 5)",
+        "/opt/homebrew/bin/gh pr merge 5",
+        "curl -X PUT https://api.github.com/repos/o/n/pulls/5/merge",
+        "gh api repos/o/n/pulls/5/merge",
+        "eval gh pr merge 5",
+        "gh pr merge 5; echo done",
+        "gh pr merge git@github.com:o/n/7",
+        "gh api --hostname ghe.example -X PUT repos/o/n/pulls/5/merge",
+    ],
+)
+def test_merges_that_are_not_a_single_plain_call(command) -> None:
+    action = _bash(command)
+    assert action is not None, command
+    assert not action.plain
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr view 5",
+        "gh pr checks 5",
+        "gh pr list --search merge",
+        "git merge main",
+        "echo gh pr",
+        "gh api repos/o/n/pulls/5",
+        "gh api repos/o/n/pulls/5/merge-requests",
+    ],
+)
+def test_not_gated(command) -> None:
+    assert _bash(command) is None
+
+
+def test_mcp_merge_tools_are_gated_never_plain() -> None:
+    action = ga.find("mcp__github__merge_pull_request", {"owner": "o", "repo": "n"})
+    assert action is not None and not action.plain
+    assert ga.find("mcp__github__get_pull_request", {}) is None
+
+
+@pytest.mark.parametrize("tool", ["Read", "Edit", "Write"])
+def test_other_tools_are_not_gated(tool) -> None:
+    assert ga.find(tool, {"file_path": "/x/pulls/5/merge"}) is None
+
+
+def test_bad_input_is_not_gated() -> None:
+    assert ga.find("Bash", {"command": 5}) is None
+    assert ga.find("Bash", "nope") is None  # type: ignore[arg-type]
+
+
+def test_gh_repo_env_makes_the_target_unknown() -> None:
+    # gh reads GH_REPO; a prefix assignment is not a plain call, so no rule covers it.
+    action = _bash("GH_REPO=a/b gh pr merge 5")
+    assert action is not None and not action.plain and action.github_repo is None
+
+
+# ----------------------------------------------------------------------
+# The guard step
+# ----------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from phlegyas import askgate, guard  # noqa: E402
+from phlegyas.policy import DEFAULT_POLICY  # noqa: E402
+
+MERGE = {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 5"}}
+
+
+def _judge(payload, *, env=None, mode="log", covers=None, monkeypatch=None):
+    if monkeypatch is not None:
+        rules = askgate.StandingRules(None, present=False)
+        monkeypatch.setattr(rules, "covers", lambda *a, **k: covers)
+        monkeypatch.setattr(askgate, "load_standing_rules", lambda *a, **k: rules)
+    seen: dict = {}
+    verdict = guard._judge(
+        json.dumps(payload), env or {}, DEFAULT_POLICY.replace(gated_actions=mode), seen
+    )
+    return verdict, seen
+
+
+def test_log_mode_records_and_changes_nothing(monkeypatch) -> None:
+    verdict, seen = _judge(MERGE, monkeypatch=monkeypatch)
+    assert verdict.tier != "gated_action_uncovered"
+    g = seen["ctx"]["gated_action"]
+    assert g == {
+        "kind": "gh_pr_merge", "plain": True, "github_repo": None,
+        "covered_by": None, "would": "ask", "mode": "log",
+    }  # fmt: skip
+
+
+def test_enforce_asks_interactive_when_uncovered(monkeypatch) -> None:
+    verdict, _ = _judge(MERGE, mode="enforce", monkeypatch=monkeypatch)
+    assert verdict.tier == "gated_action_uncovered" and verdict.ask and verdict.code == 0
+
+
+def test_enforce_denies_unattended_when_uncovered(monkeypatch, capsys) -> None:
+    verdict, seen = _judge(
+        MERGE, env={"CYGNUS_AGENT_ID": "w1"}, mode="enforce", monkeypatch=monkeypatch
+    )
+    assert verdict.tier == "gated_action_uncovered" and verdict.code == guard.BLOCK
+    assert seen["ctx"]["gated_action"]["would"] == "deny"
+
+
+def test_enforce_covered_goes_on_to_the_tiers(monkeypatch) -> None:
+    verdict, seen = _judge(MERGE, mode="enforce", covers="rule-1", monkeypatch=monkeypatch)
+    assert verdict.tier != "gated_action_uncovered"
+    assert seen["ctx"]["gated_action"]["covered_by"] == "rule-1"
+
+
+def test_enforce_never_covers_a_compound_command(monkeypatch) -> None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": "cd /tmp && gh pr merge 5"}}
+    verdict, seen = _judge(payload, mode="enforce", covers="rule-1", monkeypatch=monkeypatch)
+    assert verdict.tier in ("gated_action_uncovered", "tier1_dangerous")
+    if verdict.tier == "gated_action_uncovered":
+        assert seen["ctx"]["gated_action"]["covered_by"] is None
+
+
+def test_off_skips_the_step(monkeypatch) -> None:
+    _, seen = _judge(MERGE, mode="off", monkeypatch=monkeypatch)
+    assert "gated_action" not in seen.get("ctx", {})
+
+
+def test_tier1_still_comes_first(monkeypatch) -> None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": "rm -rf / && gh pr merge 5"}}
+    verdict, _ = _judge(payload, mode="enforce", monkeypatch=monkeypatch)
+    assert verdict.tier == "tier1_dangerous"
+
+
+def test_broken_rules_mean_uncovered(monkeypatch) -> None:
+    def boom(*a, **k):
+        raise RuntimeError("store broke")
+
+    monkeypatch.setattr(askgate, "load_standing_rules", boom)
+    seen: dict = {}
+    verdict = guard._judge(
+        json.dumps(MERGE), {}, DEFAULT_POLICY.replace(gated_actions="enforce"), seen
+    )
+    assert verdict.tier == "gated_action_uncovered"
+    assert any("gated_action_rules_unavailable" in n for n in seen["notes"])
+
+
+def test_ordinary_calls_never_load_rules(monkeypatch) -> None:
+    def boom(*a, **k):
+        raise AssertionError("rules loaded for an ordinary call")
+
+    monkeypatch.setattr(askgate, "load_standing_rules", boom)
+    _judge({"tool_name": "Bash", "tool_input": {"command": "git status"}}, mode="enforce")
+
+
+def test_env_can_only_tighten_the_mode() -> None:
+    from phlegyas.policy import resolve_policy
+
+    assert (
+        resolve_policy(DEFAULT_POLICY, {"PHLEGYAS_GATED_ACTIONS": "enforce"}).gated_actions
+        == "enforce"
+    )
+    off = DEFAULT_POLICY.replace(gated_actions="enforce")
+    assert resolve_policy(off, {"PHLEGYAS_GATED_ACTIONS": "off"}).gated_actions == "enforce"
+    assert resolve_policy(DEFAULT_POLICY, {}).gated_actions == "log"

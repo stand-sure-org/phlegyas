@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The always-escalate question classes (`deploy_or_restart`, `delete_data`, `leaves_machine`, `credentials_or_config`, `other`) are never covered, whatever a rule says.
   - `phlegyas.askgate.resolve_role` derives a session's role from facts the guard checks: the enclosing repository, its github.com `origin`, and the session kind. Environment claims can only narrow the kind to unattended.
   - Example rules: `examples/askgate-rules.rego`.
+- **Gated actions (merges), `log` mode by default.** The new policy key `gated_actions` (`off`, `log` or `enforce`) checks merges (`gh pr merge`, the `pulls/<n>/merge` API, MCP merge tools) against the standing rules, in advisory mode too.
+  - `log`, the default, changes nothing. It records `context.gated_action` in `guard.jsonl`, including what `enforce` would do.
+  - `enforce` asks in interactive sessions, or denies in unattended ones, for any merge no rule covers.
+  - Only a single plain `gh` call can be covered. See deploy/README.md.
 - New dependency: `wasmtime` (Bytecode Alliance; Apache-2.0 WITH LLVM-exception). It is imported only when rules are evaluated, never on ordinary tool calls. Each evaluation runs with a fuel budget and capped memory.
 
 ### Fixed
