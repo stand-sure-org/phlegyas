@@ -313,6 +313,18 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `hook_blocking` still writes its signed approval events to
   `~/.claude/phlegyas-hook-audit.jsonl`; that file is unchanged.
 
+### Gated actions: merges (in `policy.json`)
+
+`"gated_actions"` is `"off"`, `"log"` (the default) or `"enforce"`. It applies in advisory mode too, after Tier 1 and before any tier can approve. It covers `gh pr merge`, `gh api` on `…/pulls/<n>/merge`, any command naming that endpoint, and MCP `*merge_pull_request*` tools.
+
+- `log` changes nothing. Each `guard.jsonl` line for a merge gets `context.gated_action`: `kind`, `plain`, the target `github_repo`, `covered_by`, and `would` (`covered`, `ask` or `deny`).
+- `enforce` asks in interactive sessions and denies in unattended ones, unless an ask-gate standing rule covers the merge (tier `gated_action_uncovered`). A covered merge still goes through the normal tiers and Claude Code's own permissions.
+- Only a plain call can be covered: the `gh` command alone, called by its bare name, with no prefix, list, pipe or substitution. Its target is `-R`/`--repo`, a PR URL or the `gh api` path, else the session's repo. A call to another GitHub host (`--hostname`) is never covered.
+- `PHLEGYAS_GATED_ACTIONS` can only tighten the mode.
+- Plan: keep `log` for a week, review the `would` values, then switch to `enforce`.
+- `gh api graphql` calls carrying `mergePullRequest` or `enablePullRequestAutoMerge` are gated, but never covered.
+- Known gaps: a `gh repo set-default` that differs from `origin`, gh aliases, and `git push` to a protected branch (branch protection covers that one).
+
 ### Optional: responder window (in `policy.json`)
 
 `"responder_timeout_seconds": 30` gives an automatic responder that long to answer a blocked

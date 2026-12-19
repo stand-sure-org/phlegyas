@@ -28,6 +28,7 @@ REQUIRED_UID = 0  # root
 
 APPROVAL_MODES = ("advisory", "blocking")  # ordered loosest -> tightest
 SIGNED_LEVELS = ("off", "warn", "enforce")  # ordered loosest -> tightest
+GATED_LEVELS = ("off", "log", "enforce")  # ordered loosest -> tightest (ask-gate, DESIGN s7)
 CATEGORIES = ("benign", "moderate_risk", "high_risk", "critical")
 SCHEMA_VERSION = 1
 
@@ -56,6 +57,7 @@ class Policy:
     # human is notified. 0: no such phase.
     responder_timeout_seconds: int = 0
     tool_aliases: tuple[ToolAlias, ...] = ()
+    gated_actions: str = "log"
     protected: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -82,6 +84,7 @@ class ResolvedPolicy:
     notes: tuple[str, ...]
     tool_aliases: tuple[ToolAlias, ...] = ()
     responder_timeout_seconds: int = 0
+    gated_actions: str = "log"
 
     @property
     def blocking(self) -> bool:
@@ -128,6 +131,7 @@ _VALIDATORS = {
     "human_timeout_seconds": _positive_int,
     "responder_timeout_seconds": _non_negative_int,
     "tool_aliases": lambda v: parse_aliases(v) is not None,
+    "gated_actions": lambda v: v in GATED_LEVELS,
 }
 
 
@@ -248,6 +252,9 @@ def resolve_policy(policy: Policy, env: Mapping[str, str]) -> ResolvedPolicy:
         tool_aliases=policy.tool_aliases,
         # Never from env either: it lets something other than a human answer.
         responder_timeout_seconds=policy.responder_timeout_seconds,
+        gated_actions=_tighter(
+            GATED_LEVELS, policy.gated_actions, env.get("PHLEGYAS_GATED_ACTIONS")
+        ),
     )
 
 

@@ -26,10 +26,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO
 
 if TYPE_CHECKING:
     from phlegyas.policy import Policy, ResolvedPolicy
@@ -205,6 +206,64 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
         pass
 
 
+def _gated_action(
+    raw: str, tool_name: str, input_data: Any, env: Mapping[str, str], resolved, seen: dict
+) -> Verdict | None:
+    """Ask (interactive) or deny (unattended) an uncovered merge when enforcing."""
+    mode = getattr(resolved, "gated_actions", "log")
+    if mode == "off":
+        return None
+    try:
+        from phlegyas import gated_actions
+
+        action = gated_actions.find(tool_name, input_data)
+    except Exception as exc:  # noqa: BLE001 - finding failed
+        _add_notes(seen, [f"gated_action_unchecked: {type(exc).__name__}: {exc}"])
+        command = input_data.get("command") if isinstance(input_data, dict) else None
+        if (
+            mode == "enforce"
+            and isinstance(command, str)
+            and re.search(r"pr\s+merge|/merge\b", command)
+        ):
+            if resolved.noninteractive:
+                return _deny("gated_action_uncovered", "phlegyas: could not check this merge")
+            return _ask("gated_action_uncovered", "phlegyas: could not check this merge")
+        return None
+    if action is None:
+        return None
+    rule = None
+    unattended = bool(resolved.noninteractive)
+    try:
+        from phlegyas import askgate
+
+        role = askgate.resolve_role({"cwd": _payload_cwd(raw)}, env)
+        unattended = unattended or role.kind == askgate.UNATTENDED
+        if action.plain:
+            rules = askgate.load_standing_rules()
+            _add_notes(seen, rules.notes)
+            rule = rules.covers(role, gated_actions.KIND, action.as_action())
+    except Exception as exc:  # noqa: BLE001 - no rules: uncovered
+        _add_notes(seen, [f"gated_action_rules_unavailable: {type(exc).__name__}: {exc}"])
+    would = "covered" if rule else ("deny" if unattended else "ask")
+    seen.setdefault("ctx", {})["gated_action"] = {
+        "kind": action.kind,
+        "plain": action.plain,
+        "github_repo": action.github_repo,
+        "covered_by": rule,
+        "would": would,
+        "mode": mode,
+    }
+    if mode != "enforce" or rule:
+        return None
+    reason = (
+        f"phlegyas: {action.kind} needs a human. No standing rule covers it "
+        "(only a plain `gh` call can be covered; see phlegyas-rules check)."
+    )
+    if unattended:
+        return _deny("gated_action_uncovered", reason)
+    return _ask("gated_action_uncovered", reason)
+
+
 def _judge(
     raw: str, env: Mapping[str, str], policy: Policy | None, seen: dict | None = None
 ) -> Verdict:
@@ -272,6 +331,12 @@ def _judge(
             "its private deny rules are off. Fix it: validate with `python -m "
             "phlegyas.tier1_deny --check FILE`, then install it with sudo.",
         )
+
+    # Ask-gate gated actions (merges): checked before any tier can approve, in
+    # advisory mode too. `log` only records what `enforce` would do.
+    gated = _gated_action(raw, tool_name, input_data, env, resolved, seen)
+    if gated is not None:
+        return gated
 
     # Tier 2: an allowlist optimisation; a failure here just means Tier 3.
     try:

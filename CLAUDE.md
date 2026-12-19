@@ -393,7 +393,7 @@ See `safe-patterns.example.json` in the repo root for a complete example with Te
 
 ## Ask-Gate Standing Rules (groundwork)
 
-Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. Nothing consults them yet; the guard's gated-actions step and the SessionStart hook come next.
+Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. The guard's gated-actions step (policy `gated_actions`, default `log`; see deploy/README.md) consults them for merges. The SessionStart hook comes next.
 
 ```bash
 opa build -t wasm -e phlegyas/askgate/covers -e phlegyas/askgate/rules_for_role \
@@ -486,7 +486,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3594 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3657 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -512,6 +512,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_askgate.py` - Ask-gate role and standing rules (53 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
+- `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
 
@@ -689,6 +690,7 @@ phlegyas/
   askgate.py               # Ask-gate: resolve_role (facts only; env narrows) + standing rules from the trust store
   opa_wasm.py              # Evaluates OPA policy.wasm in-process (wasmtime, ABI 1.2+ fast path); fails closed
   rules_cli.py             # CLI for pinning ask-gate standing rules (phlegyas-rules)
+  gated_actions.py         # Finds merges (gh pr merge, pulls/N/merge, MCP); guard checks them vs standing rules
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   shadow_judge.py          # Follows guard.jsonl; records a judge's verdict on unattended passthroughs (judge.jsonl)
   responder.py             # Answers unattended queue requests in the policy's window (approves; records the judge)
