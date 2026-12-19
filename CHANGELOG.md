@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Ask-gate standing rules, groundwork** (nothing consults them yet). The rules are written in Rego and compiled to Wasm with `opa build -t wasm`. They are pinned by SHA-256 in a new `standing_rules` section of the root-owned trust store. Only `policy.wasm` is pinned, never the bundle's Rego source.
+  - `phlegyas-rules build` prints the store with the section added, for you to install with sudo. `show`, `check` and `remove` do what they say; `check --wasm` tries a build before you pin it.
+  - Loading is strict. An unknown key, a wrong version, a hash mismatch or a module that needs a host built-in (`http.send` and the like) means "no rules", and a `standing_rules_invalid` note.
+  - The always-escalate question classes (`deploy_or_restart`, `delete_data`, `leaves_machine`, `credentials_or_config`, `other`) are never covered, whatever a rule says.
+  - `phlegyas.askgate.resolve_role` derives a session's role from facts the guard checks: the enclosing repository, its github.com `origin`, and the session kind. Environment claims can only narrow the kind to unattended.
+  - Example rules: `examples/askgate-rules.rego`.
+- New dependency: `wasmtime` (Bytecode Alliance; Apache-2.0 WITH LLVM-exception). It is imported only when rules are evaluated, never on ordinary tool calls. Each evaluation runs with a fuel budget and capped memory.
+
 ### Fixed
 
 - **The shadow judge no longer looks healthy while its API refuses every call.** A usage or billing limit, a bad key or rate limiting (see `is_unavailable`) is recorded as `unavailable` rather than `error`, and the API is asked again at most every 5 minutes, not once per row. `shadow-judge.status` in the log folder shows `ok` or `unavailable` with `since` and `error`, and a macOS notification fires when it becomes unavailable and when it recovers. Before this, the heartbeat stayed fresh while every verdict was an error.

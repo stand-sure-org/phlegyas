@@ -443,6 +443,10 @@ class TestReleaseUsesStandalonePython:
         assert "bin/phlegyas-trust" in self.text
         assert "-m phlegyas.trust_cli" in self.text
 
+    def test_rules_cli_is_in_bin_and_relocatable(self):
+        assert "bin/phlegyas-rules" in self.text
+        assert "-m phlegyas.rules_cli" in self.text
+
     def test_precompiles_so_runs_write_no_bytecode(self):
         assert "compileall" in self.text
         assert "unchecked-hash" in self.text
@@ -687,6 +691,11 @@ class TestReleaseBuild:
         )
         assert trust.returncode == 0, trust.stderr
         assert "phlegyas-trust" in trust.stdout
+        rules = subprocess.run(
+            [str(copy / "bin" / "phlegyas-rules"), "--help"], capture_output=True, text=True
+        )
+        assert rules.returncode == 0, rules.stderr
+        assert "phlegyas-rules" in rules.stdout
 
         # Re-releasing an existing build only re-tests and re-points (rollback path).
         back = _release_in(scratch_repo, "HEAD~1", home)

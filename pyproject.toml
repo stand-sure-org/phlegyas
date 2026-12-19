@@ -31,6 +31,7 @@ dependencies = [
     "pydantic>=2.12",
     "python-dotenv>=1.2",
     "cryptography>=46",
+    "wasmtime>=51,<52",
 ]
 
 [project.urls]
@@ -65,6 +66,7 @@ dev = [
 [project.scripts]
 phlegyas = "phlegyas.approver_mcp:run"
 phlegyas-trust = "phlegyas.trust_cli:main"
+phlegyas-rules = "phlegyas.rules_cli:main"
 
 [build-system]
 requires = ["hatchling"]

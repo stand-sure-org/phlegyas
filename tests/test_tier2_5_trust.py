@@ -372,3 +372,18 @@ class TestProtectedLoad:
         path = _write_store(tmp_path / "Phlegyas" / "trusted-scripts.json", self._entry(script))
         assert stat.S_IMODE(path.stat().st_mode) == 0o644
         assert ScriptTrustStore(path, required_uid=UID).list_trusted() != {}
+
+
+def test_sections_can_be_read_set_and_removed(tmp_path) -> None:
+    from phlegyas.tier2_5_trust import ScriptTrustStore
+
+    path = tmp_path / "t.json"
+    path.write_text('{"standing_rules": {"version": 1}}')
+    store = ScriptTrustStore(path)
+    assert store.section("standing_rules") == {"version": 1}
+    store.set_section("other", [1])
+    assert '"other"' in store.to_json()
+    assert store.remove_section("other") and not store.remove_section("other")
+    for bad in ("/abs/path", "binaries"):
+        with pytest.raises(ValueError):
+            store.set_section(bad, {})
