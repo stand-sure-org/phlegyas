@@ -11,12 +11,14 @@ the file waits in the folder. Quiet hours drop anything below ``high``, so appro
 The guard runs in the agent's environment, so an agent can set the variable. Calls made from
 the guard pass ``default_folder_only=True``: they write only when the folder resolves to
 NudgeHound's own drop folder, so an agent can turn them on but cannot pick where they land.
+That home is read from the account database, not ``$HOME``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import uuid
 from collections.abc import Mapping
@@ -46,9 +48,12 @@ def nudge(
             return False
         if pose is not None and pose not in POSES:
             return False
-        folder = os.path.abspath(os.path.expanduser(folder))
-        if default_folder_only and folder != os.path.abspath(os.path.expanduser(DEFAULT_FOLDER)):
-            return False
+        if default_folder_only:
+            folder = _default_folder_or_none(folder)
+            if folder is None:
+                return False
+        else:
+            folder = os.path.abspath(os.path.expanduser(folder))
         # The folder itself is opened without following a link, and every later step is
         # relative to that descriptor, so swapping it for a symlink meanwhile changes nothing.
         dfd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW)
@@ -58,6 +63,21 @@ def nudge(
         return _write(dfd, kind, message, urgency, pose)
     finally:
         os.close(dfd)
+
+
+def _default_folder_or_none(folder: str) -> str | None:
+    """The folder if it is NudgeHound's default drop folder, else None.
+
+    ``~`` and the default are resolved against the account database, never ``$HOME``: in the
+    guard the environment belongs to the agent.
+    """
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    if folder == "~" or folder.startswith("~/"):
+        folder = home + folder[1:]
+    elif not os.path.isabs(folder):
+        return None
+    default = os.path.normpath(home + DEFAULT_FOLDER[1:])
+    return default if os.path.normpath(folder) == default else None
 
 
 def _write(dfd: int, kind: str, message: str, urgency: str, pose: str | None) -> bool:

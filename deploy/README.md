@@ -404,7 +404,8 @@ Set `PHLEGYAS_NUDGEHOUND_DIR` to its drop folder,
   environment (the `EnvironmentVariables` of their launchd plists, the MCP server's `env`).
 - Leave it out of the guard's managed settings. The guard runs in the agent's environment,
   so an agent could set it there; for that reason the guard's blocking hook writes only when
-  the variable names NudgeHound's default drop folder, and ignores any other folder.
+  the variable names NudgeHound's default drop folder (home taken from the account
+  database, not `$HOME`), and ignores any other folder.
 - Files are `0600` JSON, written as `<name>.json.tmp` and renamed in place, relative to the
   folder opened without following links. A symlinked folder is refused.
 

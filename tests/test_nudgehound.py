@@ -109,10 +109,33 @@ def test_no_pose_key_without_a_pose(tmp_path) -> None:
     assert "pose" not in json.loads(_files(tmp_path)[0].read_text())
 
 
+def _account_home(monkeypatch, home) -> None:
+    """The account database's home (what pwd returns), independent of $HOME."""
+
+    class Entry:
+        pw_dir = str(home)
+
+    monkeypatch.setattr(nudgehound.pwd, "getpwuid", lambda uid: Entry())
+
+
+def test_guard_side_nudge_ignores_home_from_the_environment(tmp_path, monkeypatch) -> None:
+    real = tmp_path / "real"
+    evil = tmp_path / "evil" / "Library" / "Application Support" / "NudgeHound" / "drop"
+    evil.mkdir(parents=True)
+    _account_home(monkeypatch, real)
+    monkeypatch.setenv("HOME", str(tmp_path / "evil"))
+    env = {nudgehound.ENV: "~/Library/Application Support/NudgeHound/drop"}
+    assert not nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    env = {nudgehound.ENV: str(evil)}
+    assert not nudgehound.approval_waiting("Bash", "abc", env=env, default_folder_only=True)
+    assert _files(evil) == []
+
+
 def test_guard_side_nudge_only_writes_to_the_default_folder(tmp_path, monkeypatch) -> None:
     default = tmp_path / "home" / "Library" / "Application Support" / "NudgeHound" / "drop"
     default.mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _account_home(monkeypatch, tmp_path / "home")
+    monkeypatch.setenv("HOME", "/nonexistent")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     env = {nudgehound.ENV: str(elsewhere)}
