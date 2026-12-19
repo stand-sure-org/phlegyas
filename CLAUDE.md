@@ -248,6 +248,7 @@ ruff check --fix phlegyas/ tests/
 - `PHLEGYAS_QUEUE_ENABLED` (default: `true`) - Enable file-based pending approval queue
 - `PHLEGYAS_QUEUE_DIR` (default: `~/.claude/pending-approvals`) - File queue directory
 - `PHLEGYAS_NOTIFY_MACOS` (default: `true` on darwin) - Enable macOS system notifications
+- `PHLEGYAS_NUDGEHOUND_DIR` (default: unset) - NudgeHound drop folder; when set, pending approvals and judge outages also send a dog
 
 **Project Context (improves AI decisions):**
 - `PROJECT_NAME` (default: `Unknown`) - Your project name
@@ -486,7 +487,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3657 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3665 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)

@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from phlegyas import file_queue
+from phlegyas import file_queue, nudgehound
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
 from phlegyas.policy import REQUIRED_UID, ResolvedPolicy, current_policy
@@ -387,6 +387,8 @@ def notify_supervisor(
     except Exception as exc:
         logger.debug("HTTP notification to supervisor failed for %s: %s", request_id, exc)
 
+    nudgehound.approval_waiting(tool_name, request_id)
+
     # macOS notification
     try:
         notifier = MacOSNotifier()
@@ -435,6 +437,8 @@ def notify_human_escalation(
             asyncio.run(_send())
     except Exception as exc:
         logger.debug("Slack escalation failed for %s: %s", request_id, exc)
+
+    nudgehound.approval_waiting(tool_name, request_id)
 
     # macOS notification
     try:
