@@ -26,7 +26,9 @@ _VALUE_FLAGS = frozenset(
      "--field", "-H", "--header", "--input", "-q", "--jq", "--hostname"}
 )  # fmt: skip
 _PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/\d+/?$")
-_MERGE_TEXT = re.compile(r"\bpr\s+merge\b|/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?])")
+_MERGE_TEXT = re.compile(r"merge", re.IGNORECASE)  # generous pre-filter; argv decides
+_GRAPHQL_MERGE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge")
+_PR_MERGE_TEXT = re.compile(r"\bpr\b[^;&|\n]*\bmerge\b")
 _REPO = re.compile(
     r"^(?:https?://)?(?:github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
@@ -67,10 +69,8 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
     if not words or words[0] != "gh":
         return None
     args = words[1:]
-    if any(a == "--hostname" or a.startswith("--hostname=") for a in args):
-        hosted = True  # another GitHub host: the owner/name a rule names is not the same repo
-    else:
-        hosted = False
+    # Another GitHub host: the owner/name a rule names is not the same repo.
+    hosted = any(a == "--hostname" or a.startswith("--hostname=") for a in args)
     positional = []
     skip = False
     for a in args:
@@ -97,6 +97,8 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
         if _repo_flag_count(args) > 1:
             return GatedAction("gh_pr_merge", False, words, None)  # gh uses the last one
         return GatedAction("gh_pr_merge", True, words, _repo_flag(args))
+    if positional[:2] == ["api", "graphql"] and any(_GRAPHQL_MERGE.search(a) for a in args):
+        return GatedAction("gh_api_merge", False, words, None)
     if positional[:1] == ["api"]:
         # Only the endpoint positional counts; a merge path anywhere else (a field or header
         # value) is a decoy, so the call is never plain.
@@ -143,11 +145,14 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
         and not parsed.sources
         and len(parsed.stages) == 1
     ):
-        action = _from_plain(parsed.stages[0].argv)
-        if action is not None:
-            return action
-    if re.search(r"\bpr\s+merge\b", command):
+        stage = parsed.stages[0].argv
+        if stage and stage[0] == "gh":
+            # A plain gh call: its argv decides; the text fallback is for everything else.
+            return _from_plain(stage)
+    if _PR_MERGE_TEXT.search(command):
         return GatedAction("gh_pr_merge", False)
-    if _MERGE_PATH.search(command) or re.search(r"/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?])", command):
+    if _GRAPHQL_MERGE.search(command) or re.search(
+        r"/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?])", command
+    ):
         return GatedAction("merge_text", False)
     return None

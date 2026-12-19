@@ -322,6 +322,7 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - Only a plain call can be covered: the `gh` command alone, called by its bare name, with no prefix, list, pipe or substitution. Its target is `-R`/`--repo`, a PR URL or the `gh api` path, else the session's repo. A call to another GitHub host (`--hostname`) is never covered.
 - `PHLEGYAS_GATED_ACTIONS` can only tighten the mode.
 - Plan: keep `log` for a week, review the `would` values, then switch to `enforce`.
+- `gh api graphql` calls carrying `mergePullRequest` or `enablePullRequestAutoMerge` are gated, but never covered.
 - Known gaps: a `gh repo set-default` that differs from `origin`, gh aliases, and `git push` to a protected branch (branch protection covers that one).
 
 ### Optional: responder window (in `policy.json`)

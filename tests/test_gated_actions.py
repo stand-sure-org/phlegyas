@@ -24,6 +24,8 @@ def _bash(command: str) -> ga.GatedAction | None:
         ("gh pr merge -R https://github.com/stand-sure-org/phlegyas 5", "stand-sure-org/phlegyas"),
         ("gh api -X PUT repos/stand-sure-org/phlegyas/pulls/5/merge", "stand-sure-org/phlegyas"),
         ("gh pr merge https://github.com/Other/Repo/pull/7", "other/repo"),
+        ("gh pr -R o/n merge 5", "o/n"),
+        ("gh pr --repo o/n merge 5", "o/n"),
         ("gh api --method PUT /repos/o/n/pulls/5/merge -f merge_method=squash", "o/n"),
     ],
 )
@@ -52,6 +54,8 @@ def test_plain_merges(command, repo) -> None:
         "gh pr merge 5; echo done",
         "gh pr merge git@github.com:o/n/7",
         "gh pr merge 5 -R covered/repo -R other/repo",
+        "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+        "gh api graphql -f query=@m.graphql -f q2='enablePullRequestAutoMerge'",
         "gh pr merge 5 --repo=covered/repo -R other/repo",
         "gh api -X PUT -f x=/repos/covered/r/pulls/1/merge repos/evil/x/pulls/1/merge",
         "gh api -X PUT repos/evil/x/pulls/1/merge -H x:/repos/covered/r/pulls/1/merge",
@@ -156,11 +160,10 @@ def test_enforce_covered_goes_on_to_the_tiers(monkeypatch) -> None:
 
 
 def test_enforce_never_covers_a_compound_command(monkeypatch) -> None:
-    payload = {"tool_name": "Bash", "tool_input": {"command": "cd /tmp && gh pr merge 5"}}
+    payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr checks 5 && gh pr merge 5"}}
     verdict, seen = _judge(payload, mode="enforce", covers="rule-1", monkeypatch=monkeypatch)
-    assert verdict.tier in ("gated_action_uncovered", "tier1_dangerous")
-    if verdict.tier == "gated_action_uncovered":
-        assert seen["ctx"]["gated_action"]["covered_by"] is None
+    assert verdict.tier == "gated_action_uncovered"
+    assert seen["ctx"]["gated_action"]["covered_by"] is None
 
 
 def test_off_skips_the_step(monkeypatch) -> None:
@@ -218,3 +221,11 @@ def test_find_failure_in_enforce_is_uncovered(monkeypatch) -> None:
     assert verdict.tier == "gated_action_uncovered"
     verdict, _ = _judge(MERGE, mode="log")
     assert verdict.tier != "gated_action_uncovered"
+
+
+@pytest.mark.parametrize("value", ["bogus", "", 1, None, True])
+def test_malformed_gated_actions_value_is_rejected(value) -> None:
+    from phlegyas import policy
+
+    assert not policy._VALIDATORS["gated_actions"](value)
+    assert policy.DEFAULT_POLICY.gated_actions == "log"
