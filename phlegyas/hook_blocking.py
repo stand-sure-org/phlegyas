@@ -546,6 +546,10 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
         return _delegate(tool_name, input_data, config, verifier, audit, mode)
     finally:
         config.decided_by = verifier.decided_by
+        try:  # in the guard, in the agent's environment: NudgeHound's own folder only
+            nudgehound.approval_answered(request.request_id, default_folder_only=True)
+        except Exception as exc:
+            logger.debug("NudgeHound recall failed for %s: %s", request.request_id, exc)
 
 
 def _delegate(

@@ -397,9 +397,12 @@ NudgeHound drops a dog on screen when a human is needed.
 Set `PHLEGYAS_NUDGEHOUND_DIR` to its drop folder,
 `~/Library/Application Support/NudgeHound/drop`. Unset, nothing happens.
 
-- A pending approval sends `attention` at `high` with the `door` pose and the first 8
-  characters of the request id; a judge outage sends `suspicious` at `normal`. Nothing
-  sends `critical`: there is no way yet to recall a dog once the request is answered.
+- A pending approval sends `attention` at `high` with the `door` pose, its request id as
+  `id` and the first 8 characters in the message; a judge outage sends `suspicious` at
+  `normal`. Nothing sends `critical` yet.
+- When the approval is answered (human, supervisor, responder, timeout) or expires, a
+  `{"recall": "<id>"}` file sends that dog away, or drops it if it is still queued. Names
+  start with the time in milliseconds, so a recall sorts after its nudge.
 - Set the variable where the responder, the shadow judge and the MCP server get their
   environment (the `EnvironmentVariables` of their launchd plists, the MCP server's `env`).
 - Leave it out of the guard's managed settings. The guard runs in the agent's environment,
