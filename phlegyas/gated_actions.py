@@ -48,6 +48,10 @@ def _repo(value: str) -> str | None:
     return f"{m.group(1)}/{m.group(2)}".lower() if m else None
 
 
+def _repo_flag_count(args: tuple[str, ...]) -> int:
+    return sum(1 for a in args if a in ("-R", "--repo") or a.startswith(("--repo=", "-R")))
+
+
 def _repo_flag(args: tuple[str, ...]) -> str | None:
     for i, a in enumerate(args):
         if a in ("-R", "--repo") and i + 1 < len(args):
@@ -90,17 +94,23 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
                 return GatedAction("gh_pr_merge", True, words, f"{m.group(1)}/{m.group(2)}".lower())
             if "/" in a or ":" in a:
                 return GatedAction("gh_pr_merge", False, words, None)  # a target we can't read
+        if _repo_flag_count(args) > 1:
+            return GatedAction("gh_pr_merge", False, words, None)  # gh uses the last one
         return GatedAction("gh_pr_merge", True, words, _repo_flag(args))
     if positional[:1] == ["api"]:
-        for a in args:
-            m = _MERGE_PATH.search(a)
-            if m:
-                method = _method(args)
-                if method in ("PUT", "POST"):
-                    return GatedAction(
-                        "gh_api_merge", True, words, f"{m.group(1)}/{m.group(2)}".lower()
-                    )
-                return GatedAction("gh_api_merge", False, words, None)
+        # Only the endpoint positional counts; a merge path anywhere else (a field or header
+        # value) is a decoy, so the call is never plain.
+        endpoint = positional[1] if len(positional) > 1 else ""
+        m = _MERGE_PATH.search(endpoint)
+        elsewhere = sum(1 for a in args if _MERGE_PATH.search(a)) - (1 if m else 0)
+        if m:
+            if elsewhere == 0 and _method(args) in ("PUT", "POST"):
+                return GatedAction(
+                    "gh_api_merge", True, words, f"{m.group(1)}/{m.group(2)}".lower()
+                )
+            return GatedAction("gh_api_merge", False, words, None)
+        if elsewhere:
+            return GatedAction("gh_api_merge", False, words, None)
     return None
 
 

@@ -51,6 +51,10 @@ def test_plain_merges(command, repo) -> None:
         "eval gh pr merge 5",
         "gh pr merge 5; echo done",
         "gh pr merge git@github.com:o/n/7",
+        "gh pr merge 5 -R covered/repo -R other/repo",
+        "gh pr merge 5 --repo=covered/repo -R other/repo",
+        "gh api -X PUT -f x=/repos/covered/r/pulls/1/merge repos/evil/x/pulls/1/merge",
+        "gh api -X PUT repos/evil/x/pulls/1/merge -H x:/repos/covered/r/pulls/1/merge",
         "gh api --hostname ghe.example -X PUT repos/o/n/pulls/5/merge",
     ],
 )
@@ -201,3 +205,16 @@ def test_env_can_only_tighten_the_mode() -> None:
     off = DEFAULT_POLICY.replace(gated_actions="enforce")
     assert resolve_policy(off, {"PHLEGYAS_GATED_ACTIONS": "off"}).gated_actions == "enforce"
     assert resolve_policy(DEFAULT_POLICY, {}).gated_actions == "log"
+
+
+def test_find_failure_in_enforce_is_uncovered(monkeypatch) -> None:
+    from phlegyas import gated_actions as mod
+
+    def boom(*a, **k):
+        raise RuntimeError("parser broke")
+
+    monkeypatch.setattr(mod, "find", boom)
+    verdict, _ = _judge(MERGE, mode="enforce")
+    assert verdict.tier == "gated_action_uncovered"
+    verdict, _ = _judge(MERGE, mode="log")
+    assert verdict.tier != "gated_action_uncovered"

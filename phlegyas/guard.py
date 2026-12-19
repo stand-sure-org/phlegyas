@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -216,8 +217,17 @@ def _gated_action(
         from phlegyas import gated_actions
 
         action = gated_actions.find(tool_name, input_data)
-    except Exception as exc:  # noqa: BLE001 - finding is best effort
+    except Exception as exc:  # noqa: BLE001 - finding failed
         _add_notes(seen, [f"gated_action_unchecked: {type(exc).__name__}: {exc}"])
+        command = input_data.get("command") if isinstance(input_data, dict) else None
+        if (
+            mode == "enforce"
+            and isinstance(command, str)
+            and re.search(r"pr\s+merge|/merge\b", command)
+        ):
+            if resolved.noninteractive:
+                return _deny("gated_action_uncovered", "phlegyas: could not check this merge")
+            return _ask("gated_action_uncovered", "phlegyas: could not check this merge")
         return None
     if action is None:
         return None
