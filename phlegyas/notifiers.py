@@ -29,6 +29,14 @@ class MacOSNotifier:
         Spawns subprocess with shell=False to prevent injection.
         """
         try:
+            from phlegyas import nudgehound
+
+            nudgehound.nudge(
+                "attention", f"phlegyas approval {request_id[:8]} waiting: {tool_name}", "high"
+            )
+        except Exception:  # noqa: BLE001 - optional alert
+            pass
+        try:
             title = "Phlegyas: Approval Required"
 
             # Sanitize tool_name: alphanumeric + underscore + hyphen only, max 100 chars
