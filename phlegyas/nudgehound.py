@@ -5,7 +5,12 @@ Opt-in: set ``PHLEGYAS_NUDGEHOUND_DIR`` to NudgeHound's drop folder (usually
 JSON file written as ``<name>.json.tmp`` and renamed into place, the folder's own protocol.
 It never raises and never replaces the existing notifications. If NudgeHound isn't running,
 the file waits in the folder. Quiet hours drop anything below ``high``, so approvals use
-``high``. There is no way to recall a dog yet, so nothing uses ``critical``.
+``high`` (and paw at a closed door). There is no way to recall a dog yet, so nothing uses
+``critical``.
+
+The guard runs in the agent's environment, so an agent can set the variable. Calls made from
+the guard pass ``default_folder_only=True``: they write only when the folder resolves to
+NudgeHound's own drop folder, so an agent can turn them on but cannot pick where they land.
 """
 
 from __future__ import annotations
@@ -19,44 +24,83 @@ from collections.abc import Mapping
 ENV = "PHLEGYAS_NUDGEHOUND_DIR"
 KINDS = frozenset({"eat", "break", "suspicious", "attention"})
 URGENCIES = frozenset({"low", "normal", "high"})
+POSES = frozenset({"door"})
 MAX_MESSAGE = 140
+DEFAULT_FOLDER = "~/Library/Application Support/NudgeHound/drop"
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 def nudge(
-    kind: str, message: str, urgency: str = "normal", env: Mapping[str, str] | None = None
+    kind: str,
+    message: str,
+    urgency: str = "normal",
+    env: Mapping[str, str] | None = None,
+    *,
+    pose: str | None = None,
+    default_folder_only: bool = False,
 ) -> bool:
     """Drop one nudge. True if a file was written. Never raises."""
     try:
         folder = (os.environ if env is None else env).get(ENV, "").strip()
         if not folder or kind not in KINDS or urgency not in URGENCIES:
             return False
-        folder = os.path.expanduser(folder)
-        if not os.path.isdir(folder) or os.path.islink(folder):
+        if pose is not None and pose not in POSES:
             return False
-        text = re.sub(r"[^\x20-\x7E]", "", str(message))[:MAX_MESSAGE]
-        body = json.dumps({"kind": kind, "message": text, "urgency": urgency, "source": "phlegyas"})
-        name = f"phlegyas-{uuid.uuid4().hex}"
-        tmp = os.path.join(folder, name + ".json.tmp")
-        fd = os.open(
-            tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
-        )
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if default_folder_only and folder != os.path.abspath(os.path.expanduser(DEFAULT_FOLDER)):
+            return False
+        # The folder itself is opened without following a link, and every later step is
+        # relative to that descriptor, so swapping it for a symlink meanwhile changes nothing.
+        dfd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW)
     except Exception:  # noqa: BLE001 - an alert must never break a decision
         return False
     try:
+        return _write(dfd, kind, message, urgency, pose)
+    finally:
+        os.close(dfd)
+
+
+def _write(dfd: int, kind: str, message: str, urgency: str, pose: str | None) -> bool:
+    record = {
+        "kind": kind,
+        "message": re.sub(r"[^\x20-\x7E]", "", str(message))[:MAX_MESSAGE],
+        "urgency": urgency,
+        "source": "phlegyas",
+    }
+    if pose is not None:
+        record["pose"] = pose
+    name = f"phlegyas-{uuid.uuid4().hex}"
+    tmp = name + ".json.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dfd)
+    except Exception:  # noqa: BLE001
+        return False
+    try:
         with os.fdopen(fd, "w") as fh:
-            fh.write(body)
-        os.replace(tmp, os.path.join(folder, name + ".json"))
+            fh.write(json.dumps(record))
+        os.replace(tmp, name + ".json", src_dir_fd=dfd, dst_dir_fd=dfd)
         return True
     except Exception:  # noqa: BLE001
         try:
-            os.unlink(tmp)
+            os.unlink(tmp, dir_fd=dfd)
         except OSError:
             pass
         return False
 
 
-def approval_waiting(tool_name: str, request_id: str, env: Mapping[str, str] | None = None) -> bool:
+def approval_waiting(
+    tool_name: str,
+    request_id: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    default_folder_only: bool = False,
+) -> bool:
     """The nudge for a pending approval, whether or not macOS notifications are on. Never raises."""
     return nudge(
-        "attention", f"phlegyas approval {str(request_id)[:8]} waiting: {tool_name}", "high", env
+        "attention",
+        f"phlegyas approval {str(request_id)[:8]} waiting: {tool_name}",
+        "high",
+        env,
+        pose="door",
+        default_folder_only=default_folder_only,
     )

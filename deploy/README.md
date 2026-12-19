@@ -391,6 +391,23 @@ are the calibration set before a judge gets to decide.
   `deploy/shadow-judge.plist.example`. After installing a new runtime, restart it with
   `launchctl kickstart -k gui/$(id -u)/io.phlegyas.shadow-judge`.
 
+## NudgeHound alerts (optional)
+
+NudgeHound drops a dog on screen when a human is needed.
+Set `PHLEGYAS_NUDGEHOUND_DIR` to its drop folder,
+`~/Library/Application Support/NudgeHound/drop`. Unset, nothing happens.
+
+- A pending approval sends `attention` at `high` with the `door` pose and the first 8
+  characters of the request id; a judge outage sends `suspicious` at `normal`. Nothing
+  sends `critical`: there is no way yet to recall a dog once the request is answered.
+- Set the variable where the responder, the shadow judge and the MCP server get their
+  environment (the `EnvironmentVariables` of their launchd plists, the MCP server's `env`).
+- Leave it out of the guard's managed settings. The guard runs in the agent's environment,
+  so an agent could set it there; for that reason the guard's blocking hook writes only when
+  the variable names NudgeHound's default drop folder, and ignores any other folder.
+- Files are `0600` JSON, written as `<name>.json.tmp` and renamed in place, relative to the
+  folder opened without following links. A symlinked folder is refused.
+
 ## Launcher contract
 
 Managed settings run:

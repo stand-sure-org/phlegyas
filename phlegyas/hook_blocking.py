@@ -387,7 +387,10 @@ def notify_supervisor(
     except Exception as exc:
         logger.debug("HTTP notification to supervisor failed for %s: %s", request_id, exc)
 
-    nudgehound.approval_waiting(tool_name, request_id)
+    try:  # runs in the guard, in the agent's environment: NudgeHound's own folder only
+        nudgehound.approval_waiting(tool_name, request_id, default_folder_only=True)
+    except Exception as exc:
+        logger.debug("NudgeHound nudge failed for %s: %s", request_id, exc)
 
     # macOS notification
     try:
@@ -438,7 +441,10 @@ def notify_human_escalation(
     except Exception as exc:
         logger.debug("Slack escalation failed for %s: %s", request_id, exc)
 
-    nudgehound.approval_waiting(tool_name, request_id)
+    try:  # runs in the guard, in the agent's environment: NudgeHound's own folder only
+        nudgehound.approval_waiting(tool_name, request_id, default_folder_only=True)
+    except Exception as exc:
+        logger.debug("NudgeHound nudge failed for %s: %s", request_id, exc)
 
     # macOS notification
     try:
