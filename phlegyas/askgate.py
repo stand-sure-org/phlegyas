@@ -134,12 +134,18 @@ def _git_common_dir(repo: str) -> str | None:
 
 
 def _github_repo(repo: str) -> str | None:
-    """``owner/name`` (lowercase) of the ``origin`` remote, if it is on github.com."""
+    """``owner/name`` (lowercase) of the ``origin`` remote, if it is on github.com.
+
+    Trust assumption: the agent can edit ``.git/config``. A rewritten ``origin`` changes where
+    ``gh`` (which reads the same config) sends a merge too, so the repo a rule is checked against
+    is still the repo that would be changed. Any ``insteadOf`` rewrite means no repo.
+    """
     common = _git_common_dir(repo)
     config = _read_small(os.path.join(common, "config")) if common else None
     if not config:
         return None
     in_origin = False
+    found: str | None = None
     for line in config.splitlines():
         if _REMOTE.match(line):
             in_origin = True
@@ -149,14 +155,16 @@ def _github_repo(repo: str) -> str | None:
             continue
         url = _URL.match(line) if in_origin else None
         if url:
-            m = _GITHUB_URL.match(url.group(1))
-            if not m or not m.group(2):
-                return None
-            owner, name = m.group(1), m.group(2)
-            if name.endswith(".git"):
-                name = name[: -len(".git")]
-            return f"{owner}/{name}".lower() if name else None
-    return None
+            found = url.group(1)  # git uses the last url of the remote
+    if found is None or re.search(r"(?mi)^\s*insteadof\s*=", config):
+        return None  # url rewrites: the url above may not be where git goes
+    m = _GITHUB_URL.match(found)
+    if not m or not m.group(2):
+        return None
+    owner, name = m.group(1), m.group(2)
+    if name.endswith(".git"):
+        name = name[: -len(".git")]
+    return f"{owner}/{name}".lower() if name else None
 
 
 # ----------------------------------------------------------------------
@@ -180,7 +188,12 @@ def _section_problem(section: Any) -> str | None:
         if not isinstance(section[key], str):
             return f"{key} must be a string"
     eps = section["entrypoints"]
-    if not isinstance(eps, list) or set(eps) != ENTRYPOINTS or len(eps) != len(ENTRYPOINTS):
+    if (
+        not isinstance(eps, list)
+        or not all(isinstance(e, str) for e in eps)
+        or set(eps) != ENTRYPOINTS
+        or len(eps) != len(ENTRYPOINTS)
+    ):
         return f"entrypoints must be {sorted(ENTRYPOINTS)}"
     digest = section["wasm_sha256"]
     if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):

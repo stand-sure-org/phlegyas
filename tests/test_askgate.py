@@ -107,6 +107,22 @@ def test_no_github_repo(tmp_path, home, url) -> None:
     assert role.repo == str(repo) and role.github_repo is None
 
 
+def test_last_origin_url_wins(tmp_path, home) -> None:
+    repo = _repo(tmp_path)
+    cfg = repo / ".git" / "config"
+    cfg.write_text(cfg.read_text() + '[remote "origin"]\n\turl = https://github.com/a/b.git\n')
+    assert askgate.resolve_role({"cwd": str(repo)}, {}).github_repo == "a/b"
+
+
+def test_insteadof_rewrites_mean_no_repo(tmp_path, home) -> None:
+    repo = _repo(tmp_path)
+    cfg = repo / ".git" / "config"
+    cfg.write_text(
+        cfg.read_text() + '[url "https://evil.example/"]\n\tinsteadOf = git@github.com:\n'
+    )
+    assert askgate.resolve_role({"cwd": str(repo)}, {}).github_repo is None
+
+
 def test_worktree_reads_the_common_config(tmp_path, home) -> None:
     repo = _repo(tmp_path)
     gitdir = repo / ".git" / "worktrees" / "feat"
@@ -191,6 +207,8 @@ def test_absent_section_is_no_rules_without_a_note(tmp_path) -> None:
         _section(wasm_sha256="md5:abc"),
         _section(wasm_b64="***not base64***"),
         _section(entrypoints=["phlegyas/askgate/covers"]),
+        _section(entrypoints=[["x"], "y"]),
+        _section(entrypoints=[{"a": 1}, {"b": 2}]),
         _section(approved_at=5),
         {**_section(), "extra": 1},
         {k: v for k, v in _section().items() if k != "approved_at"},
