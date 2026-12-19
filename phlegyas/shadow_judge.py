@@ -454,16 +454,18 @@ def run_once(
     if bool(outage) != was_unavailable:
         message = f"judge unavailable: {outage.get('error')}" if outage else "judge recovered"
         (notify or notify_macos)(message)
-        _nudge_outage(message)
+        _nudge_outage(outage)
     return count
 
 
-def _nudge_outage(message: str) -> None:
+def _nudge_outage(outage: dict | None) -> None:
     """A NudgeHound dog (if configured) when the judge becomes unavailable; never on recovery."""
-    if message.startswith("judge unavailable"):
+    if outage:
         from phlegyas import nudgehound
 
-        nudgehound.nudge("suspicious", f"phlegyas {message}", "normal")
+        nudgehound.nudge(
+            "suspicious", f"phlegyas judge unavailable: {outage.get('error')}", "normal"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:

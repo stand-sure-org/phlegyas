@@ -40,9 +40,23 @@ def nudge(
         fd = os.open(
             tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
         )
+    except Exception:  # noqa: BLE001 - an alert must never break a decision
+        return False
+    try:
         with os.fdopen(fd, "w") as fh:
             fh.write(body)
         os.replace(tmp, os.path.join(folder, name + ".json"))
         return True
-    except Exception:  # noqa: BLE001 - an alert must never break a decision
+    except Exception:  # noqa: BLE001
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return False
+
+
+def approval_waiting(tool_name: str, request_id: str, env: Mapping[str, str] | None = None) -> bool:
+    """The nudge for a pending approval, whether or not macOS notifications are on. Never raises."""
+    return nudge(
+        "attention", f"phlegyas approval {str(request_id)[:8]} waiting: {tool_name}", "high", env
+    )

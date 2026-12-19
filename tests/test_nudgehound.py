@@ -48,16 +48,58 @@ def test_missing_or_symlinked_folder_writes_nothing(tmp_path) -> None:
     assert not nudgehound.nudge("attention", "x", env={nudgehound.ENV: str(link)})
 
 
-def test_pending_approval_notifier_also_nudges(tmp_path, monkeypatch) -> None:
+def test_failed_write_leaves_no_temp_file(tmp_path, monkeypatch) -> None:
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(nudgehound.os, "replace", boom)
+    assert not nudgehound.nudge("attention", "x", env={nudgehound.ENV: str(tmp_path)})
+    assert _files(tmp_path) == []
+
+
+def test_approval_waiting_message(tmp_path) -> None:
+    assert nudgehound.approval_waiting("Bash", "abcdef123456", env={nudgehound.ENV: str(tmp_path)})
+    body = json.loads(_files(tmp_path)[0].read_text())
+    assert body["kind"] == "attention" and body["urgency"] == "high"
+    assert body["message"] == "phlegyas approval abcdef12 waiting: Bash"
+
+
+def test_macos_notifier_does_not_nudge(tmp_path, monkeypatch) -> None:
     from phlegyas.notifiers import MacOSNotifier
 
     monkeypatch.setenv(nudgehound.ENV, str(tmp_path))
     monkeypatch.setattr("phlegyas.notifiers.subprocess.run", lambda *a, **k: None)
     MacOSNotifier().notify("Bash", "deploy to staging", "abcdef123456")
-    body = json.loads(_files(tmp_path)[0].read_text())
-    assert (
-        body["kind"] == "attention" and body["urgency"] == "high" and "abcdef12" in body["message"]
-    )
+    assert _files(tmp_path) == []
+
+
+def test_pending_approval_nudges_without_macos_notifier(monkeypatch) -> None:
+    from phlegyas import approver_mcp
+
+    calls = []
+    monkeypatch.setattr(nudgehound, "approval_waiting", lambda *a, **k: calls.append(a) or True)
+    monkeypatch.setattr(approver_mcp.state, "file_queue", None)
+    monkeypatch.setattr(approver_mcp.state, "macos_notifier", None)
+    approver_mcp._notify_pending(None, "Bash", {"command": "x"}, "why", "abcdef123456")
+    assert calls == [("Bash", "abcdef123456")]
+
+
+@pytest.mark.parametrize("fn", ["notify_supervisor", "notify_human_escalation"])
+def test_blocking_hook_notifications_nudge(monkeypatch, fn) -> None:
+    import inspect
+
+    from phlegyas import hook_blocking
+
+    calls = []
+    monkeypatch.setattr(nudgehound, "approval_waiting", lambda *a, **k: calls.append(a) or True)
+    monkeypatch.setattr(hook_blocking.MacOSNotifier, "notify", lambda *a, **k: None)
+    monkeypatch.setattr(hook_blocking.urllib.request, "urlopen", lambda *a, **k: None)
+    func = getattr(hook_blocking, fn)
+    names = list(inspect.signature(func).parameters)
+    args = {"request_id": "abcdef123456", "tool_name": "Bash", "input_summary": "x"}
+    kwargs = {n: args.get(n, hook_blocking.BlockingConfig()) for n in names}
+    func(**kwargs)
+    assert calls == [("Bash", "abcdef123456")]
 
 
 def test_judge_outage_nudges(tmp_path, monkeypatch) -> None:
@@ -65,6 +107,6 @@ def test_judge_outage_nudges(tmp_path, monkeypatch) -> None:
 
     calls = []
     monkeypatch.setattr(nudgehound, "nudge", lambda *a, **k: calls.append(a) or True)
-    shadow_judge._nudge_outage("judge unavailable: 402")
-    shadow_judge._nudge_outage("judge recovered")
+    shadow_judge._nudge_outage({"error": "402"})
+    shadow_judge._nudge_outage(None)
     assert calls == [("suspicious", "phlegyas judge unavailable: 402", "normal")]

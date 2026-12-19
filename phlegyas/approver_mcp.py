@@ -26,6 +26,7 @@ from mcp.types import (
     Tool,
 )
 
+from phlegyas import nudgehound
 from phlegyas.file_queue import FileQueueWriter
 from phlegyas.notifiers import MacOSNotifier
 from phlegyas.policy import current_policy
@@ -801,6 +802,7 @@ def _notify_pending(
         state.file_queue.write_pending(pending, summary)
     if state.macos_notifier:
         state.macos_notifier.notify(tool_name, reason[:80], request_id)
+    nudgehound.approval_waiting(tool_name, request_id)
 
 
 def _validate_create_pending(
