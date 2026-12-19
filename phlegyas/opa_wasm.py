@@ -8,7 +8,8 @@ evaluator speaks OPA's Wasm ABI 1.2+ fast path, ``opa_eval``:
 Fail closed, always: a module that is not Wasm, lacks the OPA exports, needs a host built-in
 (``http.send`` and the like: the ``builtins`` export is not empty), runs out of fuel, aborts,
 or returns something that is not JSON raises :class:`PolicyError`. Callers treat that as "no
-rules". Memory is capped, every evaluation gets a fixed fuel budget, and the heap is reset to
+rules". Compiling the module is not fuel-metered; callers bound its size
+(``askgate.MAX_WASM_BYTES``). Memory is capped, every evaluation gets a fixed fuel budget, and the heap is reset to
 its post-load mark before each call so repeated evaluation never grows it.
 
 ``wasmtime`` is imported lazily: only callers that evaluate rules pay for it.

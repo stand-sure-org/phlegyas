@@ -33,11 +33,15 @@ from phlegyas import askgate, opa_wasm, trust_cli
 from phlegyas.tier2_5_trust import ScriptTrustStore
 
 _BUNDLE_MEMBERS = ("/policy.wasm", "policy.wasm")
+_MAX_INPUT_BYTES = 8 * 1024 * 1024  # a module or an opa bundle
 
 
 def read_module(path: Path) -> bytes:
     """``policy.wasm`` from a raw module or an ``opa build`` bundle (read in memory only)."""
-    data = path.read_bytes()
+    with path.open("rb") as fh:
+        data = fh.read(_MAX_INPUT_BYTES + 1)
+    if len(data) > _MAX_INPUT_BYTES:
+        raise ValueError(f"{path} is larger than {_MAX_INPUT_BYTES} bytes")
     if data[:4] == b"\x00asm":
         return data
     try:
