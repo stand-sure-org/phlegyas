@@ -3,10 +3,12 @@
 Opt-in: set ``PHLEGYAS_NUDGEHOUND_DIR`` to NudgeHound's drop folder (usually
 ``~/Library/Application Support/NudgeHound/drop``). Unset means nothing happens. A nudge is a
 JSON file written as ``<name>.json.tmp`` and renamed into place, the folder's own protocol.
+Names start with the time in milliseconds, since NudgeHound reads the folder in name order.
 It never raises and never replaces the existing notifications. If NudgeHound isn't running,
 the file waits in the folder. Quiet hours drop anything below ``high``, so approvals use
-``high`` (and paw at a closed door). There is no way to recall a dog yet, so nothing uses
-``critical``.
+``high`` (and paw at a closed door). Approval nudges carry the request id as ``id``; when the
+request is answered, a separate ``{"recall": "<id>"}`` file sends the dog away. Nothing uses
+``critical`` yet.
 
 The guard runs in the agent's environment, so an agent can set the variable. Calls made from
 the guard pass ``default_folder_only=True``: they write only when the folder resolves to
@@ -20,6 +22,7 @@ import json
 import os
 import pwd
 import re
+import time
 import uuid
 from collections.abc import Mapping
 
@@ -28,6 +31,7 @@ KINDS = frozenset({"eat", "break", "suspicious", "attention"})
 URGENCIES = frozenset({"low", "normal", "high"})
 POSES = frozenset({"door"})
 MAX_MESSAGE = 140
+MAX_ID = 64
 DEFAULT_FOLDER = "~/Library/Application Support/NudgeHound/drop"
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
@@ -39,14 +43,62 @@ def nudge(
     env: Mapping[str, str] | None = None,
     *,
     pose: str | None = None,
+    id: str | None = None,  # noqa: A002 - NudgeHound's field name
     default_folder_only: bool = False,
 ) -> bool:
     """Drop one nudge. True if a file was written. Never raises."""
     try:
-        folder = (os.environ if env is None else env).get(ENV, "").strip()
-        if not folder or kind not in KINDS or urgency not in URGENCIES:
+        if kind not in KINDS or urgency not in URGENCIES:
             return False
         if pose is not None and pose not in POSES:
+            return False
+        record: dict[str, str] = {
+            "kind": kind,
+            "message": _printable(message)[:MAX_MESSAGE],
+            "urgency": urgency,
+            "source": "phlegyas",
+        }
+        if pose is not None:
+            record["pose"] = pose
+        nid = _clean_id(id)
+        if nid:
+            record["id"] = nid
+    except Exception:  # noqa: BLE001 - an alert must never break a decision
+        return False
+    return _drop(record, env, default_folder_only)
+
+
+def recall(
+    id: str,  # noqa: A002 - NudgeHound's field name
+    env: Mapping[str, str] | None = None,
+    *,
+    default_folder_only: bool = False,
+) -> bool:
+    """Send away the dog (or drop the waiting nudge) with this id. Never raises."""
+    try:
+        nid = _clean_id(id)
+    except Exception:  # noqa: BLE001
+        return False
+    if not nid:
+        return False
+    return _drop({"recall": nid}, env, default_folder_only)
+
+
+def _printable(value: object) -> str:
+    return re.sub(r"[^\x20-\x7E]", "", str(value))
+
+
+def _clean_id(value: object) -> str:
+    """Printable ASCII, trimmed, at most MAX_ID: the same for a nudge and its recall."""
+    if value is None:
+        return ""
+    return _printable(value).strip()[:MAX_ID].strip()
+
+
+def _drop(record: dict[str, str], env: Mapping[str, str] | None, default_folder_only: bool) -> bool:
+    try:
+        folder = (os.environ if env is None else env).get(ENV, "").strip()
+        if not folder:
             return False
         if default_folder_only:
             folder = _default_folder_or_none(folder)
@@ -60,7 +112,7 @@ def nudge(
     except Exception:  # noqa: BLE001 - an alert must never break a decision
         return False
     try:
-        return _write(dfd, kind, message, urgency, pose)
+        return _write(dfd, record)
     finally:
         os.close(dfd)
 
@@ -80,16 +132,13 @@ def _default_folder_or_none(folder: str) -> str | None:
     return default if os.path.normpath(folder) == default else None
 
 
-def _write(dfd: int, kind: str, message: str, urgency: str, pose: str | None) -> bool:
-    record = {
-        "kind": kind,
-        "message": re.sub(r"[^\x20-\x7E]", "", str(message))[:MAX_MESSAGE],
-        "urgency": urgency,
-        "source": "phlegyas",
-    }
-    if pose is not None:
-        record["pose"] = pose
-    name = f"phlegyas-{uuid.uuid4().hex}"
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _write(dfd: int, record: dict[str, str]) -> bool:
+    # NudgeHound reads the folder in name order, so a time prefix keeps a recall behind its nudge.
+    name = f"phlegyas-{_now_ms():015d}-{uuid.uuid4().hex}"
     tmp = name + ".json.tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dfd)
@@ -122,5 +171,16 @@ def approval_waiting(
         "high",
         env,
         pose="door",
+        id=request_id,
         default_folder_only=default_folder_only,
     )
+
+
+def approval_answered(
+    request_id: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    default_folder_only: bool = False,
+) -> bool:
+    """Recall the dog for a pending approval that has been answered (or expired). Never raises."""
+    return recall(request_id, env, default_folder_only=default_folder_only)

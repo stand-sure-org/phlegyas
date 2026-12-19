@@ -250,6 +250,7 @@ def cleanup_expired_pending():
         )
         if state.file_queue:
             state.file_queue.resolve(req_id, "expired", "ttl_expiry")
+        nudgehound.approval_answered(req_id)
 
     # Evict oldest if over capacity (shouldn't happen in episodic use, but defense-in-depth)
     while len(state.pending_approvals) > state.pending_max_size:
@@ -268,6 +269,7 @@ def cleanup_expired_pending():
             f"Evicted: pending queue over {state.pending_max_size} limit",
             evicted.confidence,
         )
+        nudgehound.approval_answered(oldest_id)
 
     # Clean up expired resolved approvals
     expired_resolved = [
@@ -1226,6 +1228,7 @@ async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]
     # Update file queue
     if state.file_queue:
         state.file_queue.resolve(request_id, decision, f"human:{approver_id}")
+    nudgehound.approval_answered(request_id)
 
     result = {
         "success": True,
@@ -1474,6 +1477,7 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
     # Update file queue
     if state.file_queue:
         state.file_queue.resolve(request_id, decision, f"supervisor:{supervisor_id}")
+    nudgehound.approval_answered(request_id)
 
     # Write audit log
     write_audit_log(
