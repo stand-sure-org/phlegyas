@@ -673,6 +673,7 @@ phlegyas/
   __main__.py              # python -m phlegyas entry point
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
+  tier1_gitops.py          # Tier 1: force pushes and git clean by real argv; when an environment name is harmless
   tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks and ~/.config/git/hooks writes, bypassed agent spawns)
   tier1_githooks.py        # Tier 1: git hook bypass (--no-verify, core.hooksPath, SKIP=/ALLOW_*=, hooks.* config)
   tier1_deny.py            # Tier 1: private deny rules from root-owned deny-patterns.json

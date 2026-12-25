@@ -44,7 +44,7 @@ def _deleting_clean(args: list[str]) -> str | None:
     letters = "".join(_short_flags(a, "e") for a in args)
     if "n" in letters or "--dry-run" in args:
         return None
-    if ("f" in letters or "--force" in args) and set(letters) & set("dxX"):
+    if "f" in letters or "--force" in args:
         return "git clean deletes untracked files (preview with git clean -n)"
     return None
 
@@ -77,7 +77,7 @@ def check_git(command: str) -> str | None:
 _LOCAL_READERS = frozenset(
     {
         "cd", "ls", "cat", "head", "tail", "wc", "du", "df", "stat", "file", "pwd", "echo",
-        "printf", "grep", "egrep", "fgrep", "sort", "uniq", "cut", "tr", "basename", "dirname",
+        "printf", "grep", "egrep", "fgrep", "sort", "cut", "tr", "basename", "dirname",
         "realpath", "readlink", "date", "test", "[", "true", "false", "sleep", "diff", "cmp",
         "for", "done",
     }
