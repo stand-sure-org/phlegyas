@@ -380,6 +380,11 @@ def _write_status(log_dir: Path, state: dict) -> None:
     status = {"state": "unavailable" if outage else "ok", "ts": _now()}
     if outage:
         status.update(since=outage.get("since"), error=outage.get("error"))
+    watch = state.get("responder") or {}
+    if watch.get("down_since"):
+        status["responder"] = {"state": "stale", "since": watch["down_since"]}
+    else:
+        status["responder"] = {"state": "ok" if watch.get("seen") else "absent"}
     try:
         _save_state(log_dir / "shadow-judge.status", status)
     except OSError as exc:
@@ -448,6 +453,7 @@ def run_once(
         except OSError as exc:  # keep going: the offset must still be saved below
             logger.warning("judge record not written: %s", exc)
         count += 1
+    _watch_responder(home, state, notify or notify_macos)
     _save_state(state_path, state)
     _write_status(log_dir, state)
     outage = state.get("unavailable")
@@ -456,6 +462,42 @@ def run_once(
         (notify or notify_macos)(message)
         _nudge_outage(outage)
     return count
+
+
+def _watch_responder(home: Path, state: dict, notify: Callable[[str], None]) -> None:
+    """Alert once when the responder's heartbeat goes stale, and once when it recovers.
+
+    A dead responder can't report itself, so the judge (its own launchd job) watches it.
+    Quiet while no heartbeat has ever existed: the responder may simply not be installed.
+    The heartbeat is user-writable, so this is a liveness alarm, not a control.
+    """
+    from phlegyas.hook_blocking import RESPONDER_HEARTBEAT_REL, responder_alive
+
+    path = home / RESPONDER_HEARTBEAT_REL
+    watch = state.setdefault("responder", {})
+    if responder_alive(path):
+        watch["seen"] = True
+        if watch.pop("down_since", None):
+            _safe_notify(notify, "responder recovered")
+        return
+    if watch.get("down_since") or not (watch.get("seen") or path.exists()):
+        return
+    watch["seen"] = True
+    watch["down_since"] = _now()
+    _safe_notify(notify, "responder heartbeat stale: unattended approvals go to a human")
+    try:
+        from phlegyas import nudgehound
+
+        nudgehound.nudge("suspicious", "phlegyas responder heartbeat stale", "normal")
+    except Exception:  # noqa: BLE001 - optional alert
+        pass
+
+
+def _safe_notify(notify: Callable[[str], None], message: str) -> None:
+    try:
+        notify(message)
+    except Exception as exc:  # noqa: BLE001 - an alert must never stop a pass
+        logger.warning("notification failed: %s", exc)
 
 
 def _nudge_outage(outage: dict | None) -> None:

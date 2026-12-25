@@ -384,6 +384,12 @@ are the calibration set before a judge gets to decide.
   as `unavailable`, not `error`, and the API is asked again at most every 5 minutes. A
   macOS notification fires when it becomes unavailable and when it recovers. Rows recorded
   as `unavailable` are not judged again later, so a burst of 429s costs those verdicts.
+- It also watches the responder, which can't report its own death: when
+  `responder.heartbeat` goes stale (older than 90 s, missing after it was seen, or garbage),
+  a macOS notification (and a NudgeHound `suspicious` dog, if configured) fires once, and
+  again ("responder recovered") when it is back. `shadow-judge.status` carries
+  `responder`: `ok`, `stale` with `since`, or `absent` (never seen: not installed, no alert).
+  Keep both jobs running before unattended sessions move to `blocking`.
 - The owner-policy paragraph in the prompt comes from
   `/Library/Application Support/Phlegyas/judge-owner-policy.txt` when that file is
   root-owned and not group/other-writable; otherwise a generic default is used.
