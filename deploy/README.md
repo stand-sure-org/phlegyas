@@ -323,6 +323,9 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `PHLEGYAS_GATED_ACTIONS` can only tighten the mode.
 - Plan: keep `log` for a week, review the `would` values, then switch to `enforce`.
 - `gh api graphql` calls carrying `mergePullRequest` or `enablePullRequestAutoMerge` are gated, but never covered.
+- **Classes, each with its own mode.** `"gated_actions_by_class"` maps a class to a mode; `"gated_actions"` is the default for any class not named. Classes: `merge` (the above), `merge_admin` (`gh pr merge --admin`), `repo_delete` (`gh repo delete`, a DELETE of `repos/<o>/<n>`, MCP `*delete_repo*`, GraphQL `deleteRepository`), `api_delete` (any other `gh api`/`curl` DELETE) and `ruleset_write` (POST/PUT/PATCH/DELETE on `…/rulesets`, including `gh api` with fields and no `-X`, and ruleset GraphQL mutations). Unknown class names make the policy invalid, so a typo can't leave merges in `log`. Example: `{"gated_actions": "log", "gated_actions_by_class": {"merge": "enforce"}}`.
+- Only a plain `merge` can be covered. The other classes always ask or deny when enforced. An admin merge also counts as a `merge`, so it gets the tighter of the two modes and can't slip past an enforced merge. The log line gains `class`.
+- Runtimes before this ignore `gated_actions_by_class`, so a rollback keeps the policy valid (everything follows `gated_actions`). The new classes' log week starts when this runtime is installed.
 - Known gaps: a `gh repo set-default` that differs from `origin`, gh aliases, and `git push` to a protected branch (branch protection covers that one).
 
 ### Optional: responder window (in `policy.json`)

@@ -5,6 +5,13 @@ that endpoint (``curl`` and the like) and MCP tools named ``*merge_pull_request*
 deliberately generous (over-matching is safe: it only means asking); a rule can cover only a
 **plain** call, the ``gh`` command alone, with no prefix, list, pipe, substitution or variable,
 run by its bare name, so what the rule saw is what runs. Design: DESIGN.md section 7.
+
+v2 (rollout step 6) adds classes with their own mode (policy ``gated_actions_by_class``):
+``merge_admin`` (``gh pr merge --admin``), ``repo_delete`` (``gh repo delete``, a DELETE of
+``repos/<o>/<n>``, MCP ``*delete_repo*``), ``api_delete`` (any other ``gh api`` DELETE) and
+``ruleset_write`` (writes to ``…/rulesets``, ruleset GraphQL mutations). None of them is ever
+plain, so no standing rule covers them; an admin merge is also a ``merge``, so it can't
+escape the merge class's mode.
 """
 
 from __future__ import annotations
@@ -26,9 +33,23 @@ _VALUE_FLAGS = frozenset(
      "--field", "-H", "--header", "--input", "-q", "--jq", "--hostname"}
 )  # fmt: skip
 _PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/\d+/?$")
-_MERGE_TEXT = re.compile(r"merge", re.IGNORECASE)  # generous pre-filter; argv decides
+_GATED_TEXT = re.compile(r"merge|delete|ruleset", re.IGNORECASE)  # generous pre-filter
 _GRAPHQL_MERGE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge")
 _PR_MERGE_TEXT = re.compile(r"\bpr\b[^;&|\n]*\bmerge\b")
+_ADMIN = re.compile(r"(?:^|\s)--admin(?:=\S*)?(?=$|\s)")
+_REPO_DELETE_TEXT = re.compile(r"\brepo\s+delete\b")
+_DELETE_METHOD_TEXT = re.compile(r"(?:-X\s*|--method[=\s]+|--request[=\s]+)['\"]?DELETE\b", re.I)
+_REPO_ROOT_TEXT = re.compile(r"(?:^|[/\s'\"])repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?(?=$|[\s'\"?])")
+_REPO_ROOT = re.compile(r"^/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$")
+_RULESETS = re.compile(r"(?:^|/)rulesets(?:/|$|[\s'\"?])")
+_GRAPHQL_RULESET = re.compile(r"(?:create|update|delete)RepositoryRuleset")
+_GRAPHQL_REPO_DELETE = re.compile(r"\bdeleteRepository\b")
+_WRITE_TEXT = re.compile(
+    r"(?:-X\s*|--method[=\s]+)['\"]?(?:POST|PUT|PATCH)\b|\s(?:-f|-F|--field|--raw-field|--input)(?:\s|=)",
+    re.I,
+)
+_BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
+ADMIN_MERGE = ("merge_admin", "merge")
 _REPO = re.compile(
     r"^(?:https?://)?(?:github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
@@ -36,10 +57,16 @@ _REPO = re.compile(
 
 @dataclass(frozen=True)
 class GatedAction:
-    kind: str  # "gh_pr_merge" | "gh_api_merge" | "merge_text" | "mcp_merge"
+    kind: str  # merges: gh_pr_merge | gh_api_merge | merge_text | mcp_merge; v2: see find()
     plain: bool
     argv: tuple[str, ...] = ()
     github_repo: str | None = None  # the target, when the call names it
+    classes: tuple[str, ...] = ("merge",)  # policy.GATE_CLASSES; the first is logged
+
+    @property
+    def coverable(self) -> bool:
+        """Only a plain merge can be covered by a standing rule."""
+        return self.plain and self.classes == ("merge",)
 
     def as_action(self) -> dict[str, Any]:
         return {"kind": self.kind, "argv": list(self.argv), "github_repo": self.github_repo}
@@ -86,6 +113,11 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
                 "gh_api_merge" if positional[0] == "api" else "gh_pr_merge", False, words
             )
         return None
+    if positional[:2] == ["pr", "merge"] and any(_ADMIN.match(a) for a in args):
+        return GatedAction("gh_pr_merge", False, words, _repo_flag(args), ADMIN_MERGE)
+    if positional[:2] == ["repo", "delete"]:
+        target = _repo(positional[2]) if len(positional) > 2 else None
+        return GatedAction("gh_repo_delete", False, words, target, ("repo_delete",))
     if positional[:2] == ["pr", "merge"]:
         # A PR URL names its own repo (`gh pr merge https://github.com/o/n/pull/5`).
         for a in positional[2:]:
@@ -113,7 +145,32 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
             return GatedAction("gh_api_merge", False, words, None)
         if elsewhere:
             return GatedAction("gh_api_merge", False, words, None)
+        return _api_write(words, args, endpoint)
     return None
+
+
+def _api_write(words: tuple[str, ...], args: tuple[str, ...], endpoint: str) -> GatedAction | None:
+    """A ``gh api`` delete or ruleset write (never plain), or None for a read."""
+    if endpoint == "graphql":
+        if any(_GRAPHQL_REPO_DELETE.search(a) for a in args):
+            return GatedAction("gh_api_graphql", False, words, None, ("repo_delete",))
+        if any(_GRAPHQL_RULESET.search(a) for a in args):
+            return GatedAction("gh_api_graphql", False, words, None, ("ruleset_write",))
+        return None
+    method = _method(args) or ("POST" if _has_body(args) else "GET")
+    rulesets = bool(_RULESETS.search(endpoint))
+    if method == "DELETE":
+        first = ("repo_delete",) if _REPO_ROOT.match(endpoint) else ()
+        first += ("ruleset_write",) if rulesets else ()
+        return GatedAction("gh_api_delete", False, words, None, (*first, "api_delete"))
+    if rulesets and method in ("POST", "PUT", "PATCH"):
+        return GatedAction("gh_api_ruleset", False, words, None, ("ruleset_write",))
+    return None
+
+
+def _has_body(args: tuple[str, ...]) -> bool:
+    """gh api sends POST when a field or --input is given without -X."""
+    return any(a in _BODY_FLAGS or a.startswith(tuple(f + "=" for f in _BODY_FLAGS)) for a in args)
 
 
 def _method(args: tuple[str, ...]) -> str | None:
@@ -133,10 +190,12 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
         return None
     if tool_name.startswith("mcp__") and "merge_pull_request" in tool_name:
         return GatedAction("mcp_merge", False)
+    if tool_name.startswith("mcp__") and "delete_repo" in tool_name:
+        return GatedAction("mcp_repo_delete", False, classes=("repo_delete",))
     if tool_name != "Bash" or not isinstance(input_data, dict):
         return None
     command = input_data.get("command")
-    if not isinstance(command, str) or not _MERGE_TEXT.search(command):
+    if not isinstance(command, str) or not _GATED_TEXT.search(command):
         return None
     parsed = _argv.parse(command)
     if (
@@ -150,9 +209,26 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
             # A plain gh call: its argv decides; the text fallback is for everything else.
             return _from_plain(stage)
     if _PR_MERGE_TEXT.search(command):
-        return GatedAction("gh_pr_merge", False)
+        admin = _ADMIN.search(command)
+        return GatedAction("gh_pr_merge", False, classes=ADMIN_MERGE if admin else ("merge",))
     if _GRAPHQL_MERGE.search(command) or re.search(
         r"/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?])", command
     ):
         return GatedAction("merge_text", False)
+    return _write_text(command)
+
+
+def _write_text(command: str) -> GatedAction | None:
+    """Deletes and ruleset writes in a command that is not one plain gh call."""
+    if _REPO_DELETE_TEXT.search(command) or _GRAPHQL_REPO_DELETE.search(command):
+        return GatedAction("delete_text", False, classes=("repo_delete",))
+    if _GRAPHQL_RULESET.search(command):
+        return GatedAction("ruleset_text", False, classes=("ruleset_write",))
+    rulesets = bool(_RULESETS.search(command))
+    if _DELETE_METHOD_TEXT.search(command):
+        first = ("repo_delete",) if _REPO_ROOT_TEXT.search(command) else ()
+        first += ("ruleset_write",) if rulesets else ()
+        return GatedAction("delete_text", False, classes=(*first, "api_delete"))
+    if rulesets and _WRITE_TEXT.search(command):
+        return GatedAction("ruleset_text", False, classes=("ruleset_write",))
     return None

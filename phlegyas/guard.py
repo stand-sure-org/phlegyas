@@ -209,10 +209,13 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
 def _gated_action(
     raw: str, tool_name: str, input_data: Any, env: Mapping[str, str], resolved, seen: dict
 ) -> Verdict | None:
-    """Ask (interactive) or deny (unattended) an uncovered merge when enforcing."""
-    mode = getattr(resolved, "gated_actions", "log")
-    if mode == "off":
+    """Ask (interactive) or deny (unattended) an uncovered gated action when enforcing."""
+    from phlegyas.policy import GATED_LEVELS, gated_mode, gated_modes
+
+    modes = gated_modes(resolved)
+    if all(m == "off" for m in modes):
         return None
+    mode = max(modes, key=GATED_LEVELS.index)  # until the action's class is known
     try:
         from phlegyas import gated_actions
 
@@ -223,13 +226,16 @@ def _gated_action(
         if (
             mode == "enforce"
             and isinstance(command, str)
-            and re.search(r"pr\s+merge|/merge\b", command)
+            and re.search(r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets", command)
         ):
             if resolved.noninteractive:
                 return _deny("gated_action_uncovered", "phlegyas: could not check this merge")
             return _ask("gated_action_uncovered", "phlegyas: could not check this merge")
         return None
     if action is None:
+        return None
+    mode = gated_mode(resolved, action.classes)
+    if mode == "off":
         return None
     rule = None
     unattended = bool(resolved.noninteractive)
@@ -238,7 +244,7 @@ def _gated_action(
 
         role = askgate.resolve_role({"cwd": _payload_cwd(raw)}, env)
         unattended = unattended or role.kind == askgate.UNATTENDED
-        if action.plain:
+        if action.coverable:  # only a plain merge; the other classes never reach a rule
             rules = askgate.load_standing_rules()
             _add_notes(seen, rules.notes)
             rule = rules.covers(role, gated_actions.KIND, action.as_action())
@@ -247,6 +253,7 @@ def _gated_action(
     would = "covered" if rule else ("deny" if unattended else "ask")
     seen.setdefault("ctx", {})["gated_action"] = {
         "kind": action.kind,
+        "class": action.classes[0],
         "plain": action.plain,
         "github_repo": action.github_repo,
         "covered_by": rule,

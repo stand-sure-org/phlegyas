@@ -135,7 +135,7 @@ def test_log_mode_records_and_changes_nothing(monkeypatch) -> None:
     assert verdict.tier != "gated_action_uncovered"
     g = seen["ctx"]["gated_action"]
     assert g == {
-        "kind": "gh_pr_merge", "plain": True, "github_repo": None,
+        "kind": "gh_pr_merge", "class": "merge", "plain": True, "github_repo": None,
         "covered_by": None, "would": "ask", "mode": "log",
     }  # fmt: skip
 
