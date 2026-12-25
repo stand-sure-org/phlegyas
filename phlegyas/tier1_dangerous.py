@@ -11,6 +11,7 @@ from typing import Any
 from phlegyas.shell_text import dequote_words, inert_skeleton
 from phlegyas.tier1_deny import check_bash as _private_deny_bash
 from phlegyas.tier1_githooks import check_bash as _githooks_bash
+from phlegyas.tier1_gitops import check_git, only_reads_locally, strip_markdown_notes
 from phlegyas.tier1_selfmod import check_bash as _selfmod_bash
 from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 
@@ -132,6 +133,9 @@ class DangerousPatternDetector:
             re.IGNORECASE,
         ),
     ]
+
+    # The last one above: its denial also says what to run instead.
+    _SWITCH_TO_MAIN = PRODUCTION_PATTERNS[-1]
 
     CREDENTIAL_PATTERNS = [
         re.compile(r"password\s*=", re.IGNORECASE),
@@ -264,16 +268,24 @@ class DangerousPatternDetector:
         """
         if command is None:
             return False, None
-        found = self._check_command_text(command)
+        # Notes are found in the command as written: undoing quotes would also
+        # undo the quoted heredoc delimiter that makes their text inert.
+        without_notes = strip_markdown_notes(command)
+        found = self._check_command_text(command, without_notes)
         if found[0]:
             return found
         dequoted = dequote_words(inert_skeleton(command))
         if dequoted is not None and dequoted != command:
-            return self._check_command_text(dequoted)
+            names_text = dequote_words(inert_skeleton(without_notes))
+            return self._check_command_text(dequoted, names_text or dequoted)
         return False, None
 
-    def _check_command_text(self, command: str) -> tuple[bool, str | None]:
-        """Match one view of a bash command against the dangerous patterns."""
+    def _check_command_text(self, command: str, names_text: str) -> tuple[bool, str | None]:
+        """Match one view of a bash command against the dangerous patterns.
+
+        ``names_text`` is the same view without Markdown notes; only the
+        environment-name rules use it.
+        """
         # Blank text that only feeds a file or a message (heredoc bodies,
         # commit messages, PR bodies) so a *mention* of a destructive command
         # is not treated as running it. Returns the command unchanged when
@@ -310,6 +322,9 @@ class DangerousPatternDetector:
                     True,
                     f"Blocked: Dangerous git operation detected - {pattern.pattern}",
                 )
+        git_reason = check_git(command)
+        if git_reason:
+            return True, git_reason
 
         # Check dangerous infrastructure operations
         for pattern in self.DANGEROUS_INFRA_PATTERNS:
@@ -322,11 +337,20 @@ class DangerousPatternDetector:
         # Check production operations (PRODUCTION_PATTERNS use negative
         # lookbehinds to allow nonprod/non-prod/nonproduction)
         for pattern in self.PRODUCTION_PATTERNS:
-            if pattern.search(stripped):
-                return (
-                    True,
-                    f"Blocked: Production environment operation detected - {pattern.pattern}",
-                )
+            if not pattern.search(stripped):
+                continue
+            hint = ""
+            if pattern is self._SWITCH_TO_MAIN:
+                hint = " (to start work, run: git switch -c <branch> origin/main)"
+            else:
+                # An environment's name in a note or a local read reaches nothing.
+                text = inert_skeleton(names_text)
+                if not pattern.search(text) or only_reads_locally(text):
+                    continue
+            return (
+                True,
+                f"Blocked: Production environment operation detected - {pattern.pattern}{hint}",
+            )
 
         # Check network operations
         for pattern in self.NETWORK_PATTERNS:

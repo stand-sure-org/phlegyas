@@ -1070,8 +1070,6 @@ class TestSearchPatternIsNotExecution:
             # The dangerous part is outside the pattern.
             "grep -l 'x' . ; rm -rf /tmp/x",
             "grep 'x' f && kubectl --context production delete pod x",
-            # Unquoted: not treated as a pattern (conservative).
-            "grep production notes.md",
         ],
     )
     def test_pattern_that_can_run_or_real_danger_is_still_blocked(self, command):

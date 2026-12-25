@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Tier 1 missed force pushes and `git clean` in some spellings.** `git -C <dir> push --force`, a flag after the branch (`git push origin x --force`, `-uf`), `+branch` refspecs, `--mirror` and `git clean -xdf` got through. The check now reads git's real arguments, including inside `bash -c`, `$(...)` and through variables set earlier in the command.
+- **Tier 1 no longer blocks an environment's name in notes and local reads.** `production` and `prod-` are ignored when every program in the command only reads local files (`ls`, `wc`, `grep` and the like), and in the text of a quoted heredoc that `cat` writes to a `.md` file the command doesn't name again. All other rules still see that text. An unquoted `grep production notes.md` used to be blocked on purpose and now passes.
+- The denial for switching to main now says how to start a branch instead.
 - **The shadow judge no longer looks healthy while its API refuses every call.** A usage or billing limit, a bad key or rate limiting (see `is_unavailable`) is recorded as `unavailable` rather than `error`, and the API is asked again at most every 5 minutes, not once per row. `shadow-judge.status` in the log folder shows `ok` or `unavailable` with `since` and `error`, and a macOS notification fires when it becomes unavailable and when it recovers. Before this, the heartbeat stayed fresh while every verdict was an error.
 - A failed write to `judge.jsonl` no longer skips saving the log offset, which made the judge judge (and pay for) the same lines again.
 - `phlegyas-trust` keeps top-level sections of `trusted-scripts.json` that this runtime doesn't know (a later release may add one) when it prints the updated store. Before, it dropped them. They are never matched. Runtimes before this release still drop them, so use this release's CLI once such a section is installed.
