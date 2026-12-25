@@ -29,6 +29,9 @@ REQUIRED_UID = 0  # root
 APPROVAL_MODES = ("advisory", "blocking")  # ordered loosest -> tightest
 SIGNED_LEVELS = ("off", "warn", "enforce")  # ordered loosest -> tightest
 GATED_LEVELS = ("off", "log", "enforce")  # ordered loosest -> tightest (ask-gate, DESIGN s7)
+# Classes of gated action, each with its own mode (gated_actions_by_class); gated_actions is
+# the default for any class not named. Only "merge" can ever be covered by a standing rule.
+GATE_CLASSES = ("merge", "merge_admin", "repo_delete", "api_delete", "ruleset_write")
 CATEGORIES = ("benign", "moderate_risk", "high_risk", "critical")
 SCHEMA_VERSION = 1
 
@@ -58,6 +61,9 @@ class Policy:
     responder_timeout_seconds: int = 0
     tool_aliases: tuple[ToolAlias, ...] = ()
     gated_actions: str = "log"
+    # A separate key, not a dict in gated_actions: runtimes before it ignore unknown keys,
+    # so rolling back never makes a policy invalid.
+    gated_actions_by_class: dict[str, str] = field(default_factory=dict)
     protected: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -85,6 +91,7 @@ class ResolvedPolicy:
     tool_aliases: tuple[ToolAlias, ...] = ()
     responder_timeout_seconds: int = 0
     gated_actions: str = "log"
+    gated_actions_by_class: dict[str, str] = field(default_factory=dict)
 
     @property
     def blocking(self) -> bool:
@@ -132,6 +139,9 @@ _VALIDATORS = {
     "responder_timeout_seconds": _non_negative_int,
     "tool_aliases": lambda v: parse_aliases(v) is not None,
     "gated_actions": lambda v: v in GATED_LEVELS,
+    "gated_actions_by_class": lambda v: (
+        isinstance(v, dict) and all(k in GATE_CLASSES and m in GATED_LEVELS for k, m in v.items())
+    ),
 }
 
 
@@ -255,7 +265,24 @@ def resolve_policy(policy: Policy, env: Mapping[str, str]) -> ResolvedPolicy:
         gated_actions=_tighter(
             GATED_LEVELS, policy.gated_actions, env.get("PHLEGYAS_GATED_ACTIONS")
         ),
+        gated_actions_by_class={
+            cls: _tighter(GATED_LEVELS, mode, env.get("PHLEGYAS_GATED_ACTIONS"))
+            for cls, mode in policy.gated_actions_by_class.items()
+        },
     )
+
+
+def gated_mode(resolved: ResolvedPolicy, classes: tuple[str, ...]) -> str:
+    """The tightest mode among an action's classes (an admin merge is also a merge)."""
+    by_class = getattr(resolved, "gated_actions_by_class", {}) or {}
+    default = getattr(resolved, "gated_actions", "log")
+    modes = [by_class.get(c, default) for c in classes] or [default]
+    return max(modes, key=GATED_LEVELS.index)
+
+
+def gated_modes(resolved: ResolvedPolicy) -> tuple[str, ...]:
+    """Every mode that applies to some class (for the step's early exit and fallback)."""
+    return tuple(gated_mode(resolved, (c,)) for c in GATE_CLASSES)
 
 
 def current_policy(env: Mapping[str, str] | None = None) -> ResolvedPolicy:

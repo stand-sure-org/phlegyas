@@ -394,7 +394,7 @@ See `safe-patterns.example.json` in the repo root for a complete example with Te
 
 ## Ask-Gate Standing Rules (groundwork)
 
-Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. The guard's gated-actions step (policy `gated_actions`, default `log`; see deploy/README.md) consults them for merges. The SessionStart hook comes next.
+Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. The guard's gated-actions step (policy `gated_actions`, default `log`, plus `gated_actions_by_class` for a mode per class: `merge`, `merge_admin`, `repo_delete`, `api_delete`, `ruleset_write`; see deploy/README.md) consults them for plain merges; the other classes are never covered. The SessionStart hook comes next.
 
 ```bash
 opa build -t wasm -e phlegyas/askgate/covers -e phlegyas/askgate/rules_for_role \
@@ -514,6 +514,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
+- `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
 
