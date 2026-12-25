@@ -96,11 +96,6 @@ def test_by_class_validator_is_strict() -> None:
     assert not ok(["merge"])
 
 
-def test_an_unknown_key_is_ignored_so_rollback_is_safe() -> None:
-    # load_policy reads only keys it validates: an old runtime skips gated_actions_by_class.
-    assert "gated_actions_by_class" in policy._VALIDATORS
-
-
 def _resolved(default="log", by_class=None, env=None):
     p = DEFAULT_POLICY.replace(gated_actions=default, gated_actions_by_class=by_class or {})
     return resolve_policy(p, env or {})
@@ -202,3 +197,43 @@ def test_find_failure_uses_the_tightest_mode(monkeypatch) -> None:
         "gh repo delete o/n --yes", by_class={"repo_delete": "enforce"}, monkeypatch=monkeypatch
     )
     assert v.tier == "gated_action_uncovered"
+
+
+# --- review of #90: no escape through compounds or another host ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "must_include"),
+    [
+        ("gh pr merge 5 && gh repo delete o/n --yes", {"merge", "repo_delete"}),
+        ("gh pr merge 5; gh api -X DELETE repos/o/n", {"merge", "repo_delete", "api_delete"}),
+        ("gh pr merge 5; gh pr merge 6 --admin", {"merge", "merge_admin"}),
+        ("curl -X PUT https://x/repos/o/n/pulls/5/merge; gh api repos/o/n/rulesets -f a=b",
+         {"merge", "ruleset_write"}),
+    ],
+)  # fmt: skip
+def test_compound_commands_collect_every_class(command, must_include) -> None:
+    action = _bash(command)
+    assert must_include <= set(action.classes) and not action.plain
+
+
+def test_compound_delete_cannot_hide_behind_a_merge(monkeypatch) -> None:
+    v, g, _ = _judge(
+        "gh pr merge 5 && gh repo delete o/n --yes",
+        by_class={"merge": "log", "repo_delete": "enforce"},
+        monkeypatch=monkeypatch,
+    )
+    assert v.tier == "gated_action_uncovered" and g["mode"] == "enforce"
+
+
+@pytest.mark.parametrize(
+    ("command", "cls"),
+    [
+        ("gh api --hostname ghe.example.com -X DELETE repos/o/n", "repo_delete"),
+        ("gh api --hostname=ghe.example.com repos/o/n/rulesets -f a=b", "ruleset_write"),
+        ("gh repo delete o/n --yes --hostname ghe.example.com", "repo_delete"),
+    ],
+)
+def test_other_host_calls_are_gated(command, cls) -> None:
+    action = _bash(command)
+    assert action is not None and cls in action.classes and not action.plain

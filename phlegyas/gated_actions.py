@@ -112,6 +112,8 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
             return GatedAction(
                 "gh_api_merge" if positional[0] == "api" else "gh_pr_merge", False, words
             )
+        if positional[0] == "api":  # over-match: another host's deletes are still gated
+            return _api_write(words, args, positional[1] if len(positional) > 1 else "")
         return None
     if positional[:2] == ["pr", "merge"] and any(_ADMIN.match(a) for a in args):
         return GatedAction("gh_pr_merge", False, words, _repo_flag(args), ADMIN_MERGE)
@@ -208,27 +210,42 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
         if stage and stage[0] == "gh":
             # A plain gh call: its argv decides; the text fallback is for everything else.
             return _from_plain(stage)
+    # Not one plain gh call: every matcher runs and the classes are combined, so a delete or
+    # ruleset write can't hide behind a merge in the same command (the tightest mode wins).
+    kind = None
+    classes: list[str] = []
     if _PR_MERGE_TEXT.search(command):
-        admin = _ADMIN.search(command)
-        return GatedAction("gh_pr_merge", False, classes=ADMIN_MERGE if admin else ("merge",))
-    if _GRAPHQL_MERGE.search(command) or re.search(
-        r"/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?])", command
+        kind = "gh_pr_merge"
+        classes += ADMIN_MERGE if _ADMIN.search(command) else ("merge",)
+    elif _GRAPHQL_MERGE.search(command) or re.search(
+        r"/pulls/[^/\s'\"]+/merge(?:$|[\s'\"?;&|)])", command
     ):
-        return GatedAction("merge_text", False)
-    return _write_text(command)
+        kind = "merge_text"
+        classes.append("merge")
+    write_kind, write_classes = _write_text(command)
+    kind = kind or write_kind
+    classes += write_classes
+    if not classes:
+        return None
+    return GatedAction(kind or "text", False, classes=tuple(dict.fromkeys(classes)))
 
 
-def _write_text(command: str) -> GatedAction | None:
-    """Deletes and ruleset writes in a command that is not one plain gh call."""
+def _write_text(command: str) -> tuple[str | None, list[str]]:
+    """Deletes and ruleset writes in a command that is not one plain gh call: all of them."""
+    kind = None
+    classes: list[str] = []
     if _REPO_DELETE_TEXT.search(command) or _GRAPHQL_REPO_DELETE.search(command):
-        return GatedAction("delete_text", False, classes=("repo_delete",))
-    if _GRAPHQL_RULESET.search(command):
-        return GatedAction("ruleset_text", False, classes=("ruleset_write",))
+        kind = "delete_text"
+        classes.append("repo_delete")
     rulesets = bool(_RULESETS.search(command))
+    if _GRAPHQL_RULESET.search(command) or (rulesets and _WRITE_TEXT.search(command)):
+        kind = kind or "ruleset_text"
+        classes.append("ruleset_write")
     if _DELETE_METHOD_TEXT.search(command):
-        first = ("repo_delete",) if _REPO_ROOT_TEXT.search(command) else ()
-        first += ("ruleset_write",) if rulesets else ()
-        return GatedAction("delete_text", False, classes=(*first, "api_delete"))
-    if rulesets and _WRITE_TEXT.search(command):
-        return GatedAction("ruleset_text", False, classes=("ruleset_write",))
-    return None
+        kind = kind or "delete_text"
+        if _REPO_ROOT_TEXT.search(command):
+            classes.append("repo_delete")
+        if rulesets:
+            classes.append("ruleset_write")
+        classes.append("api_delete")
+    return kind, classes
