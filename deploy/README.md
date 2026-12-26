@@ -26,6 +26,24 @@ DESIGN §1, "What it does not guarantee".
 
 Every step below is done by a human. An agent should never run them.
 
+**`phlegyas-setup` does sections 1 to 3 for you**, apart from the `sudo` commands, which it prints:
+`uvx --from phlegyas phlegyas-setup`. It works in `~/.phlegyas`, from a new clone each
+run with your git settings and hooks switched off. It builds the latest release, or the installed one
+if it's repairing an install (`--ref` picks another), and prints the settings step only once the installed guard has blocked a
+dangerous sample. It adds a file of its own, `managed-settings.d/50-phlegyas.json`, and leaves
+`managed-settings.json` alone. `--check` inspects an install without changing anything and exits 1
+if something is wrong; it works on installs made by hand too. The rest of this file explains what it
+does, and covers the optional parts.
+
+An agent running as you can write to `~/.phlegyas` and the staged build. So the printed commands copy
+the files into a root-owned `incoming` folder, check them there against hashes that are part of the
+command, and only then install them. The runtime's manifests are checked the same way after it is
+installed. If a check prints `FAILED`, stop and run `phlegyas-setup` again; if it was the runtime,
+don't go on to the settings step, and on a machine already guarded, reinstall the previous release
+(section 1). What this can't cover is an agent that had
+already changed phlegyas-setup itself, your shell, or your uv or pip settings, or that changes the
+build while it runs: for the strongest assurance, run it when no agent is running.
+
 ## 1. Build the runtime
 
 ```sh

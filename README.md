@@ -80,7 +80,27 @@ pip install phlegyas
 
 > Install with Slack support: `pip install phlegyas[slack]`
 
-### Option A: Pre-Tool-Use Hook (Recommended)
+### On macOS: `phlegyas-setup` (Recommended)
+
+Installs the guard root-owned, with a hook in Claude Code's managed settings, so an agent can't edit
+or remove it. You need git and [uv](https://docs.astral.sh/uv/):
+
+```bash
+uvx --from phlegyas phlegyas-setup
+```
+
+It builds and tests the guard, then prints the `sudo` commands left to run. Read them, run them, and
+run `phlegyas-setup` again until it says the guard is on: usually two rounds. It never runs `sudo`
+itself, shows you which of your existing hooks will stop working before you turn it on, and leaves
+your current managed settings alone.
+
+```bash
+uvx --from phlegyas phlegyas-setup --check   # is everything in place, and does it block?
+```
+
+Needs phlegyas 0.12.0 and Claude Code 2.1.295 or later.
+
+### Option A: Pre-Tool-Use Hook (any system)
 
 > **Set this up before 0.12.0?** The script this section used to give you
 > (`~/.claude/hooks/phlegyas-guardrail.py`) **never blocked anything**. Remove it and its settings
@@ -134,8 +154,7 @@ You should see `Blocked by phlegyas: ...` and `exit 2`.
 **Good to know**
 
 - An agent can edit your user settings and that environment, so this setup stops mistakes, not an
-  agent set on switching it off. On macOS, [`deploy/README.md`](deploy/README.md) installs the guard
-  root-owned, with a hook agents can't edit.
+  agent set on switching it off. On macOS, use `phlegyas-setup` above instead.
 - In unattended sessions (`claude -p`, the Agent SDK), a call that is neither dangerous nor known to
   be safe waits up to 3 minutes for someone to approve it, and is then denied.
 

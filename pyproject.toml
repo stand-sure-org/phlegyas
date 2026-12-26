@@ -67,6 +67,7 @@ dev = [
 phlegyas = "phlegyas.approver_mcp:run"
 phlegyas-trust = "phlegyas.trust_cli:main"
 phlegyas-rules = "phlegyas.rules_cli:main"
+phlegyas-setup = "phlegyas.setup_cli:main"
 
 [build-system]
 requires = ["hatchling"]
