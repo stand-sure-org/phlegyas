@@ -1,0 +1,27 @@
+name: Clean Mac setup
+
+# Installs the guard with phlegyas-setup on a throwaway Mac, running its sudo steps for real.
+# Started by hand, before a release: gh workflow run clean-mac-setup.yml
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release, main, or a commit on main to install
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: scripts/clean-mac-setup.sh "$REF"
+        env:
+          REF: ${{ inputs.ref }}
