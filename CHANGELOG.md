@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-26
+
 ### Security
 
 - **The Quick Start hook in the README never blocked anything.** The script it told you to paste into `~/.claude/hooks/phlegyas-guardrail.py` (since 2026-03-18) read `input` instead of `tool_input`, exited 1 (which Claude Code doesn't treat as a block), and let calls through when phlegyas couldn't be imported. **If you use it, replace it** with the hook in the README, which runs the real guard and blocks if the guard can't start. The example in `examples/cygnus-spawn-contract.md` used the same script and is fixed too. The guard installed through `deploy/README.md` was never affected. The documented hooks are now tested.
@@ -40,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed write to `judge.jsonl` no longer skips saving the log offset, which made the judge judge (and pay for) the same lines again.
 - `phlegyas-trust` keeps top-level sections of `trusted-scripts.json` that this runtime doesn't know (a later release may add one) when it prints the updated store. Before, it dropped them. They are never matched. Runtimes before this release still drop them, so use this release's CLI once such a section is installed.
 - The example LaunchAgents set `WorkingDirectory` to the folder whose `fnox.toml` supplies `ANTHROPIC_API_KEY`.
+
+### Upgrading from 0.11.0
+
+- **If you use `~/.claude/hooks/phlegyas-guardrail.py` from the README, replace it now.** It never blocked anything. Remove the script and its settings entry, then follow the README's Quick Start.
+- If you installed the root-owned guard, build and install the new runtime (`phlegyas-setup --ref 0.12.0` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them.
+- Gated actions start in `log` mode, which changes nothing but the log. Ask-gate capture and NudgeHound alerts are off until you turn them on.
+- `phlegyas-setup` is new. Its last step turns off every hook that isn't in managed settings; it lists them first.
 
 ## [0.11.0] - 2026-12-18
 
@@ -478,6 +487,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.12.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.0
 [0.11.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.11.0
 [0.10.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.10.0
 [0.9.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.9.1
