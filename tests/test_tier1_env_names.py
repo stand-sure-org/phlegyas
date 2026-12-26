@@ -54,6 +54,9 @@ def test_names_and_writes_beside_those_are_still_blocked(command):
         f"mkdir -p ~/work/a; cp -a {SRC} ~/work/a && ls -la ~/work/a | wc -l",
         "cd /b/production && ls && cp notes.txt ~/work/notes.txt",
         "L=/tmp/prod-run.log; grep -c cp $L",
+        "ls /b/production && mkdir -p ~/work/a /private/tmp/b",
+        "ls /b/production && mkdir -m u=rwx,go= /Volumes/T7/a",
+        f"cp {SRC}/x /Users/someone/work/",
     ],
 )
 def test_local_copy_out_of_a_named_folder_is_not_blocked(command):
@@ -98,6 +101,20 @@ def test_local_copy_out_of_a_named_folder_is_not_blocked(command):
         f"cp -l {SRC}/x /tmp/y",
         "cd /mnt/prod-share && cp /tmp/x /tmp/y -f",
         f"cp {SRC}/x",
+        # Places whose files the system or a shell runs.
+        f"cp {SRC}/x ~/Library/LaunchAgents/x.plist",
+        f"cp {SRC}/x /Library/LaunchDaemons/x.plist",
+        f"cp {SRC}/x ~/bin/x",
+        f"cp {SRC}/x ~/Applications/x",
+        f"cp {SRC}/x /usr/local/bin/x",
+        f"cp {SRC}/x /opt/homebrew/x",
+        f"cp {SRC}/x /etc/hosts",
+        f"cp {SRC}/x /private/etc/hosts",
+        f"cp {SRC}/x '/Volumes/Macintosh HD/etc/hosts'",
+        "cd /b/production && mkdir ~/Library/x",
+        f"cp -- {SRC}/x /tmp/y",
+        "cd /b/production && mkdir -m $(id) /tmp/y",
+        "cd /b/production && mkdir -m /mnt/other /tmp/y",
         # Another HOME moves ~/.
         "HOME=/mnt/prod-share; cp /tmp/x ~/y",
         "HOME=/mnt/prod-share cp /tmp/x ~/y",

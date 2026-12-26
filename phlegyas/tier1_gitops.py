@@ -97,6 +97,13 @@ _COPIERS = frozenset({"cp", "mkdir"})
 _CP_FLAGS_RE = re.compile(r"^-[Rrpanvfi]+$")
 _MKDIR_FLAGS_RE = re.compile(r"^-(?:[pv]+m?|m)$")
 _HOME_OR_ROOT_RE = re.compile(r"^(?:~|.*/(?:users|home)/+[^/]+|/+root|)/*$", re.IGNORECASE)
+_TARGET_ROOT_RE = re.compile(
+    r"^(?:~|/(?:users|home|volumes)/+[^/]+|(?:/private)?/(?:tmp|var/folders))/", re.IGNORECASE
+)
+_SYSTEM_FOLDERS = frozenset(
+    {"applications", "bin", "etc", "library", "opt", "sbin", "system", "usr"}
+)
+_MODE_RE = re.compile(r"^(?:[0-7]{3,4}|[ugoa]*[-+=][rwxXst]*(?:,[ugoa]*[-+=][rwxXst]*)*)$")
 _SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly", "for"})
 _SETTINGS_RE = re.compile(r"kube|(?:^|/)\.env", re.IGNORECASE)
 # Backticks and <(...) are words of the copy that the walker splits off, and a
@@ -114,11 +121,16 @@ def drop_harmless_redirects(command: str) -> str:
 
 
 def _plain_target(path: str) -> bool:
-    """A spelled-out absolute or ~/ path, outside dot-directories and prod."""
+    """A spelled-out path in a home folder, a temp folder or a mounted volume.
+
+    Not in a dot-directory, a folder the system or a shell runs files from, or
+    prod. A symlink already at the path can't be seen from the text.
+    """
+    parts = path.lower().split("/")
     return (
-        path.startswith(("/", "~/"))
+        _TARGET_ROOT_RE.match(path) is not None
         and not re.search(r"[*?\[\]{}\\]", path)
-        and not any(part.startswith(".") for part in path.split("/"))
+        and not any(part.startswith(".") or part in _SYSTEM_FOLDERS for part in parts)
         and "prod" not in path.lower()
     )
 
@@ -133,7 +145,11 @@ def _is_local_copy(head: str, args: list[str]) -> bool:
     while i < len(args) and args[i].startswith("-"):
         if not flags_re.match(args[i]):
             return False
-        i += 2 if head == "mkdir" and args[i].endswith("m") else 1
+        if head == "mkdir" and args[i].endswith("m"):
+            i += 1
+            if i >= len(args) or not _MODE_RE.match(args[i]):
+                return False
+        i += 1
     paths = args[i:]
     # `#` starts a comment, so the words after it are not operands.
     if any(p.startswith(("-", "#")) for p in paths):
