@@ -487,11 +487,12 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3932 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4019 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
+- `tests/test_tier1_py_edits.py` - Environment names in the prose of Python text edits (87 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)
 - `tests/test_tier2_5_trust.py` - Script trust store (38 tests)
@@ -676,6 +677,7 @@ phlegyas/
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
   tier1_gitops.py          # Tier 1: force pushes and git clean by real argv; when an environment name is harmless
+  tier1_py_edits.py        # Tier 1: when a python3 heredoc only edits text, so a name in its prose is harmless
   tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks and ~/.config/git/hooks writes, bypassed agent spawns)
   tier1_githooks.py        # Tier 1: git hook bypass (--no-verify, core.hooksPath, SKIP=/ALLOW_*=, hooks.* config)
   tier1_deny.py            # Tier 1: private deny rules from root-owned deny-patterns.json

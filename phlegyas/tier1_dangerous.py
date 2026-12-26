@@ -17,6 +17,7 @@ from phlegyas.tier1_gitops import (
     stays_local,
     strip_markdown_notes,
 )
+from phlegyas.tier1_py_edits import strip_python_edits
 from phlegyas.tier1_selfmod import check_bash as _selfmod_bash
 from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 
@@ -276,7 +277,8 @@ class DangerousPatternDetector:
             return False, None
         # Notes are found in the command as written: undoing quotes would also
         # undo the quoted heredoc delimiter that makes their text inert.
-        without_notes = drop_harmless_redirects(strip_markdown_notes(command))
+        without_notes = strip_python_edits(strip_markdown_notes(command))
+        without_notes = drop_harmless_redirects(without_notes)
         found = self._check_command_text(command, without_notes)
         if found[0]:
             return found
@@ -289,7 +291,7 @@ class DangerousPatternDetector:
     def _check_command_text(self, command: str, names_text: str) -> tuple[bool, str | None]:
         """Match one view of a bash command against the dangerous patterns.
 
-        ``names_text`` is the same view without Markdown notes and harmless
+        ``names_text`` is the same view without Markdown notes, Python text edits and harmless
         redirects; only the environment-name rules use it.
         """
         # Blank text that only feeds a file or a message (heredoc bodies,
