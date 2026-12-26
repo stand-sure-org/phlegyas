@@ -11,6 +11,8 @@ description: First-time install of the phlegyas permission guard on macOS. Cover
 - **Never work around a Tier 1 block**: no splitting strings, encoding, renaming, aliases, wrapper scripts or other indirection. Never edit hook settings, `policy.json` or the trust store to weaken the guard.
 - **Never print secret values** (`ANTHROPIC_API_KEY`, Slack tokens). Refer to them by name only.
 
+**Shortcut (0.12.0 or later).** `phlegyas-setup` does steps 1, 2 and 4. The human runs it and the `sudo` commands it prints, then runs it again until it says the guard is on: `! uvx --from phlegyas phlegyas-setup`. The agent explains each command first, goes through the hooks it says will stop working (step 4), and may run `uvx --from phlegyas phlegyas-setup --check`, which only reads. Use the steps below for older releases, or when the human wants to do it by hand.
+
 Source of truth: `deploy/README.md`. If this skill and that file disagree, follow `deploy/README.md` and say so.
 
 ## 0. Decide what to install

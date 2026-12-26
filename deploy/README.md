@@ -26,6 +26,14 @@ DESIGN §1, "What it does not guarantee".
 
 Every step below is done by a human. An agent should never run them.
 
+**`phlegyas-setup` does sections 1 to 3 for you**, apart from the `sudo` commands, which it prints:
+`uvx --from phlegyas phlegyas-setup`. It works in `~/.phlegyas` from its own clone, builds the latest
+release (or `--ref`), and prints the settings step only once the installed guard has blocked a
+dangerous sample. It adds a file of its own, `managed-settings.d/50-phlegyas.json`, and leaves
+`managed-settings.json` alone. `--check` inspects an install without changing anything and exits 1
+if something is wrong; it works on installs made by hand too. The rest of this file explains what it
+does, and covers the optional parts.
+
 ## 1. Build the runtime
 
 ```sh
