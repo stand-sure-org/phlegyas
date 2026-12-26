@@ -18,6 +18,7 @@ DESIGN §1, "What it does not guarantee".
 | `../scripts/release-runtime.sh` | Builds a release from a git commit (staging, in your home), smoke-tests it, writes its manifest |
 | `../scripts/runtime-manifest.sh` | Creates and verifies a release's manifest of files and symlinks |
 | `install-runtime.sh` | Run with `sudo` from a root-owned copy: installs a release into the root-owned runtime |
+| `../scripts/clean-mac-setup.sh` | Tests `phlegyas-setup` with real `sudo` on a disposable CI Mac (`clean-mac-setup.yml`, started by hand); refuses to run elsewhere |
 | `phlegyas-guard.sh` | The launcher, installed root-owned in `libexec`; checks the runtime, then runs the guard |
 | `managed-settings.example.json` | The managed-settings stanza: runs the launcher, `onFailure: "block"`, `allowManagedHooksOnly` |
 | `managed-settings.ask-gate.example.json` | Optional Stop hook for ask-gate capture; never blocks |
