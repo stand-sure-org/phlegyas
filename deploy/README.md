@@ -20,6 +20,7 @@ DESIGN §1, "What it does not guarantee".
 | `install-runtime.sh` | Run with `sudo` from a root-owned copy: installs a release into the root-owned runtime |
 | `phlegyas-guard.sh` | The launcher, installed root-owned in `libexec`; checks the runtime, then runs the guard |
 | `managed-settings.example.json` | The managed-settings stanza: runs the launcher, `onFailure: "block"`, `allowManagedHooksOnly` |
+| `managed-settings.ask-gate.example.json` | Optional Stop hook for ask-gate capture; never blocks |
 | `agy-hooks.json` | The hook entry for agy (Antigravity CLI); see "agy (Antigravity CLI)" below |
 | `install-agy-hook.sh` | Merges that entry into agy's global `hooks.json`, with a backup |
 
@@ -327,6 +328,16 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - Only a plain `merge` can be covered. The other classes always ask or deny when enforced. An admin merge also counts as a `merge`, so it gets the tighter of the two modes and can't slip past an enforced merge. The log line gains `class`.
 - Runtimes before this ignore `gated_actions_by_class`, so a rollback keeps the policy valid (everything follows `gated_actions`). The new classes' log week starts when this runtime is installed.
 - Known gaps: a `gh repo set-default` that differs from `origin`, gh aliases, and `git push` to a protected branch (branch protection covers that one).
+
+### Optional: ask-gate capture (managed settings)
+
+Records the question a session ends its turn with, for the ask-gate judge (`.specify/features/ask-gate/DESIGN.md`). Nothing reads the events yet, so the only reason to turn it on now is to collect examples.
+
+- Merge the `Stop` entry of `managed-settings.ask-gate.example.json` into the `hooks` of your managed settings (section 3). It needs a runtime that has `phlegyas.askgate_publish`; with an older one it does nothing.
+- Events go to `~/.claude/ask-gate/<request_id>.json`. They hold up to the last 4,000 characters of the message. Known secret shapes are masked, but treat the folder as private.
+- The command always exits 0 and prints nothing. A Stop hook that exits 2 would keep the session from stopping, so don't add `onFailure: "block"`.
+- It stops writing at 2,000 files. Until the daemon exists, delete old ones yourself.
+- Unattended sessions are recorded too, with `unattended: true`.
 
 ### Optional: responder window (in `policy.json`)
 

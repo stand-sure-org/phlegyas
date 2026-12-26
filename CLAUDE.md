@@ -487,7 +487,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**3932 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**3973 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -512,6 +512,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_responder.py` - Queue responder (35 tests)
 - `tests/test_trust_cli.py` - Trust CLI tests (22 tests)
 - `tests/test_askgate.py` - Ask-gate role and standing rules (53 tests)
+- `tests/test_askgate_publish.py` - Ask-gate capture: the Stop hook that writes question events (41 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
@@ -692,6 +693,7 @@ phlegyas/
   supervisor_policy.py     # Supervisor delegation policy enforcement
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   askgate.py               # Ask-gate: resolve_role (facts only; env narrows) + standing rules from the trust store
+  askgate_publish.py       # Ask-gate Stop hook: writes a question event to ~/.claude/ask-gate; always exits 0
   opa_wasm.py              # Evaluates OPA policy.wasm in-process (wasmtime, ABI 1.2+ fast path); fails closed
   rules_cli.py             # CLI for pinning ask-gate standing rules (phlegyas-rules)
   gated_actions.py         # Finds merges (gh pr merge, pulls/N/merge, MCP); guard checks them vs standing rules
