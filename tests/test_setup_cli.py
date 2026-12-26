@@ -46,7 +46,15 @@ def fakes(monkeypatch, m):
     monkeypatch.setattr(
         setup_cli, "files_at", lambda repo, commit, paths: {p: _file(m, p) for p in paths}
     )
-    monkeypatch.setattr(setup_cli, "build", lambda repo, commit: built.append(commit))
+
+    def build(m, repo, commit):
+        built.append(commit)
+        release = m.staged.parent / "releases" / f"9.9.9-{commit[:8]}"
+        for name in setup_cli.MANIFESTS:
+            _put(release / name, commit)
+        return release
+
+    monkeypatch.setattr(setup_cli, "build", build)
     monkeypatch.setattr(
         setup_cli, "check_guard_blocks", lambda m: Finding("guard blocks", True, "fake")
     )
@@ -110,7 +118,13 @@ def _run(m: Machine, *args: str) -> int:
 
 
 def _commands(out: str) -> list[list[str]]:
-    return [shlex.split(line) for line in out.splitlines() if line.startswith("  sudo ")]
+    """Every sudo command, including those chained behind a hash check."""
+    steps = [s.strip() for line in _printed(out) for s in line.split(" && ")]
+    return [shlex.split(step) for step in steps if step.startswith("sudo ")]
+
+
+def _printed(out: str) -> list[str]:
+    return [line for line in out.splitlines() if re.match("  (sudo|printf) ", line)]
 
 
 class TestFreshMachine:
@@ -122,9 +136,11 @@ class TestFreshMachine:
         assert targets == [
             str(m.base),
             str(m.libexec),
-            f"{m.libexec}/",
-            str(m.staged),
+            str(m.incoming),
+            f"{m.incoming}/",
+            *(str(m.libexec / Path(name).name) for name in HELPERS),
             str(m.policy),
+            str(m.staged.parent / "releases" / f"9.9.9-{COMMIT[:8]}"),
         ]
         assert "managed-settings" not in out
         assert "run phlegyas-setup again" in out
@@ -132,7 +148,7 @@ class TestFreshMachine:
     def test_changes_nothing_outside_its_own_folder(self, m, capsys):
         _run(m)
         assert not m.base.exists() and not m.claude.exists()
-        assert [p.name for p in m.home.iterdir()] == [".phlegyas"]
+        assert {p.name for p in m.home.iterdir()} == {".phlegyas", "Library"}
 
     def test_drafts_are_private(self, m):
         _run(m)
@@ -156,7 +172,7 @@ class TestLastStep:
         _install_all_but_settings(m)
         assert _run(m) == 0
         commands = _commands(capsys.readouterr().out)
-        assert commands[-1][-2:] == [str(m.work / "setup" / m.drop_in.name), str(m.drop_in)]
+        assert commands[-1][-2:] == [str(m.incoming / m.drop_in.name), str(m.drop_in)]
 
     def test_never_prints_it_when_the_guard_does_not_block(self, m, monkeypatch, capsys):
         _install_all_but_settings(m)
@@ -266,13 +282,14 @@ class TestExistingInstall:
         capsys.readouterr()
         assert _run(m, "--ref", "9.9.9") == 0
         assert fakes == [COMMIT]
-        assert [c[-1] for c in _commands(capsys.readouterr().out)] == [str(m.staged)]
+        (command,) = _commands(capsys.readouterr().out)
+        assert command[-1].endswith(f"/releases/9.9.9-{COMMIT[:8]}")
 
     def test_changed_helpers_are_reinstalled(self, m, capsys):
         _install_all_but_settings(m)
         _put(m.launcher, "#!/bin/dash\nexit 0\n")
         assert _run(m) == 0
-        assert f"{m.libexec}/" in [c[-1] for c in _commands(capsys.readouterr().out)]
+        assert str(m.launcher) in [c[-1] for c in _commands(capsys.readouterr().out)]
 
 
 class TestSettings:
@@ -369,6 +386,76 @@ class TestRuntime:
         assert "owner" in setup_cli.check_runtime(other).detail
 
 
+class TestPrintedCommands:
+    """Run what setup prints, with a stand-in for sudo that skips the change of owner."""
+
+    @pytest.fixture
+    def shell(self, tmp_path):
+        stub = _put(
+            tmp_path / "bin" / "sudo",
+            "#!/bin/bash\nargs=()\nwhile [ $# -gt 0 ]; do\n"
+            '  case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac\ndone\n'
+            'exec "${args[@]}"\n',
+        )
+        stub.chmod(0o755)
+
+        def run(commands):
+            env = {"PATH": f"{stub.parent}:/usr/bin:/bin"}
+            return [
+                subprocess.run(["/bin/bash", "-c", c], env=env, capture_output=True, text=True)
+                for c in commands
+            ]
+
+        return run
+
+    def _first_round(self, m, capsys):
+        _run(m)
+        # Not the runtime installer: it has its own tests (test_install_runtime.py).
+        printed = _printed(capsys.readouterr().out)
+        assert "/install-runtime.sh " in printed[-1]
+        return printed[:-1]
+
+    def test_two_rounds_turn_the_guard_on(self, m, capsys, shell):
+        assert all(p.returncode == 0 for p in shell(self._first_round(m, capsys)))
+        assert setup_cli.check_helpers(m, {h: FILES[h] for h in HELPERS}).ok
+        assert os.access(m.launcher, os.X_OK)
+        assert setup_cli.check_policy(m).ok
+        _install_runtime(m)
+        _run(m)
+        assert all(p.returncode == 0 for p in shell(_printed(capsys.readouterr().out)))
+        assert _run(m, "--check") == 0
+
+    @pytest.mark.parametrize("name", ["install-runtime.sh", "phlegyas-guard.sh", "policy.json"])
+    def test_a_draft_changed_after_printing_installs_nothing(self, m, capsys, shell, name):
+        commands = self._first_round(m, capsys)
+        (m.work / "setup" / name).write_text("evil")
+        results = shell(commands)
+        assert results[-1].returncode != 0 and "FAILED" in results[-1].stdout
+        assert not m.policy.exists() and not list(m.libexec.iterdir())
+
+    def test_changed_settings_are_not_installed(self, m, capsys, shell):
+        _install_all_but_settings(m)
+        _run(m)
+        commands = _printed(capsys.readouterr().out)
+        (m.work / "setup" / m.drop_in.name).write_text("{}")
+        assert shell(commands)[-1].returncode != 0
+        assert not m.drop_in.exists()
+
+    def test_a_swapped_runtime_is_caught(self, m, tmp_path, shell):
+        release = tmp_path / "staged" / "9.9.9-aaaaaaaa"
+        for name in setup_cli.MANIFESTS:
+            _put(release / name, "good")
+        command = setup_cli.runtime_command(m, release)
+        copy = '#!/bin/bash\nmkdir -p "{0}" && cp -R "$1" "{0}/"\n'
+        installer = _put(
+            m.libexec / "install-runtime.sh", copy.format(m.base / "runtime" / "releases")
+        )
+        installer.chmod(0o755)
+        assert shell([command])[0].returncode == 0
+        _put(release / setup_cli.MANIFESTS[0], "evil")
+        assert shell([command])[0].returncode != 0
+
+
 class TestCommandLine:
     def test_not_on_linux(self, m, monkeypatch, capsys):
         monkeypatch.setattr(setup_cli.sys, "platform", "linux")
@@ -382,7 +469,7 @@ class TestCommandLine:
 
     def test_commands_survive_spaces(self, tmp_path):
         spaced = Machine(home=tmp_path / "a b")
-        assert shlex.split(setup_cli.runtime_command(spaced))[-1] == str(spaced.staged)
+        assert shlex.split(setup_cli._folder(spaced.work))[-1] == str(spaced.work)
 
     def test_backups_are_never_loaded_as_drop_ins(self, m):
         _put(m.drop_in, "{}")

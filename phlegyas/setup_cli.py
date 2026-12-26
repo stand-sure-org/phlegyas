@@ -14,11 +14,16 @@ agent can't install, replace or weaken the guard that watches it.
 The order matters. The settings hook blocks every tool call when the guard can't run, so its
 command is printed only after the installed launcher has blocked a dangerous sample and passed a
 safe one.
+
+What setup prepares sits in a folder any of the person's processes can write until they run the
+commands. So the commands first copy the files into a root-owned folder, check them there against
+the hashes in the command itself, and only then put them in place.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,6 +50,7 @@ HELPERS = (
 STANZA = "deploy/managed-settings.example.json"
 DROP_IN = "50-phlegyas.json"
 MARKER = ".phlegyas-release-ok"
+MANIFESTS = (".phlegyas-manifest.sha256", ".phlegyas-symlinks")
 MDM_DOMAIN = "com.anthropic.claudecode.plist"
 MIN_CLAUDE = (2, 1, 295)  # the first version that honours a hook's "onFailure": "block"
 
@@ -85,6 +91,10 @@ class Machine:
     @property
     def libexec(self) -> Path:
         return self.base / "libexec"
+
+    @property
+    def incoming(self) -> Path:
+        return self.base / "incoming"
 
     @property
     def launcher(self) -> Path:
@@ -310,7 +320,7 @@ def check_settings(m: Machine) -> Finding:
         if hook.get("onFailure") != "block":
             return Finding(name, False, f'{path}: the guard hook needs "onFailure": "block"')
         timeout = hook.get("timeout", 0)
-        if not isinstance(timeout, int) or timeout <= longest_wait(m):
+        if type(timeout) is not int or timeout <= longest_wait(m):
             return Finding(
                 name,
                 False,
@@ -418,12 +428,17 @@ def files_at(repo: Path, commit: str, paths: Iterable[str]) -> dict[str, bytes]:
     return {path: _git(repo, "show", f"{commit}:{path}") for path in paths}
 
 
-def build(repo: Path, commit: str) -> None:
+def build(m: Machine, repo: Path, commit: str) -> Path:
+    """Build the release and return its folder, not the `current` link that points at it."""
     if shutil.which("uv") is None:
         raise SetupError("uv is needed to build the runtime: https://docs.astral.sh/uv/")
     _git(repo, "checkout", "--quiet", "--force", "--detach", commit)
     if subprocess.run([str(repo / "scripts" / "release-runtime.sh"), commit]).returncode != 0:
         raise SetupError("the runtime build failed; see the messages above")
+    release = m.staged.resolve()
+    if not release.name.endswith(f"-{commit[:8]}"):
+        raise SetupError(f"expected a build of {commit[:8]}, found {release.name}")
+    return release
 
 
 def write_drafts(m: Machine, files: dict[str, bytes]) -> Path:
@@ -480,13 +495,39 @@ def _backup(path: Path) -> list[str]:
     return [_sudo("cp", "-p", path, f"{path}.bak-{datetime.now():%Y%m%d-%H%M%S}")]
 
 
-def helper_commands(m: Machine, drafts: Path) -> list[str]:
-    sources = [drafts / Path(h).name for h in HELPERS]
-    return [_folder(m.base), _folder(m.libexec), _install("755", *sources, f"{m.libexec}/")]
+def _verify(sums: dict[Path, str]) -> str:
+    lines = [f"{digest}  {path}" for path, digest in sums.items()]
+    printed = shlex.join(["printf", "%s\\n", *lines])
+    return f"{printed} | /usr/bin/shasum -a 256 -c -"
 
 
-def runtime_command(m: Machine) -> str:
-    return _sudo(m.libexec / "install-runtime.sh", m.staged)
+def file_commands(m: Machine, files: list[tuple[Path, str, object]]) -> list[str]:
+    """Install (draft, mode, destination) files: copy as root, check the copies, then place them.
+
+    The hashes are in the printed command and the copies belong to root, so changing a draft after
+    this point makes the check fail and nothing is installed.
+    """
+    sums = {
+        m.incoming / draft.name: hashlib.sha256(draft.read_bytes()).hexdigest()
+        for draft, _, _ in files
+    }
+    placed = [_install(mode, m.incoming / draft.name, dest) for draft, mode, dest in files]
+    return [
+        _folder(m.base),
+        _folder(m.incoming),
+        _install("644", *(draft for draft, _, _ in files), f"{m.incoming}/"),
+        " && ".join([_verify(sums), *placed]),
+    ]
+
+
+def runtime_command(m: Machine, release: Path) -> str:
+    """Install the release, then check that the root-owned copy is the one just built."""
+    installed = m.base / "runtime" / "releases" / release.name
+    sums = {
+        installed / name: hashlib.sha256((release / name).read_bytes()).hexdigest()
+        for name in MANIFESTS
+    }
+    return f"{_sudo(m.libexec / 'install-runtime.sh', release)} && {_verify(sums)}"
 
 
 def settings_commands(m: Machine, drafts: Path) -> list[str]:
@@ -494,7 +535,7 @@ def settings_commands(m: Machine, drafts: Path) -> list[str]:
         *_backup(m.drop_in),
         _folder(m.claude),
         _folder(m.drop_in.parent),
-        _install("644", drafts / DROP_IN, m.drop_in),
+        *file_commands(m, [(drafts / DROP_IN, "644", m.drop_in)]),
     ]
 
 
@@ -502,6 +543,10 @@ def _print_commands(commands: list[str]) -> None:
     print("\nRun these yourself, in order (inside Claude Code, start each with `! `):\n")
     for command in commands:
         print(f"  {command}")
+    print(
+        "\nThe steps that check hashes print OK for each file. If one prints FAILED, stop: something"
+        "\nchanged the files after phlegyas-setup prepared them. Run phlegyas-setup again."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -517,8 +562,9 @@ def report(findings: list[Finding]) -> int:
 
 def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> int:
     runtime, policy, settings = check_runtime(m), check_policy(m), check_settings(m)
-    if not ref and all(f.ok for f in inspect(m)):
-        report(inspect(m))
+    found = [] if ref else inspect(m)
+    if found and all(f.ok for f in found):
+        report(found)
         print("\nThe guard is on. To move to another release, pass --ref.")
         return 0
 
@@ -537,23 +583,28 @@ def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> i
     )
 
     commands: list[str] = []
+    to_install: list[tuple[Path, str, object]] = []
     if not helpers.ok:
-        commands += helper_commands(m, drafts)
-    if not runtime.ok or installed_commit(m) != commit:
-        print(f"Building the guard from {ref} ({commit[:8]})...", flush=True)
-        build(repo, commit)
-        commands.append(runtime_command(m))
+        commands += [_folder(m.base), _folder(m.libexec)]
+        names = [Path(h).name for h in HELPERS]
+        to_install += [(drafts / name, "755", m.libexec / name) for name in names]
     if not os.path.lexists(m.policy):
         draft = policy_draft(m, drafts)
-        commands.append(_install("644", draft, m.policy))
-        print(f"\nThe policy to install, {draft}:\n")
+        to_install.append((draft, "644", m.policy))
+        print(f"The policy to install, {draft}:\n")
         print(draft.read_text(encoding="utf-8"))
         print(
-            "\nUnattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
-            "\nfor someone to approve it, then is denied. Edit the file first if you want otherwise."
+            "Unattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
+            "\nfor someone to approve it, then is denied. If you want otherwise, edit the file and run"
+            "\nphlegyas-setup again before the steps below.\n"
         )
+    if to_install:
+        commands += file_commands(m, to_install)
+    if not runtime.ok or installed_commit(m) != commit:
+        print(f"Building the guard from {ref} ({commit[:8]})...", flush=True)
+        commands.append(runtime_command(m, build(m, repo, commit)))
     if commands:
-        _print_commands(commands)
+        _print_commands(list(dict.fromkeys(commands)))
         print("\nThen run phlegyas-setup again. Nothing is guarded until the last step.")
         return 0
 
