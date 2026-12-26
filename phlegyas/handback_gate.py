@@ -58,11 +58,14 @@ _TEXT_KEYS = ("failure", "alternative", "check")
 _MORE_SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
     r"|\b(?:gh[opsur]_|glpat-|hf_|npm_|xox[a-z]-|sk-|AIza|AKIA|ASIA)[A-Za-z0-9_\-]{12,}"
-    r"|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+    r"|\beyJ[A-Za-z0-9_-]{1,2000}\.[A-Za-z0-9_-]{1,4000}\.[A-Za-z0-9_-]+"
+    r"|(?<=Basic )[A-Za-z0-9+/=]{8,}|(?<= -u )[^\s:]{1,80}:\S+",
     re.DOTALL,
 )
+_SECRET_NAME = r"[\w-]{0,40}(?:passw(?:or)?d|_pass|secret|token|api[_-]?key)[\w-]{0,20}"
+_SECRET_KEY = re.compile(_SECRET_NAME, re.IGNORECASE)
 _KEYED_SECRET = re.compile(
-    r"""(["']?\b[\w-]*(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*)("[^"\n]+"|'[^'\n]+'|[^\s"',}]{6,})""",
+    rf"""(\b{_SECRET_NAME}\\?["']?\s{{0,5}}[:=]\s{{0,5}})("[^"\n]+"|'[^'\n]+'|[^\s,}}]{{6,}})""",
     re.IGNORECASE,
 )
 
@@ -110,11 +113,29 @@ def _mask(text: str) -> str:
     return sanitize_value(text)
 
 
+def _mask_input(value: Any) -> Any:
+    """Mask a tool input before it becomes JSON, where escaped quotes would hide a secret."""
+    if isinstance(value, str):
+        return _mask(_clip(value))
+    if isinstance(value, dict):
+        return {
+            k: "***REDACTED***" if _SECRET_KEY.fullmatch(str(k)) else _mask_input(v)
+            for k, v in value.items()
+        }
+    return [_mask_input(v) for v in value] if isinstance(value, list) else value
+
+
 def _clip(text: str) -> str:
+    """At most MAX_TEXT characters, cut between words so that no half of a secret is left."""
     if len(text) <= MAX_TEXT:
         return text
     half = MAX_TEXT // 2
-    return f"{text[:half]}\n[... {len(text) - 2 * half} characters cut ...]\n{text[-half:]}"
+    head, tail = re.sub(r"\S*\Z", "", text[:half]), re.sub(r"\A\S*", "", text[-half:])
+    return f"{head}\n[... {len(text) - len(head) - len(tail)} characters cut ...]\n{tail}"
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
 # ---------------------------------------------------------------- the subagent's transcript
@@ -165,7 +186,9 @@ def read_transcript(path: Path) -> tuple[str | None, list[str], str | None]:
                     and block.get("type") == "tool_use"
                     and block.get("name") != TOOL
                 ):
-                    actions.append(f"{block.get('name')} {json.dumps(block.get('input'))}"[:300])
+                    actions.append(
+                        f"{block.get('name')} {json.dumps(_mask_input(block.get('input')))}"[:300]
+                    )
     return task, actions, model
 
 
@@ -175,7 +198,7 @@ def read_transcript(path: Path) -> tuple[str | None, list[str], str | None]:
 def build_prompt(task: str, report: str, actions: Sequence[str]) -> str:
     def fenced(name: str, text: str) -> str:
         mark = secrets.token_hex(8)
-        return f"<{name}-{mark}>\n{_clip(_mask(text))}\n</{name}-{mark}>"
+        return f"<{name}-{mark}>\n{_mask(_clip(text))}\n</{name}-{mark}>"
 
     listed = "\n".join(actions[-MAX_ACTIONS:]) or "(none)"
     return "\n\n".join(
@@ -252,13 +275,13 @@ class Store:
                 if path.lstat().st_mtime < cutoff:
                     path.unlink()
 
-    def keep(self, text: str) -> str:
-        """Keep a masked text once, under the hash of what is stored."""
-        data = _mask(text).encode("utf-8", "replace")
-        digest = hashlib.sha256(data).hexdigest()
-        with contextlib.suppress(FileExistsError):
-            self._write(self.root / "texts" / f"{digest}.txt", data, os.O_EXCL)
-        return digest
+    def keep(self, text: str) -> None:
+        """Keep a text, clipped and masked, under the hash of the original."""
+        path = self.root / "texts" / f"{_sha256(text)}.txt"
+        try:
+            self._write(path, _mask(_clip(text)).encode("utf-8", "replace"), os.O_EXCL)
+        except FileExistsError:
+            os.utime(path, follow_symlinks=False)  # still in use: restart its clock
 
     def rows(self, agent: str) -> list[dict[str, Any]]:
         try:
@@ -289,19 +312,27 @@ def _place(cwd: Any) -> str | None:
     return f"{Path(cwd).name}-{hashlib.sha256(cwd.encode()).hexdigest()[:8]}"
 
 
-def _tree(cwd: Any) -> dict[str, str] | None:
-    """The commit and a hash of the uncommitted changes, where the session stands."""
+def _commit(cwd: Any) -> str | None:
+    """The commit checked out where the session stands, which may not be where the agent worked.
+
+    Only ``rev-parse``, with a clean environment: ``git status`` can run filters that the
+    repository's own config names.
+    """
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
         return None
-    git = ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd]
+    command = ["/usr/bin/git", "-C", cwd, "rev-parse", "--verify", "HEAD"]
     try:
-        head, dirty = (
-            subprocess.run([*git, *a], capture_output=True, timeout=5, check=True).stdout
-            for a in (["rev-parse", "HEAD"], ["status", "--porcelain=v2"])
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+            env={"PATH": "/usr/bin:/bin"},
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    return {"commit": head.decode().strip(), "status_sha256": hashlib.sha256(dirty).hexdigest()}
+    return done.stdout.strip()
 
 
 # ---------------------------------------------------------------- the gate
@@ -322,12 +353,12 @@ def handle(
 
     store = Store(home)
     keep_text = mode != "record"
-    digest = hashlib.sha256(_mask(report).encode("utf-8", "replace")).hexdigest()
+    digest = _sha256(report)
     base = {
         "schema": SCHEMA,
         "agent_id": agent,
         "report_sha256": digest,
-        "tree": _tree(payload.get("cwd")),
+        "session_commit": _commit(payload.get("cwd")),
     }
 
     def new(event: str, **fields: Any) -> dict[str, Any]:
@@ -338,9 +369,9 @@ def handle(
         sent = next((x for x in earlier if x.get("arm") == "challenge"), None)
         answered = any(x["event"] == "response" for x in earlier)
         event = "response" if sent and not answered else "later"
+        store.add(agent, new(event, request_id=earlier[0]["request_id"]))
         if keep_text:
             store.keep(report)
-        store.add(agent, new(event, request_id=earlier[0]["request_id"]))
         return None
 
     task: str | None = None
@@ -354,8 +385,7 @@ def handle(
         error = f"transcript: {type(exc).__name__}"
     intent = None
     if task is not None:
-        hashed = hashlib.sha256(_mask(task).encode("utf-8", "replace")).hexdigest()
-        intent = {"source": "task_prompt", "sha256": hashed}
+        intent = {"source": "task_prompt", "sha256": _sha256(task)}
     request_id = str(uuid.uuid4())
     store.add(
         agent,
@@ -372,10 +402,10 @@ def handle(
         ),
         first=True,
     )
-    if mode == "record" or task is None:
+    store.prune()
+    if not keep_text or task is None:
         return None
 
-    store.prune()
     store.keep(task)
     store.keep(report)
     advice = arm = odds = None

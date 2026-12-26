@@ -2,7 +2,10 @@
 
 import io
 import json
+import os
 import stat
+import subprocess
+import time
 
 import pytest
 
@@ -313,3 +316,63 @@ def test_the_challenge_is_short_and_on_its_own_quoted_lines(home):
     assert sum(line.startswith("> ") for line in text.splitlines()) == 3
     _run(_payload(home, report="again"), home)
     assert _rows(home)[-1]["event"] == "response"
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"command": """curl -d '{"password": "hunter2hunter2"}' x"""},
+        {"command": "curl -u me:hunter2hunter2 x"},
+        {"command": "curl -H 'Authorization: Basic aHVudGVyMmh1bnRlcjI=' x"},
+        {"command": "DB_PASS=hunter2hunter2 run"},
+        {"content": "secret_key: hunter2hunter2"},
+        {"api_key": "hunter2hunter2"},
+    ],
+)
+def test_secrets_in_actions_are_masked_too(home, tool_input):
+    payload = _payload(home)
+    block = {"type": "tool_use", "name": "T", "input": tool_input}
+    row = {"message": {"role": "assistant", "content": [block]}}
+    path = gate.subagent_transcript(payload)
+    path.write_text(path.read_text().rsplit("\n", 1)[0] + "\n" + json.dumps(row) + "\n")
+    ask = Challenger()
+    _run(payload, home, ask=ask)
+    assert "\nT {" in ask.prompts[0]
+    assert "hunter2" not in ask.prompts[0] and "aHVudGVy" not in ask.prompts[0]
+
+
+@pytest.mark.parametrize("unit", ["a-", "eyJ-", "://a", "-----BEGIN PRIVATE KEY-----", "token "])
+@pytest.mark.parametrize("mode", ["record", "shadow"])
+def test_a_hostile_report_cannot_stall_the_hook(home, unit, mode):
+    start = time.monotonic()
+    _run(_payload(home, report=unit * (1_000_000 // len(unit))), home, mode=mode)
+    assert time.monotonic() - start < 5
+
+
+def test_the_repo_cannot_run_code_or_be_swapped_through_git(home, monkeypatch):
+    repo = home / "repo"
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    repo.mkdir()
+    quiet = {"check": True, "capture_output": True}
+    subprocess.run([*git, "-c", "core.hooksPath=/dev/null", "init", "-q"], **quiet)
+    (repo / "f").write_text("one")
+    subprocess.run([*git, "add", "f"], **quiet)
+    make = ["-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-gpg-sign", "-m", "x"]
+    subprocess.run([*git, *make], **quiet)
+    (repo / ".gitattributes").write_text("* filter=evil")
+    subprocess.run([*git, "config", "filter.evil.clean", f"touch {home}/ran; cat"], **quiet)
+    (repo / "f").write_text("two")
+    monkeypatch.setenv("GIT_DIR", "/nowhere")
+    _run(_payload(home, cwd=str(repo)), home, mode="record")
+    assert len(_rows(home)[0]["session_commit"]) == 40
+    assert not (home / "ran").exists()
+
+
+def test_old_texts_expire_in_every_mode_but_not_ones_in_use(home):
+    _run(_payload(home), home, mode="shadow")
+    texts = home / ".claude/handback-gate/texts"
+    for f in texts.iterdir():
+        os.utime(f, (0, 0))
+    gate.Store(str(home)).keep(TASK)
+    _run(_payload(home, agent_id="other"), home, mode="record")
+    assert [f.read_text() for f in texts.iterdir()] == [TASK]
