@@ -11,7 +11,12 @@ from typing import Any
 from phlegyas.shell_text import dequote_words, inert_skeleton
 from phlegyas.tier1_deny import check_bash as _private_deny_bash
 from phlegyas.tier1_githooks import check_bash as _githooks_bash
-from phlegyas.tier1_gitops import check_git, only_reads_locally, strip_markdown_notes
+from phlegyas.tier1_gitops import (
+    check_git,
+    drop_harmless_redirects,
+    stays_local,
+    strip_markdown_notes,
+)
 from phlegyas.tier1_selfmod import check_bash as _selfmod_bash
 from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 
@@ -120,7 +125,8 @@ class DangerousPatternDetector:
     # only to the production token itself — other occurrences in the command
     # (e.g. flag values) cannot mask a production-named target.
     PRODUCTION_PATTERNS = [
-        re.compile(r"(?<!non)(?<!non-)(?<!non_)production", re.IGNORECASE),
+        # "reproduction" is a word, not an environment.
+        re.compile(r"(?<!non)(?<!non-)(?<!non_)(?<!\bre)production", re.IGNORECASE),
         re.compile(r"(?<!non)(?<!non-)(?<!non_)prod[-_]", re.IGNORECASE),
         re.compile(r"--env=(?<!non)(?<!non-)(?<!non_)prod", re.IGNORECASE),
         # Switching onto main/master (keeps agents from committing on it).
@@ -270,7 +276,7 @@ class DangerousPatternDetector:
             return False, None
         # Notes are found in the command as written: undoing quotes would also
         # undo the quoted heredoc delimiter that makes their text inert.
-        without_notes = strip_markdown_notes(command)
+        without_notes = drop_harmless_redirects(strip_markdown_notes(command))
         found = self._check_command_text(command, without_notes)
         if found[0]:
             return found
@@ -283,8 +289,8 @@ class DangerousPatternDetector:
     def _check_command_text(self, command: str, names_text: str) -> tuple[bool, str | None]:
         """Match one view of a bash command against the dangerous patterns.
 
-        ``names_text`` is the same view without Markdown notes; only the
-        environment-name rules use it.
+        ``names_text`` is the same view without Markdown notes and harmless
+        redirects; only the environment-name rules use it.
         """
         # Blank text that only feeds a file or a message (heredoc bodies,
         # commit messages, PR bodies) so a *mention* of a destructive command
@@ -343,9 +349,10 @@ class DangerousPatternDetector:
             if pattern is self._SWITCH_TO_MAIN:
                 hint = " (to start work, run: git switch -c <branch> origin/main)"
             else:
-                # An environment's name in a note or a local read reaches nothing.
+                # An environment's name in a note, a local read or the source of a
+                # local copy reaches nothing.
                 text = inert_skeleton(names_text)
-                if not pattern.search(text) or only_reads_locally(text):
+                if not pattern.search(text) or stays_local(text):
                     continue
             return (
                 True,
