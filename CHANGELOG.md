@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The Quick Start hook in the README never blocked anything.** The script it told you to paste into `~/.claude/hooks/phlegyas-guardrail.py` (since 2026-03-18) read `input` instead of `tool_input`, exited 1 (which Claude Code doesn't treat as a block), and let calls through when phlegyas couldn't be imported. **If you use it, replace it** with the hook in the README, which runs the real guard and blocks if the guard can't start. The example in `examples/cygnus-spawn-contract.md` used the same script and is fixed too. The guard installed through `deploy/README.md` was never affected. The documented hooks are now tested.
+
 ### Added
 
 - **Ask-gate capture (optional, off until you add the hook).** `phlegyas.askgate_publish` is a Stop hook. When a session ends its turn with what looks like a question, it writes `~/.claude/ask-gate/<request_id>.json` (0600, folder 0700) with the masked question, its hash and the session's role. It only observes: it always exits 0 and prints nothing. It skips sessions paused on background tasks or crons, and stops at 2,000 files. Nothing reads the events yet; the detector and judge come next. See "Ask-gate capture" in deploy/README.md.

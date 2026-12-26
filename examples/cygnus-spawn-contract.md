@@ -27,8 +27,10 @@ export PHLEGYAS_POLL_INTERVAL_SECONDS=2          # default
 
 ## Settings Override
 
-Write `.claude/settings.local.json` to the worker's cwd with a 300-second
-hook timeout (the global default is 5 seconds, too short for blocking):
+Write `.claude/settings.local.json` to the worker's cwd. The timeout is in
+seconds and must be longer than the supervisor and human waits together.
+This assumes phlegyas is installed in `~/.phlegyas/venv` (see the README). If
+managed settings already run the guard, skip this step:
 
 ```json
 {
@@ -37,8 +39,8 @@ hook timeout (the global default is 5 seconds, too short for blocking):
       "matcher": "*",
       "hooks": [{
         "type": "command",
-        "command": "/path/to/phlegyas/.venv/bin/python3 ~/.claude/hooks/phlegyas-guardrail.py",
-        "timeout": 300000
+        "command": "\"$HOME/.phlegyas/venv/bin/python\" -I -m phlegyas.guard || exit 2",
+        "timeout": 240
       }]
     }]
   }
@@ -52,14 +54,14 @@ hook timeout (the global default is 5 seconds, too short for blocking):
 | `PHLEGYAS_APPROVAL_MODE` unset or `advisory` | Advisory mode — Tier 3 passes through |
 | `PHLEGYAS_APPROVAL_MODE=blocking` + supervisor env set | Blocks on Tier 3, notifies supervisor via HTTP, polls for resolution |
 | `PHLEGYAS_APPROVAL_MODE=blocking` + no supervisor env | Blocks on Tier 3, skips supervisor phase, goes directly to human escalation |
-| Tier 1 dangerous | Always exit 1 (deny) regardless of mode |
+| Tier 1 dangerous | Always exit 2 (deny) regardless of mode |
 | Tier 2 safe | Always exit 0 (approve) regardless of mode |
 
 ## Delegation Chain
 
 ```
 Worker tool call → phlegyas hook
-  ├── Tier 1 dangerous → exit 1 (instant deny)
+  ├── Tier 1 dangerous → exit 2 (instant deny)
   ├── Tier 2 safe → exit 0 (instant approve)
   └── Tier 3 ambiguous (blocking mode):
       ├── Write pending approval to ~/.claude/pending-approvals/

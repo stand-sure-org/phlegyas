@@ -82,49 +82,21 @@ pip install phlegyas
 
 ### Option A: Pre-Tool-Use Hook (Recommended)
 
-The simplest setup -- a Claude Code hook that evaluates every tool call through Levels 1 and 2:
+> **Set this up before 0.12.0?** The script this section used to give you
+> (`~/.claude/hooks/phlegyas-guardrail.py`) **never blocked anything**. Remove it and its settings
+> entry, then follow the steps below.
 
-1. Create `~/.claude/hooks/phlegyas-guardrail.py`:
+A Claude Code hook that runs the phlegyas guard on every tool call. Dangerous calls are blocked,
+safe ones go through, and anything else goes to Claude Code's normal permission prompt.
 
-```python
-#!/usr/bin/env python3
-import json, sys
+1. Install phlegyas in its own environment:
 
-def main():
-    try:
-        data = json.loads(sys.stdin.read())
-    except (json.JSONDecodeError, OSError):
-        return
-
-    tool_name = data.get("tool_name", "")
-    input_data = data.get("input", {})
-    if not tool_name:
-        return
-
-    try:
-        from phlegyas.tier1_dangerous import DangerousPatternDetector
-        from phlegyas.tier2_safe import SafeOperationDetector, SafePatternStore
-    except ImportError:
-        return
-
-    dangerous_detector = DangerousPatternDetector()
-    is_dangerous, reason = dangerous_detector.is_dangerous(tool_name, input_data)
-    if is_dangerous:
-        json.dump({"error": f"Blocked by phlegyas: {reason}"}, sys.stdout)
-        sys.exit(1)
-
-    safe_detector = SafeOperationDetector(user_store=SafePatternStore())
-    is_safe, _ = safe_detector.is_safe(tool_name, input_data)
-    if is_safe:
-        return  # Pass through
-
-    # Ambiguous: pass through (Level 3 AI not invoked for speed)
-
-if __name__ == "__main__":
-    main()
+```bash
+python3 -m venv ~/.phlegyas/venv
+~/.phlegyas/venv/bin/pip install phlegyas
 ```
 
-2. Wire into `~/.claude/settings.json`:
+2. Add the hook to `~/.claude/settings.json`:
 
 ```json
 {
@@ -134,14 +106,38 @@ if __name__ == "__main__":
         "matcher": "*",
         "hooks": [{
           "type": "command",
-          "command": "python3 ~/.claude/hooks/phlegyas-guardrail.py",
-          "timeout": 5000
+          "command": "\"$HOME/.phlegyas/venv/bin/python\" -I -m phlegyas.guard || exit 2",
+          "timeout": 240
         }]
       }
     ]
   }
 }
 ```
+
+`|| exit 2` matters. Claude Code only blocks a call when the hook exits 2, so without it a missing
+Python would let every call through.
+
+3. Check that it blocks. Save this as `~/phlegyas-test.json`. It is only text for the guard to
+judge; nothing runs it:
+
+```text
+{"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}
+```
+
+```bash
+~/.phlegyas/venv/bin/python -I -m phlegyas.guard < ~/phlegyas-test.json; echo "exit $?"
+```
+
+You should see `Blocked by phlegyas: ...` and `exit 2`.
+
+**Good to know**
+
+- An agent can edit your user settings and that environment, so this setup stops mistakes, not an
+  agent set on switching it off. On macOS, [`deploy/README.md`](deploy/README.md) installs the guard
+  root-owned, with a hook agents can't edit.
+- In unattended sessions (`claude -p`, the Agent SDK), a call that is neither dangerous nor known to
+  be safe waits up to 3 minutes for someone to approve it, and is then denied.
 
 ### Option B: MCP Server (Full Feature Set)
 
@@ -184,11 +180,11 @@ claude --permission-prompt-tool mcp__phlegyas__permissions__approve \
 | Feature | Hook (PreToolUse) | MCP Server |
 |---------|-------------------|------------|
 | Level 1 (dangerous) + Level 2 (safe) | Yes | Yes |
-| Level 2.5 (hash-based trust) | No | Yes |
+| Level 2.5 (hash-based trust) | Yes, with a root-owned trust store | Yes |
 | Level 3 (AI evaluation) | No | Yes |
 | Slack escalation | No | Yes |
-| Latency | <10ms | <1ms (Level 1/2), 200-500ms (Level 3) |
-| Best for | Supervised agents, fast guardrail | Print mode (`-p`), full autonomy |
+| Latency | About 50 ms (starts Python on each call) | <1ms (Level 1/2), 200-500ms (Level 3) |
+| Best for | Every session, interactive or not | Print mode (`-p`) with AI evaluation |
 
 ## What Gets Blocked, What Gets Through
 
