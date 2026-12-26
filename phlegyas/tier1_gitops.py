@@ -14,7 +14,7 @@ import os
 import re
 
 from phlegyas.shell_text import _EXECUTOR_RE
-from phlegyas.tier1_githooks import _GIT_VALUE_OPTS, _Walker
+from phlegyas.tier1_githooks import _ASSIGN_RE, _GIT_VALUE_OPTS, _KEYWORDS, _Walker
 from phlegyas.tier2_safe import text_names_secret
 
 _REASON = "Blocked: Dangerous git operation detected - "
@@ -96,6 +96,8 @@ _HARMLESS_REDIRECT_RE = re.compile(r"(?:(?<=\s)\d)?(?:>>?\s*/dev/null|>&\d)(?![\
 _COPIERS = frozenset({"cp", "mkdir"})
 _CP_FLAGS_RE = re.compile(r"^-[Rrpanvfi]+$")
 _MKDIR_FLAGS_RE = re.compile(r"^-(?:[pv]+m?|m)$")
+_HOME_OR_ROOT_RE = re.compile(r"^(?:~|.*/(?:users|home)/+[^/]+|/+root|)/*$", re.IGNORECASE)
+_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly", "for"})
 _SETTINGS_RE = re.compile(r"kube|(?:^|/)\.env", re.IGNORECASE)
 # Backticks and <(...) are words of the copy that the walker splits off, and a
 # quoted ~ is a folder of that name in the current directory.
@@ -140,19 +142,40 @@ def _is_local_copy(head: str, args: list[str]) -> bool:
         return bool(paths) and all(_plain_target(p) for p in paths)
     if len(paths) < 2 or not _plain_target(paths[-1]):
         return False
-    return not any("{" in s or _SETTINGS_RE.search(s) or text_names_secret(s) for s in paths[:-1])
+    # Copying a folder's contents into a home folder or / can bring dotfiles.
+    if _HOME_OR_ROOT_RE.search(paths[-1]):
+        return False
+    return not any(
+        "{" in s
+        or s.rstrip("/").rsplit("/", 1)[-1].startswith(".")
+        or _SETTINGS_RE.search(s)
+        or text_names_secret(s)
+        for s in paths[:-1]
+    )
 
 
 class _LocalWalker(_Walker):
     """Checks that every program only reads local files or copies them locally."""
 
     stays_local = True
+    copies = False
+    sets_variables = False
 
     def command(self, words: list[str], heredoc: str | None, depth: int) -> None:
-        # Which value a variable holds when the copy runs isn't worth guessing.
-        copies = any(os.path.basename(w).casefold() in _COPIERS for w in words)
-        if copies and any("$" in w for w in words):
-            self.stays_local = False
+        while words and words[0] in _KEYWORDS:
+            words = words[1:]
+        if words:
+            head = words[0]
+            if _ASSIGN_RE.match(head) or head in _SETTERS or words[:2] == ["printf", "-v"]:
+                self.sets_variables = True
+            if head not in _LOCAL_READERS and any(
+                os.path.basename(w).casefold() in _COPIERS for w in words
+            ):
+                self.copies = True
+                # A wrapper, a path or `X=1` in front can change what runs, and
+                # which value a variable holds by then isn't worth guessing.
+                if head not in _COPIERS or any("$" in w for w in words):
+                    self.stays_local = False
         super().command(words, heredoc, depth)
 
     def simple(self, head: str, args: list[str], env: dict[str, str]) -> None:
@@ -175,7 +198,8 @@ def stays_local(command: str) -> bool:
         return False
     walker = _LocalWalker(command)
     walker.walk_safely(command, 0)
-    return walker.stays_local
+    # Any variable could be HOME, which moves a copy to ~/.
+    return walker.stays_local and not (walker.copies and walker.sets_variables)
 
 
 # `cat >> notes.md <<'EOF' … EOF`. The delimiter must be quoted: an unquoted

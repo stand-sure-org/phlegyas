@@ -53,6 +53,7 @@ def test_names_and_writes_beside_those_are_still_blocked(command):
         f"mkdir -m 700 ~/work && cp -Rp {SRC} ~/work/",
         f"mkdir -p ~/work/a; cp -a {SRC} ~/work/a && ls -la ~/work/a | wc -l",
         "cd /b/production && ls && cp notes.txt ~/work/notes.txt",
+        "L=/tmp/prod-run.log; grep -c cp $L",
     ],
 )
 def test_local_copy_out_of_a_named_folder_is_not_blocked(command):
@@ -97,6 +98,28 @@ def test_local_copy_out_of_a_named_folder_is_not_blocked(command):
         f"cp -l {SRC}/x /tmp/y",
         "cd /mnt/prod-share && cp /tmp/x /tmp/y -f",
         f"cp {SRC}/x",
+        # Another HOME moves ~/.
+        "HOME=/mnt/prod-share; cp /tmp/x ~/y",
+        "HOME=/mnt/prod-share cp /tmp/x ~/y",
+        "export HOME=/mnt/prod-share; cp /tmp/x ~/y",
+        "for HOME in /mnt/prod-share; do cp /tmp/x ~/y; done",
+        "printf -v HOME /mnt/prod-share; cp /tmp/x ~/y",
+        "cp /tmp/x ~/y; HOME=/mnt/prod-share",
+        # Wrappers hide which program runs.
+        "env /mnt/prod-tools/cp /tmp/a /tmp/b",
+        "env -S'deploy prod-east' cp /tmp/a /tmp/b",
+        f"sudo cp {SRC}/x /tmp/y",
+        f"find {SRC} -name x -exec cp {{}} /tmp/y +",
+        # Dotfiles that arrive through a directory.
+        "cp /b/production/.gitconfig ~/work/",
+        "cp -R /b/production/.config ~/work",
+        "cp -R /b/production/.config/ ~/work",
+        "cp -R /b/production/. ~/work/",
+        "cp -R /b/production/ ~/",
+        "cp -R /b/production/ /Users/someone",
+        "cp -R /b/production/ /users//someone/",
+        "cp -R /b/production/ /home/someone/",
+        "cp -R /b/production/ /",
         # Settings and credentials that would retarget later commands.
         "cp .env.production .env",
         "cp .env.production /tmp/env",
