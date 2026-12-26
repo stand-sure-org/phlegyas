@@ -35,6 +35,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,6 +49,8 @@ LOOKUP_AGENTS = frozenset({"Explore", "web-fetch", "claude-code-guide", "statusl
 DEFAULT_MODEL = "claude-fable-5-2"
 CHALLENGER_TIMEOUT = 120
 MAX_TEXT = 24_000
+MARGIN = 8_000  # masked but not kept, so that a cut never hides half of a secret
+EDGE = 200
 MAX_ACTIONS = 60
 MAX_ADVICE = 400
 MIN_STRENGTH = 4
@@ -59,9 +62,11 @@ _MORE_SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
     r"|\b(?:gh[opsur]_|glpat-|hf_|npm_|xox[a-z]-|sk-|AIza|AKIA|ASIA)[A-Za-z0-9_\-]{12,}"
     r"|\beyJ[A-Za-z0-9_-]{1,2000}\.[A-Za-z0-9_-]{1,4000}\.[A-Za-z0-9_-]+"
-    r"|(?<=Basic )[A-Za-z0-9+/=]{8,}|(?<= -u )[^\s:]{1,80}:\S+",
+    r"|(?<=Basic )[A-Za-z0-9+/=]{8,}|(?:(?<= -u )|(?<= --user )|(?<= --user=))[^\s:]{1,80}:\S+",
     re.DOTALL,
 )
+# The end of a private key whose first line was cut off.
+_ORPHAN_KEY_END = re.compile(r"\A(?:(?!-----BEGIN ).)*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
 _SECRET_NAME = r"[\w-]{0,40}(?:passw(?:or)?d|_pass|secret|token|api[_-]?key)[\w-]{0,20}"
 _SECRET_KEY = re.compile(_SECRET_NAME, re.IGNORECASE)
 _KEYED_SECRET = re.compile(
@@ -116,7 +121,7 @@ def _mask(text: str) -> str:
 def _mask_input(value: Any) -> Any:
     """Mask a tool input before it becomes JSON, where escaped quotes would hide a secret."""
     if isinstance(value, str):
-        return _mask(_clip(value))
+        return _clip(value)
     if isinstance(value, dict):
         return {
             k: "***REDACTED***" if _SECRET_KEY.fullmatch(str(k)) else _mask_input(v)
@@ -126,12 +131,20 @@ def _mask_input(value: Any) -> Any:
 
 
 def _clip(text: str) -> str:
-    """At most MAX_TEXT characters, cut between words so that no half of a secret is left."""
+    """The text masked, and at most about MAX_TEXT characters of it.
+
+    Masking all of a huge text is too slow, and cutting first would leave half a secret at the cut.
+    So each end is masked with a margin, and the margin is dropped afterwards.
+    """
     if len(text) <= MAX_TEXT:
-        return text
+        return _mask(text)
     half = MAX_TEXT // 2
-    head, tail = re.sub(r"\S*\Z", "", text[:half]), re.sub(r"\A\S*", "", text[-half:])
-    return f"{head}\n[... {len(text) - len(head) - len(tail)} characters cut ...]\n{tail}"
+    head = _mask(text[: half + MARGIN])
+    tail = _ORPHAN_KEY_END.sub("***REDACTED***", text[-(half + MARGIN) :])
+    tail = _mask(tail)
+    head = head[: min(half, max(0, len(head) - EDGE))]
+    tail = tail[max(EDGE, len(tail) - half) :]
+    return f"{head}\n[... middle cut; {len(text)} characters in all ...]\n{tail}"
 
 
 def _sha256(text: str) -> str:
@@ -162,11 +175,11 @@ def _text_of(content: Any) -> str:
     return ""
 
 
-def read_transcript(path: Path) -> tuple[str | None, list[str], str | None]:
-    """The task (the first user message), the actions taken, and the worker's model."""
+def read_transcript(path: Path) -> tuple[str | None, list[tuple[Any, Any]], str | None]:
+    """The task (the first user message), the last actions (raw), and the worker's model."""
     task: str | None = None
     model: str | None = None
-    actions: list[str] = []
+    actions: deque[tuple[Any, Any]] = deque(maxlen=MAX_ACTIONS)
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             try:
@@ -186,21 +199,20 @@ def read_transcript(path: Path) -> tuple[str | None, list[str], str | None]:
                     and block.get("type") == "tool_use"
                     and block.get("name") != TOOL
                 ):
-                    actions.append(
-                        f"{block.get('name')} {json.dumps(_mask_input(block.get('input')))}"[:300]
-                    )
-    return task, actions, model
+                    actions.append((block.get("name"), block.get("input")))
+    return task, list(actions), model
 
 
 # ---------------------------------------------------------------- the challenger
 
 
-def build_prompt(task: str, report: str, actions: Sequence[str]) -> str:
+def build_prompt(task: str, report: str, actions: Sequence[tuple[Any, Any]]) -> str:
     def fenced(name: str, text: str) -> str:
         mark = secrets.token_hex(8)
-        return f"<{name}-{mark}>\n{_mask(_clip(text))}\n</{name}-{mark}>"
+        return f"<{name}-{mark}>\n{_clip(text)}\n</{name}-{mark}>"
 
-    listed = "\n".join(actions[-MAX_ACTIONS:]) or "(none)"
+    lines = (f"{name} {json.dumps(_mask_input(given))}"[:300] for name, given in actions)
+    listed = "\n".join(lines) or "(none)"
     return "\n\n".join(
         (_INSTRUCTIONS, fenced("TASK", task), fenced("ACTIONS", listed), fenced("REPORT", report))
     )
@@ -279,7 +291,7 @@ class Store:
         """Keep a text, clipped and masked, under the hash of the original."""
         path = self.root / "texts" / f"{_sha256(text)}.txt"
         try:
-            self._write(path, _mask(_clip(text)).encode("utf-8", "replace"), os.O_EXCL)
+            self._write(path, _clip(text).encode("utf-8", "replace"), os.O_EXCL)
         except FileExistsError:
             os.utime(path, follow_symlinks=False)  # still in use: restart its clock
 
@@ -375,7 +387,7 @@ def handle(
         return None
 
     task: str | None = None
-    actions: list[str] = []
+    actions: list[tuple[Any, Any]] = []
     worker = error = None
     try:
         path = subagent_transcript(payload)

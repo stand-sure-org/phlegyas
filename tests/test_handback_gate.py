@@ -323,6 +323,7 @@ def test_the_challenge_is_short_and_on_its_own_quoted_lines(home):
     [
         {"command": """curl -d '{"password": "hunter2hunter2"}' x"""},
         {"command": "curl -u me:hunter2hunter2 x"},
+        {"command": "curl --user me:hunter2hunter2 x"},
         {"command": "curl -H 'Authorization: Basic aHVudGVyMmh1bnRlcjI=' x"},
         {"command": "DB_PASS=hunter2hunter2 run"},
         {"content": "secret_key: hunter2hunter2"},
@@ -376,3 +377,38 @@ def test_old_texts_expire_in_every_mode_but_not_ones_in_use(home):
     gate.Store(str(home)).keep(TASK)
     _run(_payload(home, agent_id="other"), home, mode="record")
     assert [f.read_text() for f in texts.iterdir()] == [TASK]
+
+
+KEY = (
+    "-----BEGIN PRIVATE KEY-----\n"
+    + "hunter2key/line+of+base64\n" * 60
+    + "-----END PRIVATE KEY-----"
+)
+
+
+@pytest.mark.parametrize("secret", [KEY, "password: hunter2hunter2", "ghp_" + "hunter2" * 6])
+def test_no_cut_position_leaks_half_a_secret(secret):
+    size = 3 * (gate.MAX_TEXT + 2 * gate.MARGIN)
+    half = gate.MAX_TEXT // 2
+    cuts = [half, half + gate.MARGIN, size - half, size - half - gate.MARGIN]
+    filler = "plain words " * (size // 12 + 1)
+    for cut in cuts:
+        for shift in range(-len(secret) - 4, 5, max(1, len(secret) // 25)):
+            at = cut + shift
+            text = f"{filler[:at]} {secret} {filler[: size - at]}"
+            assert "hunter2" not in gate._clip(text), (cut, shift)
+
+
+def test_a_long_text_without_spaces_is_cut_and_not_lost():
+    clipped = gate._clip("x" * 100_000)
+    assert 20_000 < len(clipped) < 25_000
+
+
+def test_only_the_last_actions_are_kept(home):
+    payload = _payload(home)
+    path = gate.subagent_transcript(payload)
+    block = [{"type": "tool_use", "name": f"T{i}", "input": {}} for i in range(100)]
+    row = {"message": {"role": "assistant", "content": block}}
+    path.write_text(path.read_text().rsplit("\n", 1)[0] + "\n" + json.dumps(row) + "\n")
+    _, actions, _ = gate.read_transcript(path)
+    assert [a[0] for a in actions] == [f"T{i}" for i in range(40, 100)]
