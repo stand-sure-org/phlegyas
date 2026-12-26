@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -194,8 +195,11 @@ class TestLastStep:
             m.home / ".claude/plugins/cache/a/b/1/hooks/hooks.json",
             {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "plugin.sh"}]}]}},
         )
+        local = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "local.sh"}]}]}}
+        _put(m.home / ".claude" / "settings.local.json", local)
         assert _run(m) == 0
         out = capsys.readouterr().out
+        assert "local.sh" in out
         assert "my-push-guard.sh" in out and "plugin.sh" in out and "the status line" in out
         assert not _commands(out)
         assert _run(m, "--hooks-reviewed") == 0
@@ -349,6 +353,12 @@ class TestSettings:
         data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 180
         self._install(m, data)
         assert "must be longer than" in setup_cli.check_settings(m).detail
+
+    def test_a_writable_settings_folder_is_a_problem(self, m):
+        _install_policy(m)
+        _put(m.drop_in, _file(m, STANZA))
+        _mkdir(m.claude).chmod(0o775)
+        assert setup_cli.check_settings(m).detail.startswith(f"folder {m.claude} is group-")
 
     def test_server_managed_settings_are_reported(self, m):
         self._install(m, self._settings(m))
@@ -514,42 +524,84 @@ class TestSource:
         return out.stdout.decode().strip()
 
     def test_picks_the_highest_release(self, m, origin):
-        repo, ref, commit = _FETCH(m, None, str(origin))
+        repo, ref, commit = _FETCH(_fresh(m), None, str(origin))
         assert ref == "0.10.0"
         assert _FILES_AT(repo, commit, ["f"]) == {"f": b"0.10.0"}
 
     def test_reads_the_commit_not_the_folder(self, m, origin):
-        repo, _, commit = _FETCH(m, "main", str(origin))
+        repo, _, commit = _FETCH(_fresh(m), "main", str(origin))
         (repo / "f").write_text("tampered")
         assert _FILES_AT(repo, commit, ["f"]) == {"f": b"nightly"}
 
     @pytest.mark.parametrize("ref", ["nope", "--upload-pack=x"])
     def test_unknown_ref(self, m, origin, ref):
         with pytest.raises(SetupError, match="not a release"):
-            _FETCH(m, ref, str(origin))
+            _FETCH(_fresh(m), ref, str(origin))
 
     def test_refuses_a_commit_that_is_not_on_main(self, m, origin):
         for ref in ("99.0.0-rc", self._head(origin, "unreviewed")):
             with pytest.raises(SetupError):
-                _FETCH(m, ref, str(origin))
+                _FETCH(_fresh(m), ref, str(origin))
 
-    def test_a_tampered_clone_changes_nothing(self, m, origin, tmp_path):
-        repo, _, good = _FETCH(m, None, str(origin))
-        evil = tmp_path / "evil"
-        subprocess.run(["git", "clone", "-q", str(origin), str(evil)], check=True)
-        for args in (
-            ["config", "remote.origin.url", str(evil)],
-            ["tag", "--no-sign", "99.0.0", self._head(origin, "0.9.1")],
-        ):
-            subprocess.run(["git", "-C", str(repo), *args], check=True)
-        assert _FETCH(m, None, str(origin))[1:] == ("0.10.0", good)
+    def test_git_settings_from_outside_run_nothing(self, m, origin, tmp_path, monkeypatch):
+        """A hook planted through the user's git config, a template or GIT_* variables."""
+        ran = tmp_path / "ran"
+        hook = _put(tmp_path / "hooks" / "post-checkout", f"#!/bin/sh\ntouch '{ran}'\n")
+        hook.chmod(0o755)
+        _put(tmp_path / "template" / "hooks" / "post-checkout", hook.read_bytes()).parent.joinpath(
+            "post-checkout"
+        ).chmod(0o755)
+        config = f'[core]\nhooksPath = "{hook.parent}"\nfsmonitor = "touch {ran}"\n'
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(_put(tmp_path / "gitconfig", config)))
+        monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+        repo, _, commit = _FETCH(_fresh(m), None, str(origin))
+        setup_cli._git(repo, "checkout", "--quiet", "--force", "--detach", commit)
+        setup_cli._git(repo, "status")
+        assert (repo / "f").read_text() == "0.10.0"
+        assert not ran.exists()
+
+    def test_the_build_script_gets_the_same_git_settings(self, m, monkeypatch, tmp_path):
+        seen = {}
+
+        def run(command, **kwargs):
+            if command[0] == "git":
+                return subprocess.CompletedProcess(command, 0, stdout=b"", stderr=b"")
+            seen.update(kwargs["env"])
+            return subprocess.CompletedProcess(command, 1)
+
+        monkeypatch.setenv("GIT_DIR", "/elsewhere")
+        monkeypatch.setattr(setup_cli.subprocess, "run", run)
+        monkeypatch.setattr(setup_cli.shutil, "which", lambda name: "/bin/uv")
+        with pytest.raises(SetupError, match="build failed"):
+            _BUILD(m, tmp_path, COMMIT)
+        assert seen["GIT_CONFIG_GLOBAL"] == "/dev/null" and "GIT_DIR" not in seen
+
+    def test_every_run_uses_a_new_clone(self, m, monkeypatch):
+        used = []
+
+        def fetch(repo, ref):
+            used.append(repo)
+            assert not any(repo.iterdir()) and repo.stat().st_mode & 0o777 == 0o700
+            return repo, "9.9.9", COMMIT
+
+        monkeypatch.setattr(setup_cli, "fetch_source", fetch)
+        planted = _put(m.work / "src" / ".git" / "hooks" / "post-checkout", "evil")
+        assert _run(m) == 0 and _run(m) == 0
+        assert len(set(used)) == 2 and planted.parent.parent.parent not in used
+        assert not any(repo.exists() for repo in used)
 
     def test_offline_fails_closed(self, m, origin, tmp_path):
-        _FETCH(m, None, str(origin))
+        _FETCH(_fresh(m), None, str(origin))
         with pytest.raises(SetupError):
-            _FETCH(m, None, str(tmp_path / "gone"))
+            _FETCH(_fresh(m), None, str(tmp_path / "gone"))
 
 
+def _fresh(m: Machine) -> Path:
+    m.work.mkdir(exist_ok=True)
+    return Path(tempfile.mkdtemp(dir=m.work))
+
+
+_BUILD = setup_cli.build
 _FETCH = setup_cli.fetch_source
 _FILES_AT = setup_cli.files_at
 

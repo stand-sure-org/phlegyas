@@ -32,6 +32,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -314,7 +315,7 @@ def check_settings(m: Machine) -> Finding:
     if not guards:
         return Finding(name, False, "not installed")
     for path, hook in guards:
-        problem = _unprotected(m, path.parent, path)
+        problem = _unprotected(m, m.claude, path.parent, path)
         if problem:
             return Finding(name, False, problem)
         if hook.get("onFailure") != "block":
@@ -349,6 +350,7 @@ def hooks_turned_off(m: Machine, project: Path) -> list[str]:
     user = m.home / ".claude"
     files = [
         user / "settings.json",
+        user / "settings.local.json",
         project / ".claude" / "settings.json",
         project / ".claude" / "settings.local.json",
         *sorted((user / "plugins" / "cache").glob("*/*/*/hooks/hooks.json")),
@@ -374,8 +376,24 @@ def hooks_turned_off(m: Machine, project: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _git_env() -> dict[str, str]:
+    """No git settings or hooks from outside: they are code, and would run during the build."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return {
+        **env,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": "/dev/null",
+        "GIT_CONFIG_KEY_1": "core.fsmonitor",
+        "GIT_CONFIG_VALUE_1": "false",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
 def _git(repo: Path, *args: str) -> bytes:
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=_git_env())
     if proc.returncode != 0:
         raise SetupError(f"git {args[0]} failed: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout
@@ -385,18 +403,13 @@ def _version(tag: str) -> tuple[int, ...] | None:
     return tuple(map(int, tag.split("."))) if re.fullmatch(r"\d+\.\d+\.\d+", tag) else None
 
 
-def fetch_source(m: Machine, ref: str | None, url: str = REPO_URL) -> tuple[Path, str, str]:
-    """A clone of our own, never the user's checkout. Returns (repo, ref, commit).
+def fetch_source(repo: Path, ref: str | None, url: str = REPO_URL) -> tuple[Path, str, str]:
+    """Fetch into `repo`, a new empty folder. Returns (repo, ref, commit).
 
-    Only a commit on upstream `main` is returned: root will run files from it. Everything is
-    fetched from the fixed `url` into private refs and pruned to match it, so neither a repointed
-    `origin` nor a tag made in the clone counts.
+    Only a commit on upstream `main` is returned: root will run files from it. Nothing is reused
+    from an earlier run, so nothing planted there (hooks, config, tags) counts.
     """
-    repo = m.work / "src"
-    m.work.mkdir(mode=0o700, exist_ok=True)
-    if not (repo / ".git").exists():
-        repo.mkdir(exist_ok=True)
-        _git(repo, "init", "--quiet")
+    _git(repo, "init", "--quiet")
     specs = ("+refs/heads/main:refs/phlegyas/main", "+refs/tags/*:refs/phlegyas/tags/*")
     _git(repo, "fetch", "--quiet", "--no-tags", "--prune", url, *specs)
     if ref is None:
@@ -433,7 +446,8 @@ def build(m: Machine, repo: Path, commit: str) -> Path:
     if shutil.which("uv") is None:
         raise SetupError("uv is needed to build the runtime: https://docs.astral.sh/uv/")
     _git(repo, "checkout", "--quiet", "--force", "--detach", commit)
-    if subprocess.run([str(repo / "scripts" / "release-runtime.sh"), commit]).returncode != 0:
+    script = str(repo / "scripts" / "release-runtime.sh")
+    if subprocess.run([script, commit], env=_git_env()).returncode != 0:
         raise SetupError("the runtime build failed; see the messages above")
     release = m.staged.resolve()
     if not release.name.endswith(f"-{commit[:8]}"):
@@ -561,7 +575,8 @@ def report(findings: list[Finding]) -> int:
 
 
 def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> int:
-    runtime, policy, settings = check_runtime(m), check_policy(m), check_settings(m)
+    policy = check_policy(m)
+    check_settings(m)  # stops here if a settings file is broken, before any work
     found = [] if ref else inspect(m)
     if found and all(f.ok for f in found):
         report(found)
@@ -571,7 +586,16 @@ def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> i
     if os.path.lexists(m.policy) and not policy.ok:
         raise SetupError(f"the installed policy isn't used: {policy.detail}. Fix or remove it.")
 
-    repo, ref, commit = fetch_source(m, ref or installed_commit(m))
+    m.work.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="src-", dir=m.work) as clone:
+        return _setup_from(m, Path(clone), ref, hooks_reviewed, project)
+
+
+def _setup_from(
+    m: Machine, clone: Path, ref: str | None, hooks_reviewed: bool, project: Path
+) -> int:
+    runtime, settings = check_runtime(m), check_settings(m)
+    repo, ref, commit = fetch_source(clone, ref or installed_commit(m))
     files = files_at(repo, commit, (*HELPERS, STANZA))
     helpers = check_helpers(m, {h: files[h] for h in HELPERS})
     drafts = write_drafts(
