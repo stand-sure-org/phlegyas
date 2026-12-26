@@ -50,6 +50,7 @@ def fakes(monkeypatch, m):
     monkeypatch.setattr(
         setup_cli, "check_guard_blocks", lambda m: Finding("guard blocks", True, "fake")
     )
+    monkeypatch.setattr(setup_cli, "claude_version", lambda: (2, 1, 400), raising=False)
     return built
 
 
@@ -196,6 +197,27 @@ class TestLastStep:
         assert "The guard is on" in out and not _commands(out)
         assert fakes == []
 
+    def test_always_warns_about_other_projects_hooks(self, m, capsys):
+        _install_all_but_settings(m)
+        _run(m)
+        assert "Other projects' hooks" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("version", [(2, 1, 294), None])
+    def test_not_with_a_claude_code_that_ignores_on_failure(self, m, monkeypatch, capsys, version):
+        _install_all_but_settings(m)
+        monkeypatch.setattr(setup_cli, "claude_version", lambda: version)
+        assert _run(m) == 1
+        captured = capsys.readouterr()
+        assert "2.1.295" in captured.err and not _commands(captured.out)
+
+    def test_the_hook_timeout_follows_the_policy(self, m):
+        _install_all_but_settings(m)
+        waits = {"human_timeout_seconds": 600, "responder_timeout_seconds": 30}
+        _put(m.policy, {**setup_cli.POLICY, **waits})
+        _run(m)
+        drafted = json.loads((m.work / "setup" / m.drop_in.name).read_text())
+        assert drafted["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] == 60 + 600 + 30 + 60
+
     def test_existing_managed_settings_are_left_alone(self, m, capsys):
         _install_all_but_settings(m)
         main = _put(m.claude / "managed-settings.json", {"env": {"A": "1"}, "model": "x"})
@@ -304,6 +326,20 @@ class TestSettings:
         captured = capsys.readouterr()
         assert "Moving an existing install" in captured.err and not _commands(captured.out)
 
+    def test_a_timeout_shorter_than_the_waits_is_a_problem(self, m):
+        _install_policy(m)
+        data = self._settings(m)
+        data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 180
+        self._install(m, data)
+        assert "must be longer than" in setup_cli.check_settings(m).detail
+
+    def test_server_managed_settings_are_reported(self, m):
+        self._install(m, self._settings(m))
+        cache = _put(m.home / ".claude" / "remote-settings.json", {})
+        assert setup_cli.check_settings(m).ok
+        _put(cache, {"env": {"A": "1"}})
+        assert "from a server" in setup_cli.check_settings(m).detail
+
     def test_a_device_management_profile_is_reported(self, m):
         self._install(m, self._settings(m))
         _put(m.managed_prefs / "me" / "com.anthropic.claudecode.plist", b"x")
@@ -379,7 +415,16 @@ class TestSource:
             git("add", "f")
             git("commit", "-q", "--no-gpg-sign", "-m", tag)
             git("tag", "--no-sign", tag)
+        git("switch", "-q", "-c", "unreviewed")
+        (repo / "f").write_text("unreviewed")
+        git("commit", "-q", "--no-gpg-sign", "-a", "-m", "x")
+        git("tag", "--no-sign", "99.0.0-rc")
+        git("switch", "-q", "main")
         return repo
+
+    def _head(self, repo, ref):
+        out = subprocess.run(["git", "-C", str(repo), "rev-parse", ref], capture_output=True)
+        return out.stdout.decode().strip()
 
     def test_picks_the_highest_release(self, m, origin):
         repo, ref, commit = _FETCH(m, None, str(origin))
@@ -396,6 +441,44 @@ class TestSource:
         with pytest.raises(SetupError, match="not a release"):
             _FETCH(m, ref, str(origin))
 
+    def test_refuses_a_commit_that_is_not_on_main(self, m, origin):
+        for ref in ("99.0.0-rc", self._head(origin, "unreviewed")):
+            with pytest.raises(SetupError):
+                _FETCH(m, ref, str(origin))
+
+    def test_a_tampered_clone_changes_nothing(self, m, origin, tmp_path):
+        repo, _, good = _FETCH(m, None, str(origin))
+        evil = tmp_path / "evil"
+        subprocess.run(["git", "clone", "-q", str(origin), str(evil)], check=True)
+        for args in (
+            ["config", "remote.origin.url", str(evil)],
+            ["tag", "--no-sign", "99.0.0", self._head(origin, "0.9.1")],
+        ):
+            subprocess.run(["git", "-C", str(repo), *args], check=True)
+        assert _FETCH(m, None, str(origin))[1:] == ("0.10.0", good)
+
+    def test_offline_fails_closed(self, m, origin, tmp_path):
+        _FETCH(m, None, str(origin))
+        with pytest.raises(SetupError):
+            _FETCH(m, None, str(tmp_path / "gone"))
+
 
 _FETCH = setup_cli.fetch_source
 _FILES_AT = setup_cli.files_at
+
+
+@pytest.mark.parametrize(
+    ("output", "version"),
+    [
+        ("2.1.358 (Claude Code)", (2, 1, 358)),
+        ("\x1b[?1004l2.1.9 (Claude Code)\n", (2, 1, 9)),
+        ("", None),
+    ],
+)
+def test_claude_version(monkeypatch, output, version):
+    done = subprocess.CompletedProcess([], 0, stdout=output)
+    monkeypatch.setattr(setup_cli.subprocess, "run", lambda *a, **k: done)
+    assert _VERSION() == version
+
+
+_VERSION = getattr(setup_cli, "claude_version", None)

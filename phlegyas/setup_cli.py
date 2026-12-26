@@ -46,6 +46,7 @@ STANZA = "deploy/managed-settings.example.json"
 DROP_IN = "50-phlegyas.json"
 MARKER = ".phlegyas-release-ok"
 MDM_DOMAIN = "com.anthropic.claudecode.plist"
+MIN_CLAUDE = (2, 1, 295)  # the first version that honours a hook's "onFailure": "block"
 
 # policy.py's defaults, written out so the person installing them can see and change them.
 POLICY = {
@@ -200,6 +201,34 @@ def check_guard_blocks(m: Machine) -> Finding:
     return Finding(name, True, "dangerous sample blocked, safe one passed")
 
 
+def claude_version() -> tuple[int, ...] | None:
+    try:
+        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"(\d+)\.(\d+)\.(\d+) \(Claude Code\)", out.stdout)
+    return tuple(map(int, found.groups())) if found else None
+
+
+def check_claude() -> Finding:
+    version = claude_version()
+    shown = ".".join(map(str, version)) if version else "can't tell the version"
+    if version is None or version < MIN_CLAUDE:
+        need = ".".join(map(str, MIN_CLAUDE))
+        return Finding("Claude Code", False, f"{shown}; the hook needs {need} or later")
+    return Finding("Claude Code", True, shown)
+
+
+def longest_wait(m: Machine) -> int:
+    """How long the guard may wait for an answer. A hook that times out doesn't block."""
+    policy = load_policy(m.policy, required_uid=m.owner_uid)
+    return (
+        policy.supervisor_timeout_seconds
+        + policy.responder_timeout_seconds
+        + policy.human_timeout_seconds
+    )
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -252,6 +281,14 @@ def check_settings(m: Machine) -> Finding:
                 False,
                 f"{plist} makes Claude Code ignore managed settings files; add the hook there",
             )
+    remote = m.home / ".claude" / "remote-settings.json"
+    if remote.exists() and _read_json(remote):
+        return Finding(
+            name,
+            False,
+            f"managed settings from a server ({remote}) make Claude Code ignore the files here; "
+            "ask whoever runs them to add the hook",
+        )
     guards = []
     for path in managed_files(m):
         for event, entry, hook in _hooks(_read_json(path)):
@@ -272,6 +309,14 @@ def check_settings(m: Machine) -> Finding:
             return Finding(name, False, problem)
         if hook.get("onFailure") != "block":
             return Finding(name, False, f'{path}: the guard hook needs "onFailure": "block"')
+        timeout = hook.get("timeout", 0)
+        if not isinstance(timeout, int) or timeout <= longest_wait(m):
+            return Finding(
+                name,
+                False,
+                f"{path}: the hook's timeout ({timeout} s) must be longer than the policy's waits "
+                f"({longest_wait(m)} s), or a call goes ahead unanswered",
+            )
     if not only_managed_hooks(m):
         return Finding(name, False, "allowManagedHooksOnly is off, so other hooks can alter calls")
     return Finding(name, True, str(guards[0][0]))
@@ -279,7 +324,7 @@ def check_settings(m: Machine) -> Finding:
 
 def inspect(m: Machine) -> list[Finding]:
     found = [check_runtime(m), check_helpers(m), check_policy(m)]
-    found.append(check_guard_blocks(m))
+    found += [check_guard_blocks(m), check_claude()]
     try:
         found.append(check_settings(m))
     except SetupError as exc:
@@ -331,26 +376,41 @@ def _version(tag: str) -> tuple[int, ...] | None:
 
 
 def fetch_source(m: Machine, ref: str | None, url: str = REPO_URL) -> tuple[Path, str, str]:
-    """A clone of our own, never the user's checkout. Returns (repo, ref, commit)."""
+    """A clone of our own, never the user's checkout. Returns (repo, ref, commit).
+
+    Only a commit on upstream `main` is returned: root will run files from it. Everything is
+    fetched from the fixed `url` into private refs and pruned to match it, so neither a repointed
+    `origin` nor a tag made in the clone counts.
+    """
     repo = m.work / "src"
     m.work.mkdir(mode=0o700, exist_ok=True)
     if not (repo / ".git").exists():
-        proc = subprocess.run(["git", "clone", "--quiet", url, str(repo)])
-        if proc.returncode != 0:
-            raise SetupError(f"couldn't clone {url}")
-    _git(repo, "fetch", "--quiet", "--tags", "--force", "origin")
+        repo.mkdir(exist_ok=True)
+        _git(repo, "init", "--quiet")
+    specs = ("+refs/heads/main:refs/phlegyas/main", "+refs/tags/*:refs/phlegyas/tags/*")
+    _git(repo, "fetch", "--quiet", "--no-tags", "--prune", url, *specs)
     if ref is None:
-        tags = [t for t in _git(repo, "tag", "--list").decode().split() if _version(t)]
-        if not tags:
-            raise SetupError("no release tags found; pass --ref")
-        ref = max(tags, key=lambda t: _version(t) or ())
-    for name in (f"refs/tags/{ref}", f"refs/remotes/origin/{ref}", ref):
-        try:
-            args = ("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
-            return repo, ref, _git(repo, *args).decode().strip()
-        except SetupError:
-            continue
-    raise SetupError(f"{ref} is not a release, branch or commit of phlegyas")
+        tags = _git(repo, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/phlegyas/tags/")
+        releases = [t for t in tags.decode().split() if _version(t)]
+        if not releases:
+            raise SetupError("no releases found; pass --ref")
+        ref = max(releases, key=lambda t: _version(t) or ())
+    if ref == "main":
+        name = "refs/phlegyas/main"
+    elif re.fullmatch(r"[0-9a-f]{7,40}", ref):
+        name = ref
+    else:
+        name = f"refs/phlegyas/tags/{ref}"
+    try:
+        commit = _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
+    except SetupError:
+        raise SetupError(f"{ref} is not a release, main, or a commit on main") from None
+    sha = commit.decode().strip()
+    try:
+        _git(repo, "merge-base", "--is-ancestor", sha, "refs/phlegyas/main")
+    except SetupError:
+        raise SetupError(f"{ref} ({sha[:8]}) is not on main at {url}; refusing it") from None
+    return repo, ref, sha
 
 
 def files_at(repo: Path, commit: str, paths: Iterable[str]) -> dict[str, bytes]:
@@ -374,6 +434,14 @@ def write_drafts(m: Machine, files: dict[str, bytes]) -> Path:
     for name, data in files.items():
         (folder / Path(name).name).write_bytes(data)
     return folder
+
+
+def _stanza(m: Machine, shipped: bytes) -> bytes:
+    """The shipped settings, with the hook's timeout long enough for the installed policy."""
+    data = json.loads(shipped)
+    for _, _, hook in _hooks(data):
+        hook["timeout"] = longest_wait(m) + 60
+    return (json.dumps(data, indent=2) + "\n").encode()
 
 
 def policy_draft(m: Machine, drafts: Path) -> Path:
@@ -464,7 +532,7 @@ def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> i
         m,
         {
             **{h: files[h] for h in HELPERS},
-            DROP_IN: files[STANZA],
+            DROP_IN: _stanza(m, files[STANZA]),
         },
     )
 
@@ -499,6 +567,10 @@ def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> i
     if settings.detail != "not installed":
         raise SetupError(f"Claude Code settings need a look: {settings.detail}")
 
+    claude = check_claude()
+    if not claude.ok:
+        raise SetupError(f"Claude Code: {claude.detail}")
+
     lost = hooks_turned_off(m, project)
     if lost and not hooks_reviewed:
         print(
@@ -507,16 +579,19 @@ def setup(m: Machine, ref: str | None, hooks_reviewed: bool, project: Path) -> i
         for line in lost:
             print(f"  {line}")
         print(
-            "\nOther projects' hooks stop too. To keep one, move it into managed settings first; see"
+            "\nTo keep one, move it into managed settings first; see"
             "\n'What allowManagedHooksOnly turns off' in deploy/README.md."
             "\nWhen you're happy with that, run: phlegyas-setup --hooks-reviewed"
         )
         return 0
     print("The guard works. Last step: turn it on.")
+    if not only_managed_hooks(m):
+        print("Only managed hooks run after this. Other projects' hooks stop too.")
     _print_commands(settings_commands(m, drafts))
     print(
-        "\nThen restart your Claude Code sessions, look for the PreToolUse hook in /hooks, and run"
-        f"\nphlegyas-setup --check. To turn it off again: {_sudo('rm', m.drop_in)}"
+        "\nThen restart your Claude Code sessions and run phlegyas-setup --check. To be sure"
+        "\nClaude Code uses the hook, look for it under PreToolUse in /hooks."
+        f"\nTo turn it off again: {_sudo('rm', m.drop_in)}"
     )
     return 0
 
@@ -529,7 +604,7 @@ def main(argv: list[str] | None = None, machine: Machine | None = None) -> int:
     )
     parser.add_argument("--check", action="store_true", help="inspect only; exit 1 on a problem")
     parser.add_argument(
-        "--ref", help="release, branch or commit to install (default: latest release)"
+        "--ref", help="release, main, or a commit on main (default: latest release)"
     )
     parser.add_argument(
         "--hooks-reviewed",
