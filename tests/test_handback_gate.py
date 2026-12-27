@@ -448,3 +448,10 @@ def test_the_cli_answer_and_cost_are_read(tmp_path, cost, kept):
     fake.write_text(f"#!/bin/sh\ncat >/dev/null\ncat <<'E'\n{said}\nE\n")
     fake.chmod(0o755)
     assert gate.ask_claude("x", str(fake), "m", {}) == (FOUND, kept)
+
+
+def test_the_cost_survives_a_reply_with_no_answer(tmp_path):
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\ncat >/dev/null\necho '{\"total_cost_usd\": 0.03}'\n")
+    fake.chmod(0o755)
+    assert gate.ask_claude("x", str(fake), "m", {}) == (None, 0.03)

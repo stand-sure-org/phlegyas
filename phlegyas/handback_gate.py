@@ -244,7 +244,7 @@ def ask_claude(
     )
     said = json.loads(done.stdout)
     cost = said.get("total_cost_usd")
-    return said["structured_output"], cost if isinstance(cost, int | float) else None
+    return said.get("structured_output"), cost if isinstance(cost, int | float) else None
 
 
 def parse_answer(answer: Any) -> dict[str, Any]:
