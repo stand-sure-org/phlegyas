@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Trusted scripts and pinned binaries match more strictly.** Words are split the way a shell splits them, and a command with `${…}`, `$[…]` or `$'…'` never matches: it goes to Tier 3. Plain `$NAME` still works.
+- **Trusted scripts and pinned binaries match more strictly.** Words are split the way a shell splits them, and a command with `${…}`, `$[…]` or `$'…'` never matches: it goes to Tier 3. Plain `$NAME` still works, except for a pinned binary with refused flags, where arguments may not hold `*?[]{}$`.
 - **Tier 1 always answers quickly.** A command whose variables or loops expand very far is denied with a reason that says so, and long runs of git options no longer take exponential time.
 - **Credential masking covers more forms:** `AWS_SECRET_ACCESS_KEY=…`, `api_key: …`, JSON, quoted values with spaces, `--password …`, and any field whose name is a credential's.
-- **The guard's logs must be regular files.** Anything else is skipped instead of waited for.
+- **The guard's logs must be regular files.** Anything else, a symlink included, is skipped instead of waited for.
 
 ### Added
 

@@ -413,3 +413,11 @@ class TestReadsWordsAsAShellDoes:
     def test_a_hash_or_a_variable_in_an_argument_is_fine(self, script):
         for rest in ("fix #12", "a#b", '"$HOME/x"'):
             assert tier2_5_trust.invoked_script(f"{script} {rest}") == str(script)
+
+
+@pytest.mark.parametrize("arg", ["{--on-merge,x}", "--on-mer[g]e", "$X", "--on-merg?", "*"])
+def test_an_argument_that_may_expand_to_a_refused_flag(arg):
+    watch = {"words": ["pr", "watch"], "deny_flags": ["--on-merge"]}
+    args = ["pr", "watch", "1", arg]
+    assert not tier2_5_trust._allowed_subcommand([watch], args)
+    assert tier2_5_trust._allowed_subcommand([{"words": ["pr", "watch"]}], args)

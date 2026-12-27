@@ -1,11 +1,13 @@
-"""Tier 1 answers quickly, whatever a short command expands to."""
+"""Tier 1 and the log's masking finish quickly, whatever the command."""
 
 from __future__ import annotations
 
 import multiprocessing
+import time
 
 import pytest
 
+from phlegyas.sanitize import sanitize_value
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 
 
@@ -73,3 +75,13 @@ def test_expanding_too_far_is_denied(command):
 )
 def test_ordinary_loops_pass(command):
     assert judge(command) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["-", "a-", "--a-", "secret_", "api_key ", 'token="', "token='", 'token=\\"', "--token "],
+)
+def test_masking_long_input(unit):
+    started = time.monotonic()
+    sanitize_value(unit * (30_000 // len(unit)))
+    assert time.monotonic() - started < 2

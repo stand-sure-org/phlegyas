@@ -324,7 +324,7 @@ A `binaries` section pins a program by SHA-256 for a list of subcommands only; e
 flags (`pr watch --on-merge` runs an executable). A call matches only when it runs the pinned
 file by its full path (absolute or `~/`; a bare name is resolved by the agent's shell, so its hash
 proves nothing), the words right after it are a listed subcommand (no flags before it), no
-refused flag is given, and the hash matches. Binaries may be up to 64 MiB. An entry must list at
+refused flag is given (nor, if any is listed, an argument with `*?[]{}$`), and the hash matches. Binaries may be up to 64 MiB. An entry must list at
 least one subcommand; there is no "all subcommands". Runtimes before 0.10 skip the section, so a
 rollback approves nothing.
 
@@ -487,16 +487,16 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4193 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4215 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
-- `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to (10 tests)
-- `tests/test_sanitize.py` - Credential masking (20 tests)
+- `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to; so does masking (19 tests)
+- `tests/test_sanitize.py` - Credential masking (28 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)
-- `tests/test_tier2_5_trust.py` - Script trust store (92 tests)
+- `tests/test_tier2_5_trust.py` - Script trust store (97 tests)
 - `tests/test_tier2_5_integration.py` - Tier 2.5 pipeline integration (7 tests)
 - `tests/test_tier3_ai.py` - AI evaluation logic (34 tests)
 - `tests/test_c3_prompt_injection.py` - Prompt injection hardening (56 tests)

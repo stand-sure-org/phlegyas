@@ -46,3 +46,20 @@ def test_a_value_under_a_sensitive_name_is_masked():
 @pytest.mark.parametrize("text", ["max_tokens=500", "ls secrets/", "git log --token-count"])
 def test_ordinary_text_is_untouched(text):
     assert sanitize_value(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'echo "token=\'"; python3 other.py',
+        'echo "token=\'"; python3 other.py; echo "\'"',
+        'echo token=\\"; python3 other.py',
+        'echo token=\\"; python3 other.py \\"',
+        'echo \'token="\' && python3 other.py "x"',
+        "echo \"token='\"\npython3 other.py '",
+        'echo --password "x$(python3 other.py)"',
+        "echo \"secret='\" > other.py '",
+    ],
+)
+def test_another_command_is_never_hidden(text):
+    assert "other.py" in sanitize_value(text)

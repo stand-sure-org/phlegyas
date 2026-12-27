@@ -13,8 +13,14 @@ _NAME = (
     r"(?:password|passwd|(?:aws_)?secret(?:_access)?(?:[_-]?key)?|(?:private|access)[_-]?key"
     r"|api[_-]?key|token)"
 )
-# A quoted value may hold spaces; `\\"` is a quote inside JSON inside a string.
-_VALUE = r"""(?:\\"(?:(?!\\").)*(?:\\")?|"(?:[^"\\]|\\.)*"?|'[^']*'?|\S+)"""
+# A quoted value may hold spaces, but only up to its closing quote and never across
+# anything that could start another command: a reader of the log must still see that
+# command. Otherwise one word is masked. `\\"` is a quote inside JSON inside a string.
+_IN_QUOTES = r"""[^"'\\;&|<>`\n$]|\$(?!\()"""
+_VALUE = (
+    rf"""(?:\\"(?:{_IN_QUOTES}|')*\\"|"(?:{_IN_QUOTES}|'|\\[^;&|<>`\n$])*\""""
+    rf"""|'(?:{_IN_QUOTES}|"|\\)*'|\S+)"""
+)
 _SENSITIVE_KEY = re.compile(rf"(?:.*[_-])?{_NAME}", re.IGNORECASE)
 
 _SENSITIVE_PATTERNS = [
@@ -24,7 +30,7 @@ _SENSITIVE_PATTERNS = [
     re.compile(
         rf"((?:api[_-]?key|aws_secret\w*|aws_session_token)\s+)(?![=:\s]){_VALUE}", re.IGNORECASE
     ),
-    re.compile(rf"(--(?:[\w-]*-)?{_NAME}\s+)(?!-){_VALUE}", re.IGNORECASE),
+    re.compile(rf"((?<![\w-])--(?:[\w-]*-)?{_NAME}\s+)(?!-){_VALUE}", re.IGNORECASE),
     re.compile(r"(Bearer\s+)(\S+)", re.IGNORECASE),
     re.compile(r"(sk-ant-\S{4})\S+", re.IGNORECASE),
     re.compile(r"(xoxb-\S{4})\S+", re.IGNORECASE),

@@ -80,6 +80,8 @@ _REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`", "$'", "${", "$[")
 _OPERATOR_CHARS = set("();<>|&")
 # Characters that make the shell expand the script word into something else.
 _EXPANDING = set("*?[]{}$\\~")
+# In an argument, the shell can turn these into a flag the matcher doesn't see.
+_MAY_BECOME_A_FLAG = set("*?[]{}$")
 _SHELLS = ("/bin/bash", "/bin/sh")
 _HASH_PREFIX = "sha256:"
 
@@ -163,6 +165,8 @@ def _valid_binary(path: object, entry: object) -> bool:
 def _allowed_subcommand(subcommands: list[dict], args: list[str]) -> bool:
     """The words right after the binary are a listed subcommand, with no refused flag.
 
+    With refused flags, an argument the shell may still expand doesn't match either.
+
     No flags may come before the subcommand: a flag's value could pose as one
     (``tool --config audit hooks install-global``).
     """
@@ -171,6 +175,8 @@ def _allowed_subcommand(subcommands: list[dict], args: list[str]) -> bool:
         if args[: len(words)] != words:
             continue
         deny = sub.get("deny_flags", [])
+        if deny and any(_MAY_BECOME_A_FLAG & set(a) for a in args):
+            return False
         if any(a == f or a.startswith(f + "=") for a in args for f in deny):
             return False
         return True
