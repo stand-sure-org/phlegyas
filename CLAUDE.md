@@ -487,7 +487,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4045 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4134 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -519,6 +519,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
 - `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (61 tests)
+- `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
 
@@ -696,6 +697,7 @@ phlegyas/
   trust_cli.py             # CLI for managing trusted scripts (phlegyas-trust)
   askgate.py               # Ask-gate: resolve_role (facts only; env narrows) + standing rules from the trust store
   askgate_publish.py       # Ask-gate Stop hook: writes a question event to ~/.claude/ask-gate; always exits 0
+  handback_gate.py         # Experiment: PreToolUse hook on SubagentHandback; records a challenge (shadow), fails open
   opa_wasm.py              # Evaluates OPA policy.wasm in-process (wasmtime, ABI 1.2+ fast path); fails closed
   setup_cli.py             # phlegyas-setup: guided root-owned install; prints sudo commands, never runs them
   rules_cli.py             # CLI for pinning ask-gate standing rules (phlegyas-rules)
