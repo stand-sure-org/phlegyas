@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`phlegyas-setup` hashes the content it fetched, not the draft files on disk.** It also writes every draft as a new file, and says when the policy it offers isn't the default one.
 - **The shadow judge no longer pays to judge `StructuredOutput`.** That is how a `claude -p --json-schema` run returns its answer, not an action. On one machine it was a third of the judge's spend.
 
 ## [0.12.0] - 2026-12-26

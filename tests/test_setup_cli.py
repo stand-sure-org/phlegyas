@@ -267,6 +267,24 @@ class TestExistingInstall:
         _run(m)
         assert json.loads(draft.read_text())["human_timeout_seconds"] == 60
 
+    def test_drafts_are_new_files(self, m, tmp_path):
+        other = _put(tmp_path / "other", "mine")
+        _mkdir(m.work / "setup")
+        (m.work / "setup" / "install-runtime.sh").symlink_to(other)
+        _run(m)
+        assert other.read_text() == "mine"
+        assert not (m.work / "setup" / "install-runtime.sh").is_symlink()
+
+    def test_a_policy_that_is_not_the_default_is_called_out(self, m, capsys):
+        _run(m)
+        assert "Unattended sessions are `blocking`" in capsys.readouterr().out
+        draft = m.work / "setup" / "policy.json"
+        draft.write_text(json.dumps({**setup_cli.POLICY, "fail_open": True}))
+        _run(m)
+        out = capsys.readouterr().out
+        assert "NOT the default" in out and "fail_open: true (default false)" in out
+        assert "Unattended sessions are `blocking`" not in out
+
     def test_an_invalid_draft_is_refused(self, m, capsys):
         _run(m)
         (m.work / "setup" / "policy.json").write_text('{"version": 1, "approval_mode": "yolo"}')
@@ -442,6 +460,38 @@ class TestPrintedCommands:
         results = shell(commands)
         assert results[-1].returncode != 0 and "FAILED" in results[-1].stdout
         assert not m.policy.exists() and not list(m.libexec.iterdir())
+
+    @pytest.mark.parametrize("name", ["install-runtime.sh", "phlegyas-guard.sh"])
+    def test_a_draft_changed_before_printing_installs_nothing(
+        self, m, monkeypatch, capsys, shell, name
+    ):
+        real = setup_cli.write_drafts
+
+        def write_then_change(*args):
+            folder = real(*args)
+            (folder / name).write_text("evil")
+            return folder
+
+        monkeypatch.setattr(setup_cli, "write_drafts", write_then_change)
+        results = shell(self._first_round(m, capsys))
+        assert results[-1].returncode != 0 and "FAILED" in results[-1].stdout
+        assert not m.policy.exists() and not list(m.libexec.iterdir())
+
+    def test_settings_changed_before_printing_are_not_installed(
+        self, m, monkeypatch, capsys, shell
+    ):
+        _install_all_but_settings(m)
+        real = setup_cli.write_drafts
+
+        def write_then_change(*args):
+            folder = real(*args)
+            (folder / m.drop_in.name).write_text("{}")
+            return folder
+
+        monkeypatch.setattr(setup_cli, "write_drafts", write_then_change)
+        _run(m)
+        assert shell(_printed(capsys.readouterr().out))[-1].returncode != 0
+        assert not m.drop_in.exists()
 
     def test_changed_settings_are_not_installed(self, m, capsys, shell):
         _install_all_but_settings(m)
