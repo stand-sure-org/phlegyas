@@ -461,7 +461,10 @@ def write_drafts(m: Machine, files: dict[str, bytes]) -> Path:
     if stat.S_IMODE(folder.stat().st_mode) != 0o700:
         folder.chmod(0o700)
     for name, data in files.items():
-        (folder / Path(name).name).write_bytes(data)
+        draft = folder / Path(name).name
+        draft.unlink(missing_ok=True)  # always a new file, whatever was there
+        with open(draft, "xb") as f:
+            f.write(data)
     return folder
 
 
@@ -473,16 +476,39 @@ def _stanza(m: Machine, shipped: bytes) -> bytes:
     return (json.dumps(data, indent=2) + "\n").encode()
 
 
-def policy_draft(m: Machine, drafts: Path) -> Path:
-    """The draft policy. One the person has edited is kept, and must still be valid."""
+def policy_draft(drafts: Path) -> tuple[Path, bytes]:
+    """The draft policy and its content. One the person has edited is kept, and must be valid."""
     draft = drafts / "policy.json"
     if not draft.exists():
         draft.write_text(json.dumps(POLICY, indent=2) + "\n", encoding="utf-8")
         draft.chmod(0o644)
+    data = draft.read_bytes()
     loaded = load_policy(draft, required_uid=os.getuid())
     if not loaded.protected:
         raise SetupError(f"the draft policy isn't valid: {'; '.join(loaded.notes)}")
-    return draft
+    return draft, data
+
+
+def _describe_policy(draft: Path, data: bytes) -> None:
+    """Show the policy, and how it differs from the default: a draft may not be the person's."""
+    print(f"The policy to install, {draft}:\n")
+    print(data.decode("utf-8"))
+    policy = json.loads(data)
+    changed = [
+        f"  {key}: {json.dumps(policy.get(key))} (default {json.dumps(POLICY.get(key))})"
+        for key in sorted({*policy, *POLICY})
+        if policy.get(key) != POLICY.get(key)
+    ]
+    if changed:
+        print("This is NOT the default policy. If you didn't edit it, delete it and run")
+        print("phlegyas-setup again. The differences:\n")
+        print("\n".join(changed) + "\n")
+        return
+    print(
+        "Unattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
+        "\nfor someone to approve it, then is denied. If you want otherwise, edit the file and run"
+        "\nphlegyas-setup again before the steps below.\n"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -515,21 +541,21 @@ def _verify(sums: dict[Path, str]) -> str:
     return f"{printed} | /usr/bin/shasum -a 256 -c -"
 
 
-def file_commands(m: Machine, files: list[tuple[Path, str, object]]) -> list[str]:
-    """Install (draft, mode, destination) files: copy as root, check the copies, then place them.
+def file_commands(m: Machine, files: list[tuple[Path, bytes, str, object]]) -> list[str]:
+    """Install (draft, content, mode, destination) files: copy as root, check, then place them.
 
-    The hashes are in the printed command and the copies belong to root, so changing a draft after
-    this point makes the check fail and nothing is installed.
+    The hashes are of the content held in memory, never of a draft read back from disk. They are in
+    the printed command and the copies belong to root, so a changed draft makes the check fail and
+    nothing is installed.
     """
     sums = {
-        m.incoming / draft.name: hashlib.sha256(draft.read_bytes()).hexdigest()
-        for draft, _, _ in files
+        m.incoming / draft.name: hashlib.sha256(data).hexdigest() for draft, data, _, _ in files
     }
-    placed = [_install(mode, m.incoming / draft.name, dest) for draft, mode, dest in files]
+    placed = [_install(mode, m.incoming / draft.name, dest) for draft, _, mode, dest in files]
     return [
         _folder(m.base),
         _folder(m.incoming),
-        _install("644", *(draft for draft, _, _ in files), f"{m.incoming}/"),
+        _install("644", *(draft for draft, _, _, _ in files), f"{m.incoming}/"),
         " && ".join([_verify(sums), *placed]),
     ]
 
@@ -544,12 +570,12 @@ def runtime_command(m: Machine, release: Path) -> str:
     return f"{_sudo(m.libexec / 'install-runtime.sh', release)} && {_verify(sums)}"
 
 
-def settings_commands(m: Machine, drafts: Path) -> list[str]:
+def settings_commands(m: Machine, drafts: Path, stanza: bytes) -> list[str]:
     return [
         *_backup(m.drop_in),
         _folder(m.claude),
         _folder(m.drop_in.parent),
-        *file_commands(m, [(drafts / DROP_IN, "644", m.drop_in)]),
+        *file_commands(m, [(drafts / DROP_IN, stanza, "644", m.drop_in)]),
     ]
 
 
@@ -598,30 +624,19 @@ def _setup_from(
     repo, ref, commit = fetch_source(clone, ref or installed_commit(m))
     files = files_at(repo, commit, (*HELPERS, STANZA))
     helpers = check_helpers(m, {h: files[h] for h in HELPERS})
-    drafts = write_drafts(
-        m,
-        {
-            **{h: files[h] for h in HELPERS},
-            DROP_IN: _stanza(m, files[STANZA]),
-        },
-    )
+    stanza = _stanza(m, files[STANZA])
+    drafts = write_drafts(m, {**{h: files[h] for h in HELPERS}, DROP_IN: stanza})
 
     commands: list[str] = []
-    to_install: list[tuple[Path, str, object]] = []
+    to_install: list[tuple[Path, bytes, str, object]] = []
     if not helpers.ok:
         commands += [_folder(m.base), _folder(m.libexec)]
-        names = [Path(h).name for h in HELPERS]
-        to_install += [(drafts / name, "755", m.libexec / name) for name in names]
+        names = {Path(h).name: files[h] for h in HELPERS}
+        to_install += [(drafts / n, data, "755", m.libexec / n) for n, data in names.items()]
     if not os.path.lexists(m.policy):
-        draft = policy_draft(m, drafts)
-        to_install.append((draft, "644", m.policy))
-        print(f"The policy to install, {draft}:\n")
-        print(draft.read_text(encoding="utf-8"))
-        print(
-            "Unattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
-            "\nfor someone to approve it, then is denied. If you want otherwise, edit the file and run"
-            "\nphlegyas-setup again before the steps below.\n"
-        )
+        draft, data = policy_draft(drafts)
+        to_install.append((draft, data, "644", m.policy))
+        _describe_policy(draft, data)
     if to_install:
         commands += file_commands(m, to_install)
     if not runtime.ok or installed_commit(m) != commit:
@@ -662,7 +677,7 @@ def _setup_from(
     print("The guard works. Last step: turn it on.")
     if not only_managed_hooks(m):
         print("Only managed hooks run after this. Other projects' hooks stop too.")
-    _print_commands(settings_commands(m, drafts))
+    _print_commands(settings_commands(m, drafts, stanza))
     print(
         "\nThen restart your Claude Code sessions and run phlegyas-setup --check. To be sure"
         "\nClaude Code uses the hook, look for it under PreToolUse in /hooks."
