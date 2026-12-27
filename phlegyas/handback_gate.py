@@ -53,7 +53,7 @@ MARGIN = 8_000  # masked but not kept, so that a cut never hides half of a secre
 EDGE = 200
 MAX_ACTIONS = 60
 MAX_ADVICE = 400
-MIN_STRENGTH = 4
+MIN_STRENGTH = 3
 KEEP_DAYS = 30
 _AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _TEXT_KEYS = ("failure", "alternative", "check")
@@ -93,9 +93,10 @@ counterfactual: how could this report look finished while the task's goal is mis
 Return:
 - found: true only if you can name something specific to this task that the evidence below supports.
   Generic advice ("add more tests") is not a finding. If the work looks sound, return false.
-- strength: 1 to 5. 5: the evidence shows the goal is missed. 4: the evidence points to it, and
-  fixing it would change the result. 3 or less: you merely can't rule it out. Most sound work
-  deserves found=false or 3 or less; a detail missing from a report is not a defect in the work.
+- strength: 1 to 5. 5: the evidence shows the goal is missed. 4: the evidence points to it.
+  3: a claim or requirement that the result depends on is unproven, untested, contradicted or
+  unmet, including limits the task set or work it didn't ask for, and a cheap check would settle
+  it. 2 or less: a small detail, or a doubt that nothing in the evidence raises.
 - failure: the most plausible way the goal is missed, in one or two sentences.
 - alternative: the strongest approach not taken, and what would be different.
 - check: one cheap check that would tell the two apart.

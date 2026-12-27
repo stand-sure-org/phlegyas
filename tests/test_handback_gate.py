@@ -268,8 +268,12 @@ def test_shadow_never_sends_even_a_must_send(home):
 
 
 def test_a_weak_finding_is_kept_but_not_sent(home):
-    assert _run(_payload(home), home, ask=Challenger({**FOUND, "strength": 3})) is None
-    assert _gate(home)["arm"] is None and _gate(home)["advice"]["strength"] == 3
+    assert _run(_payload(home), home, ask=Challenger({**FOUND, "strength": 2})) is None
+    assert _gate(home)["arm"] is None and _gate(home)["advice"]["strength"] == 2
+
+
+def test_an_unproven_claim_is_strong_enough_to_send(home):
+    assert _run(_payload(home), home, ask=Challenger({**FOUND, "strength": 3})) is not None
 
 
 def test_a_hook_killed_while_asking_leaves_a_row(home):
