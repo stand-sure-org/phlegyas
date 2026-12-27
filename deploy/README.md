@@ -358,6 +358,18 @@ Records the question a session ends its turn with, for the ask-gate judge (`.spe
 - It stops writing at 2,000 files. Until the daemon exists, delete old ones yourself.
 - Unattended sessions are recorded too, with `unattended: true`.
 
+### Optional: hand-back gate (managed settings, experiment)
+
+Before a general-purpose subagent's report is delivered, a second model compares it with the task and writes one challenge. Use `shadow` mode, which records the challenge and never sends it. Don't use `live` mode: what a subagent does after a refused hand-back is untested, and a refused report could be lost.
+
+- **Hook:** `PreToolUse`, matcher `SubagentHandback`, timeout 180, no `onFailure: "block"`. Run `python -I -m phlegyas.handback_gate --mode shadow --claude <absolute path of the CLI>` through a wrapper that discards output and always exits 0. Early errors are then silent, so check that `gate` rows appear.
+- **Cost:** one `claude-fable-5-2` call per subagent (`--model` changes it). Eight test runs cost $0.10 to $0.30 each, about $0.20 on average. Each `gate` row has the CLI's reported `cost_usd`. It is empty when the call fails or times out, so the sum is a lower bound.
+- **Delay:** usually 8 to 40 seconds per report. The worst case is the hook timeout, 180 seconds; the model call alone may take 120.
+- **What it stores:** `~/.claude/handback-gate/runs/` holds hashes, scores, cost, session and agent ids, and the working folder's name, and is kept. `texts/` holds the masked task, report and challenge for 30 days. The guard's log also sees the challenger's answer.
+- **Turning it off:** remove the hook. Old texts are deleted only when a new subagent is gated, so delete `~/.claude/handback-gate/texts/` yourself afterwards.
+- **Known gaps:** masking is best effort, so treat the folder as sensitive. Part of a very long JWT can stay readable if a private key over 8 KB sits beside it. A crafted set of 60 URL-like actions took 46 seconds to mask; the hook timeout bounds that.
+- **Trust:** the `claude` binary is usually writable by the user, so an agent could forge results. Don't use them as the only evidence for turning on `live`.
+
 ### Optional: responder window (in `policy.json`)
 
 `"responder_timeout_seconds": 30` gives an automatic responder that long to answer a blocked
