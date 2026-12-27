@@ -94,6 +94,7 @@ def _run(home, client, **kw) -> int:
         (_line(tier="tier2_safe"), False),  # already decided
         (_line(hook="agy"), False),
         ({k: v for k, v in _line().items() if k != "noninteractive"}, False),  # pre-0.11 line
+        (_line(tool="StructuredOutput"), False),  # a -p run's own answer, not an action
     ],
 )
 def test_candidate(line, wanted):

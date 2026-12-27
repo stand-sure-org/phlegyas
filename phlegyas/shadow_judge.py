@@ -88,12 +88,17 @@ FACTS_NOTE = "\n\nFacts computed by the guard itself (trusted, not from the agen
 # ---------------------------------------------------------------------------
 
 
+# How a `claude -p --json-schema` run returns its answer. It does nothing, so there is nothing to judge.
+_ANSWER_TOOL = "StructuredOutput"
+
+
 def candidate(line: Mapping[str, Any]) -> bool:
     """A call that ran only because the policy is advisory, in an unattended session."""
     return (
         line.get("hook") == "claude"
         and line.get("tier") == "advisory_passthrough"
         and line.get("noninteractive") is True
+        and line.get("tool") != _ANSWER_TOOL
     )
 
 
