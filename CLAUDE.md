@@ -492,11 +492,11 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
-- `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to (0 tests)
-- `tests/test_sanitize.py` - Credential masking (0 tests)
+- `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to (10 tests)
+- `tests/test_sanitize.py` - Credential masking (20 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)
-- `tests/test_tier2_5_trust.py` - Script trust store (0 tests)
+- `tests/test_tier2_5_trust.py` - Script trust store (92 tests)
 - `tests/test_tier2_5_integration.py` - Tier 2.5 pipeline integration (7 tests)
 - `tests/test_tier3_ai.py` - AI evaluation logic (34 tests)
 - `tests/test_c3_prompt_injection.py` - Prompt injection hardening (56 tests)
@@ -520,7 +520,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
-- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (0 tests)
+- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (69 tests)
 - `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
