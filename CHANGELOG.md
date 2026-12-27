@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Hand-back gate (experiment, off until you add the hook).** `phlegyas.handback_gate` is a `PreToolUse` hook on `SubagentHandback`. In `shadow` mode a second model reads a general-purpose subagent's task, last actions and report, and writes one challenge, which is recorded and never sent. The report always goes through. It keeps masked texts for 30 days and calls a paid model once per subagent: see `deploy/README.md`. Don't use `live` mode, which sends challenges back: it is untested against a real refusal.
+
 ## [0.12.0] - 2026-12-26
 
 ### Security

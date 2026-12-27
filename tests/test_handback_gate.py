@@ -75,11 +75,16 @@ class Challenger:
         self.prompts.append(prompt)
         if isinstance(self.answer, Exception):
             raise self.answer
-        return self.answer
+        return self.answer, 0.02
 
 
 def _gate(home):
     return next(r for r in _rows(home) if r["event"] == "gate")
+
+
+def _advice(home):
+    name = _gate(home)["advice"]["sha256"] + ".txt"
+    return json.loads((home / ".claude" / "handback-gate" / "texts" / name).read_text())
 
 
 def _run(payload, home, mode="live", p=1.0, ask=None, draw=0.0):
@@ -123,7 +128,7 @@ def test_withheld_challenge_is_recorded_with_its_odds_and_never_shown(home):
     assert _run(_payload(home), home, p=0.5, draw=0.7) is None
     row = _gate(home)
     assert (row["arm"], row["p"]) == ("withhold", 0.5)
-    assert row["advice"]["failure"] == "Empty input still raises."
+    assert _advice(home)["failure"] == "Empty input still raises."
 
 
 def test_must_send_is_never_withheld_and_its_odds_say_so(home):
@@ -176,8 +181,8 @@ def test_the_row_is_on_disk_before_the_challenge_goes_out(home):
     assert seen and seen[0] == 2
 
 
-@pytest.mark.parametrize("agent_type", ["Explore", "web-fetch", "claude-code-guide"])
-def test_lookup_agents_are_left_alone(home, agent_type):
+@pytest.mark.parametrize("agent_type", ["Explore", "Plan", "fork", "", None, ["general-purpose"]])
+def test_only_general_purpose_agents_are_gated(home, agent_type):
     assert _run(_payload(home, agent_type=agent_type), home) is None
     assert _rows(home) == []
 
@@ -287,7 +292,7 @@ def test_two_hand_backs_at_once_are_challenged_once(home):
 
     def ask(_):
         inner.append(_run(_payload(home), home))
-        return FOUND
+        return FOUND, 0.02
 
     assert _run(_payload(home), home, ask=ask) is not None
     assert inner == [None]
@@ -416,3 +421,30 @@ def test_only_the_last_actions_are_kept(home):
     path.write_text(path.read_text().rsplit("\n", 1)[0] + "\n" + json.dumps(row) + "\n")
     _, actions, _ = gate.read_transcript(path)
     assert [a[0] for a in actions] == [f"T{i}" for i in range(40, 100)]
+
+
+def test_the_challenge_wording_expires_but_its_scores_stay(home):
+    _run(_payload(home), home, mode="shadow")
+    assert _gate(home)["advice"].keys() == {"found", "strength", "must_send", "sha256"}
+    root = home / ".claude/handback-gate"
+    assert "Empty input" not in "".join(f.read_text() for f in (root / "runs").iterdir())
+    assert "Empty input" in "".join(f.read_text() for f in (root / "texts").iterdir())
+    for f in (root / "texts").iterdir():
+        os.utime(f, (0, 0))
+    gate.Store(str(home)).prune()
+    assert not list((root / "texts").iterdir())
+    assert _gate(home)["advice"]["strength"] == 5
+
+
+def test_the_cost_is_recorded_even_when_the_answer_is_unusable(home):
+    _run(_payload(home), home, mode="shadow", ask=Challenger({"found": "yes"}))
+    assert _gate(home)["cost_usd"] == 0.02 and _gate(home)["error"] == "challenger: ValueError"
+
+
+@pytest.mark.parametrize(("cost", "kept"), [(0.03, 0.03), (None, None), ("free", None)])
+def test_the_cli_answer_and_cost_are_read(tmp_path, cost, kept):
+    fake = tmp_path / "claude"
+    said = json.dumps({"structured_output": FOUND, "total_cost_usd": cost})
+    fake.write_text(f"#!/bin/sh\ncat >/dev/null\ncat <<'E'\n{said}\nE\n")
+    fake.chmod(0o755)
+    assert gate.ask_claude("x", str(fake), "m", {}) == (FOUND, kept)
