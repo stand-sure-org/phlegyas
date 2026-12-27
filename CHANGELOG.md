@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-27
+
+**A security release: upgrade if you use trusted scripts or pinned binaries (`trusted-scripts.json`), or set the guard up with 0.12.0's `phlegyas-setup`.**
+
 ### Security
 
 - **Trusted scripts and pinned binaries match more strictly.** Words are split the way a shell splits them, and a command with `${…}`, `$[…]` or `$'…'` never matches: it goes to Tier 3. Plain `$NAME` still works, except for a pinned binary with refused flags, where arguments may not hold `*?[]{}$`.
 - **Tier 1 always answers quickly.** A command whose variables or loops expand very far is denied with a reason that says so, and long runs of git options no longer take exponential time.
-- **Credential masking covers more forms:** `AWS_SECRET_ACCESS_KEY=…`, `api_key: …`, JSON, quoted values with spaces, `--password …`, and any field whose name is a credential's.
+- **Credential masking covers more forms:** `AWS_SECRET_ACCESS_KEY=…`, `api_key: …`, JSON, quoted values with spaces, `--password …`, and any field whose name is a credential's. In a quoted value that holds `;`, `&`, `|`, `<`, `>`, a backtick or `$(`, only the first word is masked, so that a command after it is never hidden from the log.
 - **The guard's logs must be regular files.** Anything else, a symlink included, is skipped instead of waited for.
 
 ### Added
@@ -22,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`phlegyas-setup` hashes the content it fetched, not the draft files on disk.** It also writes every draft as a new file, and says when the policy it offers isn't the default one.
 - **The shadow judge no longer pays to judge `StructuredOutput`.** That is how a `claude -p --json-schema` run returns its answer, not an action. On one machine it was a third of the judge's spend.
+
+### Upgrading from 0.12.0
+
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime (`uvx --from phlegyas@0.12.1 phlegyas-setup --ref 0.12.1` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them.
+- A trusted call that uses `${NAME}` now goes to Tier 3. Write `$NAME`, or the value.
 
 ## [0.12.0] - 2026-12-26
 
@@ -503,6 +512,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.12.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.1
 [0.12.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.0
 [0.11.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.11.0
 [0.10.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.10.0
