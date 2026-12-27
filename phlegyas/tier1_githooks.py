@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import re
 
+from phlegyas.shell_text import Budget
 from phlegyas.tier1_selfmod import (
     _ASSIGN_RE,
     _KEYWORDS,
@@ -133,6 +134,7 @@ class _Walker:
         # Variables assigned or exported earlier in the command; a later git may
         # inherit them (an unexported one only if it was already exported: assume so).
         self.vars: dict[str, str] = {}
+        self.budget = Budget()
 
     def deny(self, why: str) -> None:
         if self.found is None:
@@ -265,9 +267,11 @@ class _Walker:
 
     def expand(self, word: str) -> str:
         def sub(m: re.Match[str]) -> str:
-            name = m.group(1) or m.group(2)
-            return self.vars.get(name, m.group(0))
+            value = self.vars.get(m.group(1) or m.group(2), m.group(0))
+            self.budget.spend(len(value))
+            return value
 
+        self.budget.spend(50 + len(word))
         return re.sub(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", sub, word)
 
     def git(self, env: dict[str, str], args: list[str]) -> None:

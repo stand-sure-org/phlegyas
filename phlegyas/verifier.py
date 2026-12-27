@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from phlegyas.audit_log import append_line
 from phlegyas.risk import effective_category, rank
 from phlegyas.signing import (
     Decision,
@@ -290,11 +291,7 @@ def jsonl_audit(path: Path) -> AuditFn:
         entry = {"timestamp": datetime.now(UTC).isoformat(), "event": event, **detail}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                os.write(fd, (json.dumps(entry, default=str) + "\n").encode("utf-8"))
-            finally:
-                os.close(fd)
+            append_line(path, (json.dumps(entry, default=str) + "\n").encode("utf-8"))
         except OSError as exc:
             logger.warning("audit write failed (%s): %s", event, entry)
             logger.debug("audit error: %s", exc)

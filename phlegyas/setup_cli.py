@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from phlegyas.policy import REQUIRED_UID, check_owner_and_mode, load_policy
+from phlegyas.policy import REQUIRED_UID, check_owner_and_mode, load_policy, parse_policy
 
 REPO_URL = "https://github.com/stand-sure-org/phlegyas.git"
 HELPERS = (
@@ -479,11 +479,19 @@ def _stanza(m: Machine, shipped: bytes) -> bytes:
 def policy_draft(drafts: Path) -> tuple[Path, bytes]:
     """The draft policy and its content. One the person has edited is kept, and must be valid."""
     draft = drafts / "policy.json"
-    if not draft.exists():
-        draft.write_text(json.dumps(POLICY, indent=2) + "\n", encoding="utf-8")
+    if not os.path.lexists(draft):
+        with open(draft, "xb") as f:
+            f.write((json.dumps(POLICY, indent=2) + "\n").encode())
         draft.chmod(0o644)
-    data = draft.read_bytes()
-    loaded = load_policy(draft, required_uid=os.getuid())
+    try:
+        fd = os.open(draft, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("not a regular file")
+            data = f.read()
+    except OSError as exc:
+        raise SetupError(f"can't read the draft policy {draft}: {exc}. Delete it.") from exc
+    loaded = parse_policy(data, draft)
     if not loaded.protected:
         raise SetupError(f"the draft policy isn't valid: {'; '.join(loaded.notes)}")
     return draft, data

@@ -40,6 +40,7 @@ _MENTION_RE = re.compile(
 )
 from phlegyas.selfmod_code import CODE_WRITE_RE as _CODE_WRITE_RE  # noqa: E402
 from phlegyas.selfmod_code import code_writes_protected  # noqa: E402
+from phlegyas.shell_text import Budget  # noqa: E402
 
 _REASON = "Blocked: Agent self-modification - "
 _AGENTS = frozenset({"claude", "agy", "codex", "gemini"})
@@ -298,13 +299,16 @@ class _Walker:
         self.loops: dict[str, list[str]] = {}
         self.found: str | None = None
         self.any_mention = bool(_MENTION_RE.search(command))
+        self.budget = Budget()
 
     # -- paths
     def expand(self, word: str) -> str:
         def sub(m: re.Match[str]) -> str:
-            name = m.group(1) or m.group(2)
-            return self.vars.get(name, m.group(0))
+            value = self.vars.get(m.group(1) or m.group(2), m.group(0))
+            self.budget.spend(len(value))
+            return value
 
+        self.budget.spend(50 + len(word))
         word = _VAR_RE.sub(sub, word)
         if word == "~" or word.startswith("~/"):
             word = HOME + word[1:]

@@ -159,8 +159,17 @@ def load_policy(path: Path = POLICY_PATH, *, required_uid: int = REQUIRED_UID) -
         )
         if problem:
             return _unprotected(problem)
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        data = path.read_bytes()
     except (OSError, ValueError) as exc:
+        return _unprotected(f"invalid {path}: {exc}")
+    return parse_policy(data, path)
+
+
+def parse_policy(data: bytes, path: Path) -> Policy:
+    """The policy in ``data``, read from ``path`` (only named in the notes)."""
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
         return _unprotected(f"invalid {path}: {exc}")
 
     if not isinstance(raw, dict):

@@ -271,3 +271,23 @@ class TestAgy:
 
         monkeypatch.setattr(audit_log, "_append", boom)
         assert _agy(home, "run_command", {"CommandLine": "rm -rf /"})["decision"] == "deny"
+
+
+@pytest.mark.parametrize("has_reader", [True, False])
+@pytest.mark.parametrize("log", ["guard", "verifier"])
+def test_a_pipe_in_place_of_the_log_does_not_hang(tmp_path, log, has_reader):
+    from phlegyas.verifier import jsonl_audit
+
+    path = tmp_path / audit_log.LOG_REL
+    path.parent.mkdir(parents=True)
+    os.mkfifo(path)
+    reader = os.open(path, os.O_RDONLY | os.O_NONBLOCK) if has_reader else None
+    if log == "guard":
+        audit_log.record_decision(
+            {"HOME": str(tmp_path)}, hook="h", decision="deny", tier="t", tool="Bash", input_data={}
+        )
+    else:
+        jsonl_audit(path)("event", {})
+    if reader is not None:
+        assert os.read(reader, 10) == b""
+        os.close(reader)

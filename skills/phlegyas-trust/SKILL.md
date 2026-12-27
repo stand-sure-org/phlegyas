@@ -18,7 +18,7 @@ Throughout, `R="/Library/Application Support/Phlegyas/runtime/current/bin"` (the
 A call is trusted only if **all** of these hold:
 
 - It is a **single plain invocation**: an absolute path or an unquoted `~/` path, optionally after `/bin/bash` or `/bin/sh` (not bare `bash`), then arguments.
-- It has no `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, backtick or newline anywhere, **even inside quotes**.
+- It has no `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, `${…}`, `$[…]`, `$'…'`, backtick or newline anywhere, **even inside quotes**.
 - The path is canonical: no relative path, no `..`, no symlink in any component. Pins are stored by real path, so invoke the script by that same path.
 - The script and every pinned dependency are regular files of 1 MiB or less, and still hash to the pinned SHA-256.
 - Tier 1 still runs first. A trusted script never bypasses a dangerous-pattern block.

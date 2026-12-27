@@ -275,6 +275,21 @@ class TestExistingInstall:
         assert other.read_text() == "mine"
         assert not (m.work / "setup" / "install-runtime.sh").is_symlink()
 
+    @pytest.mark.parametrize("kind", ["symlink", "dangling", "pipe"])
+    def test_a_policy_draft_that_is_not_a_file_is_refused(self, m, tmp_path, capsys, kind):
+        _mkdir(m.work / "setup")
+        draft, other = m.work / "setup" / "policy.json", tmp_path / "other"
+        if kind == "pipe":
+            os.mkfifo(draft)
+        else:
+            draft.symlink_to(other)
+        if kind == "symlink":
+            other.write_text(json.dumps(setup_cli.POLICY))
+        assert _run(m) == 1
+        captured = capsys.readouterr()
+        assert "can't read the draft policy" in captured.err and not _commands(captured.out)
+        assert other.exists() == (kind == "symlink")
+
     def test_a_policy_that_is_not_the_default_is_called_out(self, m, capsys):
         _run(m)
         assert "Unattended sessions are `blocking`" in capsys.readouterr().out

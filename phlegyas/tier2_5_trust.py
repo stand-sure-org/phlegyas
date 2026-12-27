@@ -74,8 +74,9 @@ _SUBCOMMAND_KEYS = {"words", "deny_flags"}
 MAX_STORE_BYTES = 1024 * 1024
 
 # Anywhere in the raw command: these run code or start a new command even
-# inside double quotes, and shlex would hide a newline as whitespace.
-_REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`")
+# inside double quotes, and shlex would hide a newline as whitespace. `$'` ends
+# its quotes by other rules than shlex; `${` and `$[` can evaluate text.
+_REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`", "$'", "${", "$[")
 _OPERATOR_CHARS = set("();<>|&")
 # Characters that make the shell expand the script word into something else.
 _EXPANDING = set("*?[]{}$\\~")
@@ -196,6 +197,7 @@ def _plain_tokens(command: object) -> list[str] | None:
         return None
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # shlex starts a comment mid-word, a shell doesn't
     try:
         tokens = list(lexer)
     except ValueError:  # unbalanced quotes
@@ -207,17 +209,11 @@ def _plain_tokens(command: object) -> list[str] | None:
 
 def invoked_script(command: object) -> str | None:
     """The absolute script path a command runs, if it is one plain invocation."""
-    if not isinstance(command, str) or any(s in command for s in _REJECT_ANYWHERE):
-        return None
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:  # unbalanced quotes
-        return None
-    if not tokens or any(t and set(t) <= _OPERATOR_CHARS for t in tokens):
+    tokens = _plain_tokens(command)
+    if not tokens:
         return None
 
+    assert isinstance(command, str)
     raw = command.strip()
     target = tokens[0]
     if target in _SHELLS:

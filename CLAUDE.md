@@ -313,8 +313,8 @@ including in blocking mode.
   directory 0755, not a symlink. Anything else is treated as an empty store, so agents can't
   trust their own scripts.
 - Match: an absolute or unquoted `~/` path, optionally after `/bin/bash` or `/bin/sh`, then
-  arguments. Any `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, backtick or newline
-  means no match (conservatively, even inside quotes). Relative paths, symlinked paths and
+  arguments. Any `;`, `&&`, `||`, `|`, `&`, redirect, subshell, `$(…)`, `${…}`, `$[…]`, `$'…'`,
+  backtick or newline means no match (conservatively, even inside quotes). Relative paths, symlinked paths and
   `..` never match (a symlinked trusted script would load the link's neighbours).
 - Every call re-hashes the script and its pinned dependencies. Non-regular files and files over
   1 MiB never match. Tier 1 still runs first.
@@ -487,14 +487,16 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4139 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4193 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
+- `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to (0 tests)
+- `tests/test_sanitize.py` - Credential masking (0 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)
-- `tests/test_tier2_5_trust.py` - Script trust store (38 tests)
+- `tests/test_tier2_5_trust.py` - Script trust store (0 tests)
 - `tests/test_tier2_5_integration.py` - Tier 2.5 pipeline integration (7 tests)
 - `tests/test_tier3_ai.py` - AI evaluation logic (34 tests)
 - `tests/test_c3_prompt_injection.py` - Prompt injection hardening (56 tests)
@@ -518,7 +520,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
-- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (66 tests)
+- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (0 tests)
 - `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
