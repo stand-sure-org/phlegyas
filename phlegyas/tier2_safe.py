@@ -791,6 +791,7 @@ def _shell_words(command: str) -> list[str]:
     try:
         lex = shlex.shlex(command or "", posix=True, punctuation_chars=True)
         lex.whitespace_split = True
+        lex.commenters = ""
         words.extend(lex)
     except ValueError:
         pass
@@ -1208,7 +1209,10 @@ def _is_repo(path: str) -> bool:
     git = os.path.join(path, ".git")
     try:
         if os.path.isdir(git) and not os.path.islink(git):
-            with open(os.path.join(git, "HEAD"), "rb") as f:
+            head_file = os.path.join(git, "HEAD")
+            if not os.path.isfile(head_file):  # opening a pipe would hang
+                return False
+            with open(head_file, "rb") as f:
                 head = f.read(200).decode("ascii", "replace")
             return bool(_HEAD_RE.fullmatch(head))
         if os.path.isfile(git) and not os.path.islink(git):

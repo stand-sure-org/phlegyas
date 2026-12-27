@@ -8,7 +8,7 @@ No AI evaluation needed - these are always blocked.
 import re
 from typing import Any
 
-from phlegyas.shell_text import dequote_words, inert_skeleton
+from phlegyas.shell_text import TooComplex, dequote_words, inert_skeleton
 from phlegyas.tier1_deny import check_bash as _private_deny_bash
 from phlegyas.tier1_githooks import check_bash as _githooks_bash
 from phlegyas.tier1_gitops import (
@@ -24,7 +24,8 @@ from phlegyas.tier1_selfmod import check_file_tool as _selfmod_file
 # `git` plus any global options before the subcommand (-C <dir>, -c k=v,
 # --no-pager, --git-dir=...), so `git -C repo push origin main` is still seen
 # as a push.
-_GIT = r"\bgit(?:\s+-[Cc]\s+\S+|\s+--?[\w.-]+(?:=\S+)?)*\s+"
+# Each option can match in one way only, or a long run of them takes exponential time.
+_GIT = r"\bgit(?:\s+-[Cc]\s+\S+|\s+(?!-[Cc]\s)--?[\w.][\w.-]*(?:=\S*)?)*\s+"
 # Rest of the current shell command: stop at ; & | or newline so one
 # command's arguments never leak into the next one in a `&&` chain.
 _ARGS = r"[^;&|\n]*?"
@@ -182,6 +183,9 @@ class DangerousPatternDetector:
     # `rm` as a word, or the last path component (`/bin/rm`, `\\rm`); not
     # `--rm`, `farm`, `rm.txt`. Group 1 is the rest of that simple command.
     _RM_RE = re.compile(r"(?:(?<=/)|(?<![\w.-]))rm(?=\s)([^;&|\n`)]*)", re.IGNORECASE)
+    TOO_COMPLEX_REASON = (
+        "Blocked: the command's variables or loops expand too far to check; use a simpler command"
+    )
     RM_REASON = "Blocked: Destructive operation detected - recursive force rm"
 
     NETWORK_PATTERNS = [
@@ -211,22 +215,20 @@ class DangerousPatternDetector:
         if not isinstance(input_data, dict):
             input_data = {}
         if tool_name == "Bash":
-            selfmod = _selfmod_bash(input_data.get("command") or "", cwd)
-        else:
-            selfmod = _selfmod_file(tool_name, input_data, cwd)
+            command = input_data.get("command", "")
+            try:
+                found = (
+                    _selfmod_bash(command or "", cwd)
+                    or _githooks_bash(command or "")
+                    or _private_deny_bash(command or "")
+                )
+                return (True, found) if found else self._check_bash_command(command)
+            except TooComplex:
+                return True, self.TOO_COMPLEX_REASON
+
+        selfmod = _selfmod_file(tool_name, input_data, cwd)
         if selfmod:
             return True, selfmod
-        if tool_name == "Bash":
-            githooks = _githooks_bash(input_data.get("command") or "")
-            if githooks:
-                return True, githooks
-            private = _private_deny_bash(input_data.get("command") or "")
-            if private:
-                return True, private
-
-        if tool_name == "Bash":
-            command = input_data.get("command", "")
-            return self._check_bash_command(command)
 
         if tool_name == "Edit":
             # Check if editing sensitive files

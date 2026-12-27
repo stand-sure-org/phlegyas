@@ -75,6 +75,7 @@ _SORT_ARG_OPTS = set("kKtTSy")
 def _tokens(command: str) -> list[str] | None:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # shlex starts a comment mid-word, a shell doesn't
     try:
         return list(lexer)
     except ValueError:  # unbalanced quotes
@@ -184,10 +185,14 @@ def writer_violation(command: str, _depth: int = 0) -> str | None:
     if _depth > _MAX_DEPTH:
         return "awk" if "awk" in command else "sort" if "sort" in command else None
     tokens = _tokens(command)
-    if tokens is None:
-        # Can't tell what runs; refuse anything that mentions awk or sort.
+    if tokens is None or "$'" in command:
+        # Can't tell what runs (or shlex may split it wrongly: `$'` is quoted by
+        # other rules); refuse anything that mentions awk or sort.
         match = _MENTIONS.search(command)
-        return ("awk" if "awk" in match.group(0) else "sort") if match else None
+        if match:
+            return "awk" if "awk" in match.group(0) else "sort"
+    if tokens is None:
+        return None
 
     segments = _segments(tokens)
     hidden = _hidden_violation(segments)

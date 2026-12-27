@@ -74,11 +74,14 @@ _SUBCOMMAND_KEYS = {"words", "deny_flags"}
 MAX_STORE_BYTES = 1024 * 1024
 
 # Anywhere in the raw command: these run code or start a new command even
-# inside double quotes, and shlex would hide a newline as whitespace.
-_REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`")
+# inside double quotes, and shlex would hide a newline as whitespace. `$'` ends
+# its quotes by other rules than shlex; `${` and `$[` can evaluate text.
+_REJECT_ANYWHERE = ("\n", "\r", "\x00", "$(", "`", "$'", "${", "$[")
 _OPERATOR_CHARS = set("();<>|&")
 # Characters that make the shell expand the script word into something else.
 _EXPANDING = set("*?[]{}$\\~")
+# In an argument, the shell can turn these into a flag the matcher doesn't see.
+_MAY_BECOME_A_FLAG = set("*?[]{}$")
 _SHELLS = ("/bin/bash", "/bin/sh")
 _HASH_PREFIX = "sha256:"
 
@@ -162,6 +165,8 @@ def _valid_binary(path: object, entry: object) -> bool:
 def _allowed_subcommand(subcommands: list[dict], args: list[str]) -> bool:
     """The words right after the binary are a listed subcommand, with no refused flag.
 
+    With refused flags, an argument the shell may still expand doesn't match either.
+
     No flags may come before the subcommand: a flag's value could pose as one
     (``tool --config audit hooks install-global``).
     """
@@ -170,6 +175,8 @@ def _allowed_subcommand(subcommands: list[dict], args: list[str]) -> bool:
         if args[: len(words)] != words:
             continue
         deny = sub.get("deny_flags", [])
+        if deny and any(_MAY_BECOME_A_FLAG & set(a) for a in args):
+            return False
         if any(a == f or a.startswith(f + "=") for a in args for f in deny):
             return False
         return True
@@ -196,6 +203,7 @@ def _plain_tokens(command: object) -> list[str] | None:
         return None
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # shlex starts a comment mid-word, a shell doesn't
     try:
         tokens = list(lexer)
     except ValueError:  # unbalanced quotes
@@ -207,17 +215,11 @@ def _plain_tokens(command: object) -> list[str] | None:
 
 def invoked_script(command: object) -> str | None:
     """The absolute script path a command runs, if it is one plain invocation."""
-    if not isinstance(command, str) or any(s in command for s in _REJECT_ANYWHERE):
-        return None
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:  # unbalanced quotes
-        return None
-    if not tokens or any(t and set(t) <= _OPERATOR_CHARS for t in tokens):
+    tokens = _plain_tokens(command)
+    if not tokens:
         return None
 
+    assert isinstance(command, str)
     raw = command.strip()
     target = tokens[0]
     if target in _SHELLS:

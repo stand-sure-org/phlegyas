@@ -29,6 +29,24 @@ import re
 import shlex
 
 
+class TooComplex(Exception):
+    """A command whose variables or loops expand past what Tier 1 will work through."""
+
+
+class Budget:
+    """Bounds the text Tier 1 expands for one command, so a short one can't stall it."""
+
+    LIMIT = 5_000_000  # characters; well under a second or two of work
+
+    def __init__(self) -> None:
+        self.left = self.LIMIT
+
+    def spend(self, chars: int) -> None:
+        self.left -= chars
+        if self.left < 0:
+            raise TooComplex
+
+
 class _Unparseable(Exception):
     """The command is too unusual to strip safely."""
 

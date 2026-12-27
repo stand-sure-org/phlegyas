@@ -177,3 +177,8 @@ def test_cd_options_and_pushd_are_followed(tree, cmd):
 )
 def test_substituted_name_text_counts(cmd, tool):
     assert writer_violation(cmd) == tool
+
+
+@pytest.mark.parametrize("before", ["echo x#", "echo $'\\''"])
+def test_awk_after_text_shlex_reads_differently_is_denied(before):
+    assert writer_violation(f"{before}; awk {AWK_PROG} #'") == "awk"
