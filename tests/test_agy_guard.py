@@ -379,3 +379,73 @@ def test_broken_deny_file_forces_ask_for_unmapped_tools_too(deny_file):
     assert run(payload("some_unmapped_tool", {}))["decision"] == "force_ask"
     deny_file.unlink()
     assert run(payload("some_unmapped_tool", {}))["decision"] == "ask"
+
+
+# --- gated actions --------------------------------------------------------
+
+
+def _gated(monkeypatch, command, env=None, **policy):
+    """The decision, and what the log line gets."""
+    lines = []
+    monkeypatch.setattr(
+        "phlegyas.audit_log.record_decision", lambda env, **line: lines.append(line)
+    )
+    out = io.StringIO()
+    agy_guard.main(
+        stdin=io.StringIO(bash(command)),
+        stdout=out,
+        env=env or {},
+        policy=DEFAULT_POLICY.replace(**policy),
+    )
+    decision = json.loads(out.getvalue())["decision"]
+    return decision, (lines[0].get("context") or {}).get("gated_action")
+
+
+ADMIN = "/opt/homebrew/bin/gh pr merge 21 --repo o/n --squash --admin"
+
+
+def test_log_mode_records_a_gated_action_and_changes_nothing(monkeypatch):
+    decision, logged = _gated(monkeypatch, ADMIN)
+    assert decision == "ask"
+    assert logged["class"] == "merge_admin" and logged["mode"] == "log"
+    assert logged["would"] == "ask" and logged["covered_by"] is None
+
+
+def test_enforce_always_prompts(monkeypatch):
+    """`ask` would let an allowlisted `gh` through."""
+    decision, logged = _gated(monkeypatch, "gh pr merge 5 -R o/n", gated_actions="enforce")
+    assert decision == "force_ask" and logged["mode"] == "enforce"
+
+
+def test_enforce_denies_in_a_known_unattended_session(monkeypatch):
+    env = {"CYGNUS_AGENT_ID": "w1"}
+    decision, logged = _gated(monkeypatch, "gh pr merge 5", env, gated_actions="enforce")
+    assert decision == "deny" and logged["would"] == "deny"
+
+
+def test_a_class_can_be_enforced_alone(monkeypatch):
+    by = {"repo_delete": "enforce"}
+    assert _gated(monkeypatch, "gh pr merge 5", gated_actions_by_class=by)[0] == "ask"
+    assert _gated(monkeypatch, "gh repo delete o/n", gated_actions_by_class=by)[0] == "force_ask"
+
+
+def test_off_and_ordinary_commands_log_no_gated_action(monkeypatch):
+    assert _gated(monkeypatch, "gh pr merge 5", gated_actions="off") == ("ask", None)
+    assert _gated(monkeypatch, "git status", gated_actions="enforce") == ("ask", None)
+
+
+def test_a_dangerous_or_secret_call_keeps_its_own_answer(monkeypatch, dangerous_bash_commands):
+    both = f"{dangerous_bash_commands[0]} && gh pr merge 5"
+    assert _gated(monkeypatch, both, gated_actions="enforce")[0] == "deny"
+    decision, logged = _gated(monkeypatch, "cat ~/.aws/credentials && gh pr merge 5")
+    assert decision == "force_ask" and logged["class"] == "merge"
+
+
+def test_a_failed_check_prompts_when_enforcing(monkeypatch):
+    def boom(*args):
+        raise RuntimeError("parser broke")
+
+    monkeypatch.setattr("phlegyas.gated_actions.find", boom)
+    assert _gated(monkeypatch, "gh pr merge 5", gated_actions="enforce")[0] == "force_ask"
+    assert _gated(monkeypatch, "gh pr merge 5")[0] == "ask"
+    assert _gated(monkeypatch, "git status", gated_actions="enforce")[0] == "ask"

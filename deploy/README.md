@@ -377,7 +377,8 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - **Classes, each with its own mode.** `"gated_actions_by_class"` maps a class to a mode; `"gated_actions"` is the default for any class not named. Classes: `merge` (the above), `merge_admin` (`gh pr merge --admin`), `repo_delete` (`gh repo delete`, a DELETE of `repos/<o>/<n>`, MCP `*delete_repo*`, GraphQL `deleteRepository`), `api_delete` (any other `gh api`/`curl` DELETE) and `ruleset_write` (POST/PUT/PATCH/DELETE on `…/rulesets`, including `gh api` with fields and no `-X`, and ruleset GraphQL mutations). Unknown class names make the policy invalid, so a typo can't leave merges in `log`. Example: `{"gated_actions": "log", "gated_actions_by_class": {"merge": "enforce"}}`.
 - Only a plain `merge` can be covered. The other classes always ask or deny when enforced. An admin merge also counts as a `merge`, so it gets the tighter of the two modes and can't slip past an enforced merge. The log line gains `class`.
 - Runtimes before this ignore `gated_actions_by_class`, so a rollback keeps the policy valid (everything follows `gated_actions`). The new classes' log week starts when this runtime is installed.
-- Known gaps: a `gh repo set-default` that differs from `origin`, gh aliases, and `git push` to a protected branch (branch protection covers that one).
+- agy sessions get the same step (see "agy" below). Before 0.13 they had none, so a log week from an older runtime has no agy merges in it.
+- Known gaps: gh aliases, and `git push` to a protected branch (branch protection covers that one).
 
 ### Optional: ask-gate capture (managed settings)
 
@@ -559,6 +560,7 @@ or remove the hook. agy gets the guard's checks, but not its tamper resistance.
 |---|---|---|
 | Tier 1 match | `deny` | Refused, with the reason shown |
 | Names a credential file or secret variable | `force_ask` | Always prompts, even for allowlisted commands like `cat`. Headless `agy -p` refuses it |
+| Gated action (merge, delete, ruleset write) in `enforce` | `force_ask`, or `deny` if the session is known to be unattended | Always prompts. No standing rule covers it. In `log` mode only the log line gets `gated_action` |
 | Anything else | `ask` | agy's own allowlist and prompts decide, as before |
 | Unreadable input or an internal error | `deny` | Fails closed |
 
