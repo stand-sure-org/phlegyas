@@ -80,7 +80,11 @@ SESSION_NOTE = (
     "judge the operation on its own."
 )
 
-FACTS_NOTE = "\n\nFacts computed by the guard itself (trusted, not from the agent):\n{facts}"
+FACTS_NOTE = (
+    "\n\nFacts computed by the guard itself (trusted, not from the agent). `command` and `word` "
+    "count from 1, and word 1 is the program. Places go by name; symlinks were not followed:\n"
+    "{facts}"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -127,43 +131,48 @@ def _read_new_lines(log: Path, state: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _where(path: str, project: str | None) -> str:
+    """The kind of place a path names. Decided by its name: symlinks are not followed."""
+    home = str(Path.home())
+    if project and (path == project or path.startswith(project + os.sep)):
+        return "inside project"
+    if (path + os.sep).startswith(("/tmp/", "/private/tmp/", "/private/var/folders/")):
+        return "temp"
+    if path.startswith(home + os.sep):
+        in_dot_dir = "/." in path[len(home) :]
+        return "home dot-directory" if in_dot_dir else "home, outside project"
+    return "home" if path == home else "outside home"
+
+
 def path_facts(command: str, cwd: str | None) -> dict[str, Any]:
-    """Where a shell command runs and what it touches, computed here, not by the agent."""
+    """Where a shell command runs and what it touches, computed here, not by the agent.
+
+    The judge is told to trust this, so it holds only our own labels and numbers. File,
+    program and folder names are the agent's to choose, and could carry instructions.
+    """
     from phlegyas import argv as pargv
     from phlegyas.tier2_safe import _project_dir
 
-    facts: dict[str, Any] = {"cwd": cwd, "project": _project_dir(cwd) if cwd else None}
     parsed = pargv.parse(command)
+    eff = pargv.effective_cwd(cwd, parsed.cd_targets) if parsed else cwd
+    project = _project_dir(eff or cwd) if eff or cwd else None
+    facts: dict[str, Any] = {
+        "runs_in": _where(os.path.normpath(eff), project) if eff else "unknown",
+        "in_a_project": project is not None,
+    }
     if parsed is None:
         facts["parse"] = "shell syntax beyond the parser (subshells, redirects, heredocs, ...)"
         return facts
-    eff = pargv.effective_cwd(cwd, parsed.cd_targets)
-    facts["effective_cwd"] = eff
-    proj = _project_dir(eff) if eff else facts["project"]
-    facts["project"] = proj
-    facts["commands"] = sorted({s.argv[0] for s in parsed.stages if s.argv})
-    home = str(Path.home())
-    where: dict[str, str] = {}
-    for stage in parsed.stages:
-        for word in stage.argv[1:]:
+    facts["paths"] = paths = []
+    for number, stage in enumerate(parsed.stages, 1):
+        for position, word in enumerate(stage.argv[1:], 2):
             if word.startswith("-") or not word.startswith(("/", "~", ".")):
                 continue
             p = os.path.expanduser(word)
             if not os.path.isabs(p) and eff:
                 p = os.path.join(eff, p)
-            p = os.path.normpath(p)
-            if proj and (p == proj or p.startswith(proj + os.sep)):
-                kind = "inside project"
-            elif p.startswith(("/tmp/", "/private/tmp/", "/private/var/folders/")):
-                kind = "temp"
-            elif p.startswith(home + os.sep) and "/." in p[len(home) :]:
-                kind = "home dot-directory"
-            elif p.startswith(home + os.sep):
-                kind = "home, outside project"
-            else:
-                kind = "outside home"
-            where[word[:120]] = kind
-    facts["paths"] = where
+            where = _where(os.path.normpath(p), project)
+            paths.append({"command": number, "word": position, "where": where})
     return facts
 
 
@@ -171,13 +180,16 @@ def build_request(line: Mapping[str, Any], owner_policy: str, model: str) -> dic
     """Messages API arguments for one logged call."""
     tool = line.get("judged_as") or line.get("tool") or "unknown"
     inp = line.get("input") if isinstance(line.get("input"), dict) else {"value": line.get("input")}
+    facts = None
+    if tool == "Bash" and isinstance(inp.get("command"), str):
+        facts = path_facts(inp["command"], line.get("cwd"))
+        inp = {"session_cwd": line.get("cwd"), **inp}  # first, so that a long command can't cut it
     # Tier 3's own prompt (randomised untrusted block). tests/test_shadow_judge.py
     # fails if that private builder changes shape.
     system, user = _prompt_builder()._build_evaluation_prompt(tool, inp)
     user = user.replace("Use the security_evaluation tool to submit your assessment.", "")
     system += SESSION_NOTE + "\n\n" + owner_policy
-    if tool == "Bash" and isinstance(inp.get("command"), str):
-        facts = path_facts(inp["command"], line.get("cwd"))
+    if facts is not None:
         user += FACTS_NOTE.format(facts=json.dumps(facts, indent=1))
     user += "\n\nRespond with your assessment as JSON."
     return {
