@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+**A security-hardening release. Read "Upgrading from 0.12.1" first: the root-owned scripts changed, settings in `.env` are no longer read, and some audit labels changed.**
+
 ### Security
 
 - **`install-runtime.sh` keeps its copy private until it is locked down and checked,** and takes `--expect` with the hashes of the build. `phlegyas-setup` passes them, so a build that changed after it was made is refused before anything is put in place, not reported afterwards.
@@ -38,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A standing rule can cover a plain `gh pr merge 5`.** When the command named no repository, a rule written like the example never matched, even where the guard knew the target. Rules now get that target. **This makes more merges coverable** if you have pinned standing rules and set `gated_actions` to `enforce`; the conditions on when a target is known are above, under Security. No rule needs to change.
 - **agy sessions get the gated-actions step.** Merges, deletes and ruleset writes made through agy are now recorded in `log` mode, and always prompt in `enforce` (`force_ask`, so agy's allowlist can't pass them). Before, they were neither. **If you are reviewing a log week, it has no agy merges in it.**
 - **`phlegyas-setup --check` no longer reports the hand-back gate's hook** as an older or partial guard entry.
+
+### Upgrading from 0.12.1
+
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime, and install the root-owned scripts again (`uvx --from phlegyas@0.13.0 phlegyas-setup --ref 0.13.0` or deploy/README.md). Then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them.
+- **Move settings out of `.env`,** except `ANTHROPIC_API_KEY`: Slack tokens, `CLAUDE_MODEL`, thresholds and the rest go in the MCP server's environment.
+- **Update anything that filters on the old approval labels:** `tier3_needs_human_human_approved` and `tier3_supervisor_approved` in `audit.jsonl`, and unsigned approvals in `guard.jsonl`, are now `tier3_unsigned_approved`.
+- **If you are collecting a `gated_actions` log week,** lines from before this release have no agy merges.
 
 ## [0.12.1] - 2026-12-27
 
@@ -544,6 +555,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.13.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.13.0
 [0.12.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.1
 [0.12.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.0
 [0.11.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.11.0
