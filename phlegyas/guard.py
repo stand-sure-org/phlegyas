@@ -172,6 +172,7 @@ def main(
     seen: dict = {}
     try:
         raw = (stdin if stdin is not None else sys.stdin).read()
+        seen["raw"] = raw
         verdict = _judge(raw, env, policy, seen)
     except BaseException as exc:  # noqa: BLE001 - anything else would exit non-blocking
         verdict = _deny("guard_error", f"guard error ({type(exc).__name__}: {exc}); failing closed")
@@ -201,6 +202,7 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
             reason=verdict.reason,
             judged_as=seen.get("judged_as"),
             context=seen.get("ctx"),
+            session=audit_log.session_id(seen.get("raw", ""), "session_id"),
             notes=seen.get("notes"),
         )
     except BaseException:  # noqa: BLE001 - logging must never change a decision

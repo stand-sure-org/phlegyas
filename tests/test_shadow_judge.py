@@ -16,6 +16,7 @@ pytestmark = pytest.mark.unit
 def _line(**kw) -> dict:
     base = {
         "ts": "2026-12-16T15:23:59.742Z",
+        "session_id": "8c8baa8c-322f",
         "hook": "claude",
         "decision": "allow",
         "tier": "advisory_passthrough",
@@ -111,6 +112,7 @@ def test_judges_new_candidate_lines_once(home):
     row = rows[0]
     assert row["verdict"] == "approve"
     assert row["guard_ts"] == "2026-12-16T15:23:59.742Z"
+    assert row["session_id"] == "8c8baa8c-322f"
     assert row["tool"] == "mcp__openclaw__exec" and row["judged_as"] == "Bash"
     assert row["input"] == {"command": "ls /tmp; echo ---"}
     assert row["clipped"] is False and row["cached"] is False

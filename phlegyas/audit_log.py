@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import time
 from collections.abc import Mapping
@@ -93,6 +94,21 @@ def append_line(path: Path, data: bytes) -> None:
         os.close(fd)
 
 
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def session_id(raw: str, key: str) -> str | None:
+    """The session's id from a hook's stdin, to join this log with others. Never raises.
+
+    It comes from the client, but only labels a line: nothing decides on it.
+    """
+    try:
+        value = json.loads(raw).get(key)
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        return None
+    return value if isinstance(value, str) and _SESSION_ID.fullmatch(value) else None
+
+
 def record_decision(
     env: Mapping[str, str],
     *,
@@ -104,6 +120,7 @@ def record_decision(
     reason: str | None = None,
     judged_as: str | None = None,
     context: Mapping[str, Any] | None = None,
+    session: str | None = None,
     notes: tuple[str, ...] | list[str] | None = None,
 ) -> None:
     """Append one decision. Never raises."""
@@ -127,6 +144,8 @@ def record_decision(
             record["cwd"] = os.getcwd()
         except OSError:
             record["cwd"] = None
+        if session:
+            record["session_id"] = session
         for key, value in (context or {}).items():
             record.setdefault(key, _clip(value, 200))
         if notes:

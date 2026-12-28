@@ -289,6 +289,7 @@ def _record(env: Mapping[str, str], raw: str, result: Mapping[str, str]) -> None
             input_data=args,
             reason=result.get("reason"),
             judged_as=mapped[0] if mapped else None,
+            session=audit_log.session_id(raw, "conversationId"),
         )
     except BaseException:  # noqa: BLE001 - logging must never change a decision
         pass

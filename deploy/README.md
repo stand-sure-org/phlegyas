@@ -353,6 +353,8 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
   `CLAUDE_CODE_ENTRYPOINT` when set. Use them to check how a session will be treated
   before you set `approval_mode_noninteractive` to `blocking`. Lines that stop before the
   policy is read (`unparseable`, `guard_error`) have none of the three.
+- `session_id` is the id the client sent with the call: Claude Code's `session_id`, or agy's
+  `conversationId`. `judge.jsonl` has it too. It is missing if the client sent none.
 - Inputs are masked (`phlegyas/sanitize.py`) and truncated; a line is at most 8 KiB.
 - The folder is 0700 and the file 0600. The log is never read back by phlegyas, and a
   logging failure never changes a decision.
