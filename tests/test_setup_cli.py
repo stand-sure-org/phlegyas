@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -562,7 +563,7 @@ class TestPrintedCommands:
         release = tmp_path / "staged" / "9.9.9-aaaaaaaa"
         for name in setup_cli.MANIFESTS:
             _put(release / name, "good")
-        command = setup_cli.runtime_command(m, release)
+        command = setup_cli.runtime_command(m, release, expect=False)
         copy = '#!/bin/bash\nmkdir -p "{0}" && cp -R "$1" "{0}/"\n'
         installer = _put(
             m.libexec / "install-runtime.sh", copy.format(m.base / "runtime" / "releases")
@@ -571,6 +572,31 @@ class TestPrintedCommands:
         assert shell([command])[0].returncode == 0
         _put(release / setup_cli.MANIFESTS[0], "evil")
         assert shell([command])[0].returncode != 0
+
+    def test_the_installer_is_told_which_build_to_expect(self, m, capsys):
+        _run(m)
+        (command,) = [c for c in _commands(capsys.readouterr().out) if "--expect" in c]
+        release = m.staged.parent / "releases" / f"9.9.9-{COMMIT[:8]}"
+        digests = [
+            hashlib.sha256((release / name).read_bytes()).hexdigest()
+            for name in setup_cli.MANIFESTS
+        ]
+        assert command[1:] == [
+            str(m.libexec / "install-runtime.sh"),
+            "--expect",
+            *digests,
+            str(release),
+        ]
+
+    def test_an_older_installer_is_not_given_an_option_it_lacks(self, m, monkeypatch, capsys):
+        def older(repo, commit, paths):
+            return {p: _file(m, p).replace(b"--expect", b"--none") for p in paths}
+
+        monkeypatch.setattr(setup_cli, "files_at", older)
+        _run(m)
+        out = capsys.readouterr().out
+        assert "--expect" not in out
+        assert "shasum -a 256 -c -" in _printed(out)[-1]
 
 
 class TestCommandLine:

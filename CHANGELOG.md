@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`install-runtime.sh` keeps its copy private until it is locked down and checked,** and takes `--expect` with the hashes of the build. `phlegyas-setup` passes them, so a build that changed after it was made is refused before anything is put in place, not reported afterwards.
+- **The by-hand install steps in `deploy/README.md` now compare the root-owned scripts with the release** before you run them.
+
+**Install the root-owned scripts again** with this release: `install-runtime.sh` changed. `phlegyas-setup` prints the commands.
+
 ### Changed
 
 - **The guard's log no longer says a human approved a call when it can't know.** In blocking mode, an approval without a valid signature is logged as `tier3_unsigned_approved`, with the name from the queue file in `claimed_by`. Before, it was `tier3_human_approved`, `tier3_supervisor_approved` or `tier3_responder_approved`. Only a human's approval can be signed today, so supervisor and responder approvals always get the new tier. An unsigned denial keeps its tier and also gets `claimed_by`. **If you filter `guard.jsonl` on those tiers, update the filter.** What gets approved hasn't changed.
