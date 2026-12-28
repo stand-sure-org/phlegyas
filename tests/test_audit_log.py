@@ -118,6 +118,28 @@ class TestRecords:
         assert rec["tier"] == tier
         assert rec.get("claimed_by") == (None if signed else decided_by)
 
+    @pytest.mark.parametrize("payload", [SAFE, DANGEROUS, AMBIGUOUS])
+    def test_session_id_is_recorded(self, home, payload):
+        sid = "8c8baa8c-322f-4120-bad4-f5bf2d1d9e54"
+        _run({**payload, "session_id": sid}, home)
+        (rec,) = _lines(home)
+        assert rec["session_id"] == sid
+
+    @pytest.mark.parametrize("sid", [None, 7, {"a": 1}, "", "a b", "x\ny", "x" * 65, "../x"])
+    def test_an_odd_session_id_is_left_out(self, home, sid):
+        assert _run({**SAFE, "session_id": sid}, home) == 0
+        (rec,) = _lines(home)
+        assert "session_id" not in rec
+
+    def test_agy_conversation_is_the_session_id(self, home):
+        from phlegyas import agy_guard
+
+        call = {"name": "run_command", "args": {"CommandLine": "ls"}}
+        raw = json.dumps({"toolCall": call, "conversationId": "c0ffee00-0000"})
+        agy_guard._record({"HOME": str(home)}, raw, {"decision": "ask"})
+        (rec,) = _lines(home)
+        assert rec["session_id"] == "c0ffee00-0000"
+
     def test_agent_context_is_recorded(self, home):
         _run(SAFE, home, CYGNUS_AGENT_ID="agent-7", CYGNUS_TASK_ID="t-1")
         (rec,) = _lines(home)

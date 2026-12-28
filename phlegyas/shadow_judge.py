@@ -328,6 +328,7 @@ def judge(
     return {
         "ts": _now(),
         "guard_ts": line.get("ts"),
+        "session_id": line.get("session_id"),
         "tool": line.get("tool"),
         "judged_as": line.get("judged_as"),
         "input": line.get("input"),
