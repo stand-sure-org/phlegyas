@@ -322,7 +322,8 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `tier3_unsigned_approved` is a blocking-mode approval without a valid signature. Any process running
   as you could have written it, the waiting agent included, so the tier names nobody; `claimed_by` holds
   the name the queue file gave. Only a signed approval is logged as `tier3_human_approved` or
-  `tier3_supervisor_approved`. Denials, and timeouts (`tier3_human_denied`), keep their names.
+  `tier3_supervisor_approved`, and supervisors can't sign yet, so the latter doesn't occur today.
+  Denials keep their names (a timeout is `tier3_human_denied`); an unsigned one has `claimed_by` too.
 - `mode` is the approval mode the guard applied (`advisory` or `blocking`), and
   `noninteractive` whether it took the session for an unattended one (a `CYGNUS_*` ID,
   `PHLEGYAS_NONINTERACTIVE`, or an `sdk*` entrypoint). `entrypoint` is

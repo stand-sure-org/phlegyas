@@ -479,7 +479,7 @@ Approval decisions appear in `audit.jsonl` with these tier values:
 - `tier3_needs_human_human_approved` — Human approved via `submit_approval`
 - `tier3_needs_human_human_denied` — Human denied via `submit_approval`
 
-The guard's own log (`~/Library/Logs/phlegyas/guard.jsonl`) names who approved a blocking-mode call only when the approval was signed: `tier3_human_approved`, `tier3_supervisor_approved`. Any other approval is `tier3_unsigned_approved`, with the unproven name in `claimed_by`. Denials are `tier3_human_denied` (timeouts too), `tier3_supervisor_denied` or `tier3_responder_denied`.
+The guard's own log (`~/Library/Logs/phlegyas/guard.jsonl`) names who approved a blocking-mode call only when the approval was signed: `tier3_human_approved` (and `tier3_supervisor_approved`, once supervisors can sign). Any other approval is `tier3_unsigned_approved`, with the unproven name in `claimed_by`. Denials are `tier3_human_denied` (timeouts too), `tier3_supervisor_denied` or `tier3_responder_denied`.
 
 ### Setup Guide
 

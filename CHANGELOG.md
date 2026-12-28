@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The guard's log no longer says a human approved a call when it can't know.** In blocking mode, an approval without a valid signature is logged as `tier3_unsigned_approved`, with the name from the queue file in `claimed_by`. Before, it was `tier3_human_approved`, `tier3_supervisor_approved` or `tier3_responder_approved`. The first two now need a signature, and the last is gone, because the responder doesn't sign. **If you filter `guard.jsonl` on those tiers, update the filter.** What gets approved hasn't changed.
+- **The guard's log no longer says a human approved a call when it can't know.** In blocking mode, an approval without a valid signature is logged as `tier3_unsigned_approved`, with the name from the queue file in `claimed_by`. Before, it was `tier3_human_approved`, `tier3_supervisor_approved` or `tier3_responder_approved`. Only a human's approval can be signed today, so supervisor and responder approvals always get the new tier. An unsigned denial keeps its tier and also gets `claimed_by`. **If you filter `guard.jsonl` on those tiers, update the filter.** What gets approved hasn't changed.
 - **`phlegyas-setup` says when approvals aren't signed.** With a blocking policy and `require_signed_decisions` below `enforce`, any process running as you can approve a waiting call, the agent included.
 
 ### Fixed
