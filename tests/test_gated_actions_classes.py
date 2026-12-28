@@ -237,3 +237,40 @@ def test_compound_delete_cannot_hide_behind_a_merge(monkeypatch) -> None:
 def test_other_host_calls_are_gated(command, cls) -> None:
     action = _bash(command)
     assert action is not None and cls in action.classes and not action.plain
+
+
+@pytest.mark.parametrize(
+    ("command", "cls"),
+    [
+        ("gh api -X DELETE repos/:owner/:repo", "repo_delete"),
+        ("gh api -X DELETE repos/{owner}/{repo}", "repo_delete"),
+        ("gh api -iX DELETE repos/o/n/git/refs/heads/x", "api_delete"),
+        ("gh api -X GET -X DELETE repos/o/n", "repo_delete"),
+        ("gh api -X DELETE 'repos/o/n?x=1'", "repo_delete"),
+        ("gh api -X DELETE 'repos/o/n?x=/pulls/5/merge'", "repo_delete"),
+        ("gh api -X \\\n DELETE repos/o/n", "repo_delete"),
+        ("gh api repos/o/n/rulesets -fname=x", "ruleset_write"),
+        ("gh api repos/:owner/:repo/rulesets -iFname=x", "ruleset_write"),
+        ("echo x | gh api repos/o/n/rulesets -fname=x", "ruleset_write"),
+        ("curl -sX DELETE https://api.github.com/repos/o/n", "repo_delete"),
+        ("curl --request PUT https://api.github.com/repos/o/n/rulesets/7", "ruleset_write"),
+        ("curl https://api.github.com/repos/o/n/rulesets -d @r.json", "ruleset_write"),
+        ("curl --json @r.json https://api.github.com/repos/o/n/rulesets", "ruleset_write"),
+    ],
+)
+def test_common_spellings_of_writes_are_found(command, cls) -> None:
+    action = _bash(command)
+    assert action is not None and cls in action.classes and not action.plain
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl -fsSL https://api.github.com/repos/o/n/rulesets",
+        "gh api -i repos/:owner/:repo/rulesets",
+        "gh api -X DELETE -X GET repos/o/n/rulesets",
+        "gh api repos/o/n/rulesets \\\n --jq '.[].name'",
+    ],
+)
+def test_common_spellings_of_reads_are_not_gated(command) -> None:
+    assert _bash(command) is None

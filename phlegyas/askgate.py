@@ -167,6 +167,27 @@ def _github_repo(repo: str) -> str | None:
     return f"{owner}/{name}".lower() if name else None
 
 
+def implicit_target(role: Role, env: Mapping[str, str]) -> str | None:
+    """Where ``gh`` sends a merge that names no repository, or None if we can't be sure.
+
+    ``gh`` prefers ``GH_REPO``, then the default set with ``gh repo set-default``, then an
+    ``upstream`` remote over ``origin``. So it is the session's repo only when ``origin`` is the
+    only remote and nothing else can add or choose one.
+    """
+    if role.repo is None or role.github_repo is None or env.get("GH_REPO"):
+        return None
+    common = _git_common_dir(role.repo)
+    config = _read_small(os.path.join(common, "config")) if common else None
+    if not config or len(config.encode("utf-8", "replace")) >= _MAX_GIT_FILE:
+        return None  # may be cut
+    if len(re.findall(r"(?i)\[\s*remote\b", config)) != 1:
+        return None
+    if re.search(r"(?i)\[\s*include|worktreeconfig", config):
+        return None
+    chosen = re.findall(r"(?i)gh-resolved\s*=\s*(\S*)", config)
+    return role.github_repo if all(c == "base" for c in chosen) else None
+
+
 # ----------------------------------------------------------------------
 # Standing rules
 # ----------------------------------------------------------------------
