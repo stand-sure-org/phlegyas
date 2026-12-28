@@ -98,7 +98,8 @@ class PendingApproval:
     reason: str = ""
     confidence: float | None = None
     tier: str = ""
-    # Risk label and its provenance; see phlegyas.risk. Never read back from a file.
+    # Risk label and its provenance; see phlegyas.risk. One read back from a file has source
+    # NONE, so it can only raise the risk.
     category: str | None = None
     category_source: str = CategorySource.NONE
     workflow_id: str | None = None
@@ -1148,6 +1149,11 @@ async def handle_get_approval_stats(arguments: dict[str, Any]) -> list[TextConte
         ]
 
 
+# The label of an approval whose approver only said who they were: any client of this server
+# can call submit_approval or supervisor_approve with any name. Same label as in guard.jsonl.
+_UNSIGNED = "tier3_unsigned_approved"
+
+
 def _unsigned_approval_refused(pending: PendingApproval, by: str) -> list[TextContent] | None:
     """Under enforce, approvals need a signed decision file (DESIGN section 5.8).
 
@@ -1231,14 +1237,13 @@ async def handle_submit_approval(arguments: dict[str, Any]) -> list[TextContent]
         pending.tool_name,
         pending.input_data,
         final_decision,
-        f"{pending.tier}_human_{'approved' if decision == 'approve' else 'denied'}",
-        f"Human decision by {approver_id}: {reason}"
-        if reason
-        else f"Human decision by {approver_id}",
+        _UNSIGNED if decision == "approve" else f"{pending.tier}_human_denied",
+        f"submit_approval, claimed to be human {approver_id}" + (f": {reason}" if reason else ""),
         pending.confidence,
         was_overridden=True,
         override_decision=decision,
         override_by=f"human:{approver_id}",
+        claimed_by=f"human:{approver_id}",
         delegation_phase="human",
     )
 
@@ -1501,7 +1506,7 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
 
     # approve or deny — resolve the request
     final_decision = "allow" if decision == "approve" else "deny"
-    tier_label = "tier3_supervisor_approved" if decision == "approve" else "tier3_supervisor_denied"
+    tier_label = _UNSIGNED if decision == "approve" else "tier3_supervisor_denied"
 
     # Update pending approval fields
     pending.resolved_at = datetime.now(UTC)
@@ -1530,6 +1535,7 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
         was_overridden=True,
         override_decision=decision,
         override_by=f"supervisor:{supervisor_id}",
+        claimed_by=f"supervisor:{supervisor_id}",
         delegation_phase="supervisor",
     )
 

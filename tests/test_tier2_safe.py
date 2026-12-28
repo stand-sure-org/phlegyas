@@ -924,3 +924,16 @@ def test_sed_print_ranges_still_approved(plain_detector, command):
 )
 def test_git_reads_that_write_files_are_not_auto_approved(plain_detector, command):
     assert plain_detector.is_safe("Bash", {"command": command}) == (False, None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("where", [".git", ".git/HEAD"])
+def test_a_pipe_in_place_of_git_files_is_no_repository_and_does_not_hang(tmp_path, where):
+    import os
+
+    from phlegyas.tier2_safe import _is_repo
+
+    pipe = tmp_path / where
+    pipe.parent.mkdir(exist_ok=True)
+    os.mkfifo(pipe)
+    assert _is_repo(str(tmp_path)) is False

@@ -701,3 +701,36 @@ class TestEnhancedAuditFields:
         assert entry["override_decision"] == "approve"
         assert entry["override_by"] == "supervisor:cygnus-001"
         assert entry["delegation_phase"] == "supervisor"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("decision", "tier"),
+    [("approve", "tier3_unsigned_approved"), ("deny", "tier3_needs_human_human_denied")],
+)
+async def test_submit_approval_does_not_vouch_for_the_name_it_was_given(decision, tier):
+    """Any client of the server can call it with any approver_id."""
+    from datetime import UTC, datetime, timedelta
+
+    from phlegyas.approver_mcp import PendingApproval, handle_submit_approval, state
+
+    now = datetime.now(UTC)
+    state.pending_approvals["label-1"] = PendingApproval(
+        request_id="label-1", tool_name="Bash", input_data={"command": "x"}, reason="r",
+        confidence=0.5, tier="tier3_needs_human", created_at=now,
+        expires_at=now + timedelta(minutes=5),
+    )  # fmt: skip
+    try:
+        with (
+            patch("phlegyas.approver_mcp.write_audit_log") as audit,
+            patch.object(state, "file_queue", None),
+        ):
+            await handle_submit_approval(
+                {"request_id": "label-1", "decision": decision, "approver_id": "chris"}
+            )
+    finally:
+        state.pending_approvals.pop("label-1", None)
+        state.resolved_approvals.pop("label-1", None)
+    assert audit.call_args[0][3] == tier
+    assert audit.call_args[1]["claimed_by"] == "human:chris"
+    assert "claimed" in audit.call_args[0][4]

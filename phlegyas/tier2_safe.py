@@ -1201,6 +1201,15 @@ def _working_dir(project_root: str | None) -> str | None:
 _HEAD_RE = re.compile(r"(ref: refs/\S+|[0-9a-f]{40}|[0-9a-f]{64})\s*")
 
 
+def _read_start(path: str, size: int) -> bytes:
+    """The first bytes of a regular file, else OSError. Opening a pipe doesn't wait."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with open(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        return f.read(size)
+
+
 def _is_repo(path: str) -> bool:
     """True if `path` holds a real git repository: a ``.git`` directory with a
     valid ``HEAD``, or a ``.git`` file pointing elsewhere (``gitdir: …``), as a
@@ -1209,15 +1218,10 @@ def _is_repo(path: str) -> bool:
     git = os.path.join(path, ".git")
     try:
         if os.path.isdir(git) and not os.path.islink(git):
-            head_file = os.path.join(git, "HEAD")
-            if not os.path.isfile(head_file):  # opening a pipe would hang
-                return False
-            with open(head_file, "rb") as f:
-                head = f.read(200).decode("ascii", "replace")
-            return bool(_HEAD_RE.fullmatch(head))
-        if os.path.isfile(git) and not os.path.islink(git):
-            with open(git, "rb") as f:
-                return f.read(8) == b"gitdir: "
+            head = _read_start(os.path.join(git, "HEAD"), 200)
+            return bool(_HEAD_RE.fullmatch(head.decode("ascii", "replace")))
+        if not os.path.islink(git):
+            return _read_start(git, 8) == b"gitdir: "
     except OSError:
         return False
     return False
