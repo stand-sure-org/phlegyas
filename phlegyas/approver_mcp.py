@@ -758,7 +758,11 @@ async def handle_permissions_approve(arguments: dict[str, Any]) -> list[TextCont
         )
         behavior = "allow" if slack_decision == "allow" else "deny"
         tier_label = "tier3_slack_approved" if slack_decision == "allow" else "tier3_slack_denied"
-        message = f"Slack human decision: {slack_decision} — {tier_result.reason}"
+        if slack_decision == "too_long":
+            tier_label = "tier3_needs_human"
+            message = f"Too long to approve in Slack; nobody was asked. {tier_result.reason}"
+        else:
+            message = f"Slack human decision: {slack_decision} — {tier_result.reason}"
         write_audit_log(
             tool_name,
             input_data,

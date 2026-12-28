@@ -42,6 +42,19 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Slack allows 3000 characters in a text object and 150 in a header.
+INPUT_MAX_CHARS = 2900
+REASONING_MAX_CHARS = 1000
+TOOL_NAME_MAX_CHARS = 100
+# What decides the risk is shown first, whatever order the agent sent it in.
+FIRST_KEYS = ("command", "file_path", "notebook_path", "url")
+
+
+def _plain(text: str) -> dict[str, Any]:
+    """Text Slack shows as written: agent-chosen text must not be able to add formatting."""
+    return {"type": "plain_text", "text": text, "emoji": False}
+
+
 # Soft imports — slack_sdk is optional
 try:
     from slack_sdk import WebClient
@@ -217,7 +230,8 @@ class SlackApprovalService:
             timeout_seconds: Override default timeout. Falls back to self.timeout_seconds.
 
         Returns:
-            "allow" if the human approved, "deny" if denied or timed out.
+            "allow" if the human approved, "deny" if denied or timed out, "too_long" if the
+            call can't be shown in full: it is posted without buttons, and nobody is waited for.
         """
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
         message_ts: str | None = None
@@ -232,6 +246,9 @@ class SlackApprovalService:
             )
             message_ts = response["ts"]
             logger.info("Sent approval request to Slack: ts=%s", message_ts)
+
+            if not any(b.get("block_id") == "approval_actions" for b in blocks):
+                return "too_long"
 
             # Cache the blocks for _update_message_with_decision
             self._posted_blocks[message_ts] = blocks
@@ -349,7 +366,7 @@ class SlackApprovalService:
         reasoning: str,
         category: str,
     ) -> list[dict[str, Any]]:
-        """Build a Slack Block Kit message with Approve/Deny buttons."""
+        """Build a Slack Block Kit message, with Approve/Deny buttons if it shows the whole call."""
 
         risk_emoji = {
             "benign": "✅",
@@ -358,69 +375,62 @@ class SlackApprovalService:
             "critical": "🔴",
         }.get(category, "❓")
 
-        input_str = json.dumps(input_data, indent=2)
-        if len(input_str) > 500:
-            input_str = input_str[:497] + "..."
+        # ASCII JSON: characters that could reorder or hide text appear as \uXXXX.
+        ordered = {k: input_data[k] for k in FIRST_KEYS if k in input_data} | input_data
+        input_str = json.dumps(ordered, indent=2, default=str)
+        cut = len(input_str) > INPUT_MAX_CHARS or len(tool_name) > TOOL_NAME_MAX_CHARS
+        if len(input_str) > INPUT_MAX_CHARS:
+            input_str = input_str[: INPUT_MAX_CHARS - 3] + "..."
+        tool_name = tool_name[:TOOL_NAME_MAX_CHARS]
 
         timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-        return [
-            {
-                "type": "header",
-                "text": {
-                    "type": "plain_text",
-                    "text": f"{risk_emoji} Permission Request: {tool_name}",
-                },
-            },
+        if cut:
+            footer = "Too long to show here in full, so it can't be approved in Slack."
+        else:
+            footer = f"⏱️ Auto-denies in {self.timeout_seconds // 60} minutes | {timestamp}"
+
+        blocks: list[dict[str, Any]] = [
+            {"type": "header", "text": _plain(f"{risk_emoji} Permission Request: {tool_name}")},
             {"type": "divider"},
             {
                 "type": "section",
-                "fields": [
-                    {"type": "mrkdwn", "text": f"*Tool:*\n`{tool_name}`"},
-                    {"type": "mrkdwn", "text": f"*Risk Category:*\n`{category}`"},
-                ],
+                "fields": [_plain(f"Tool:\n{tool_name}"), _plain(f"Risk Category:\n{category}")],
             },
             {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*Reasoning:*\n{reasoning}"},
+                "block_id": "approval_input",
+                "expand": True,  # else Slack may fold the end behind "See more"
+                "text": _plain(f"Input:\n{input_str}"),
             },
-            {
-                "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*Input:*\n```{input_str}```"},
-            },
+            {"type": "section", "text": _plain(f"Reasoning:\n{reasoning[:REASONING_MAX_CHARS]}")},
             {"type": "divider"},
-            {
-                "type": "actions",
-                "block_id": "approval_actions",
-                "elements": [
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "✅ Approve"},
-                        "style": "primary",
-                        "value": "allow",
-                        "action_id": "approve_permission",
-                    },
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "❌ Deny"},
-                        "style": "danger",
-                        "value": "deny",
-                        "action_id": "deny_permission",
-                    },
-                ],
-            },
-            {
-                "type": "context",
-                "elements": [
-                    {
-                        "type": "mrkdwn",
-                        "text": (
-                            f"⏱️ Auto-denies in {self.timeout_seconds // 60} minutes | {timestamp}"
-                        ),
-                    }
-                ],
-            },
         ]
+        if not cut:
+            blocks.append(
+                {
+                    "type": "actions",
+                    "block_id": "approval_actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "✅ Approve"},
+                            "style": "primary",
+                            "value": "allow",
+                            "action_id": "approve_permission",
+                        },
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "❌ Deny"},
+                            "style": "danger",
+                            "value": "deny",
+                            "action_id": "deny_permission",
+                        },
+                    ],
+                }
+            )
+        blocks.append({"type": "context", "elements": [_plain(footer)]})
+        return blocks
 
     def _handle_interaction(self, client: "SocketModeClient", req: "SocketModeRequest") -> None:
         """

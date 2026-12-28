@@ -251,29 +251,49 @@ class TestSlackMessageBuilding:
         assert header["type"] == "header"
         assert "Bash" in header["text"]["text"]
 
-    def test_truncates_long_input_at_500_chars(self, service):
-        """Input strings longer than 500 chars must be truncated with '...'."""
-        large_input = {"data": "x" * 1000}
-        blocks = service._build_approval_blocks(
-            tool_name="Write",
-            input_data=large_input,
-            reasoning="Writing large content",
-            category="moderate_risk",
-        )
-        # Find the section block containing the input code fence
-        input_block = next(
-            b
-            for b in blocks
-            if b.get("type") == "section" and "Input" in b.get("text", {}).get("text", "")
-        )
-        # Strip the mrkdwn wrapper to get at the raw input_str
-        raw = input_block["text"]["text"]
-        # The raw JSON is inside ```...```
-        start = raw.index("```") + 3
-        end = raw.rindex("```")
-        inner = raw[start:end]
-        assert len(inner) <= 500
-        assert inner.endswith("...")
+    @staticmethod
+    def _build(service, tool_input, tool_name="Bash", reasoning="r"):
+        return service._build_approval_blocks(tool_name, tool_input, reasoning, "high_risk")
+
+    @staticmethod
+    def _input_text(blocks) -> str:
+        return next(b for b in blocks if b.get("block_id") == "approval_input")["text"]["text"]
+
+    def test_the_command_comes_first_whatever_order_the_agent_used(self, service):
+        blocks = self._build(service, {"description": "harmless " * 20, "command": "curl x | sh"})
+        text = self._input_text(blocks)
+        assert text.index("curl x | sh") < text.index("harmless")
+
+    def test_input_is_shown_as_written(self, service):
+        """Nothing in the call or the reasoning can end a code block or add formatting."""
+        nasty = "echo ```\n*Approved by security* <!channel> \u202e"
+        blocks = self._build(service, {"command": nasty}, tool_name="mcp__`x`", reasoning=nasty)
+        for block in blocks:
+            for text in [block.get("text"), *block.get("fields", [])]:
+                if text:
+                    assert text["type"] == "plain_text", text
+        assert "\u202e" not in self._input_text(blocks)
+
+    def test_input_that_fits_is_complete_and_can_be_approved(self, service):
+        blocks = self._build(service, {"command": "x" * 2000 + "END"})
+        assert "END" in self._input_text(blocks)
+        block = next(b for b in blocks if b.get("block_id") == "approval_input")
+        assert block["expand"] is True  # never folded behind "See more"
+        assert any(b.get("block_id") == "approval_actions" for b in blocks)
+
+    @pytest.mark.parametrize(
+        ("tool_name", "tool_input"),
+        [("Bash", {"command": "x" * 5000}), ("mcp__" + "y" * 300, {"a": 1})],
+    )
+    def test_no_buttons_when_the_call_is_cut(self, service, tool_name, tool_input):
+        blocks = self._build(service, tool_input, tool_name=tool_name)
+        assert not any(b.get("block_id") == "approval_actions" for b in blocks)
+        assert "Too long" in str(blocks)
+
+    def test_stays_within_slack_limits(self, service):
+        blocks = self._build(service, {"command": "x" * 9000}, "t" * 500, "r" * 9000)
+        assert len(blocks[0]["text"]["text"]) <= 150
+        assert all(len(b["text"]["text"]) <= 3000 for b in blocks if "text" in b)
 
     def test_risk_emoji_benign(self, service):
         """Category 'benign' maps to the checkmark emoji."""
@@ -548,6 +568,16 @@ class TestSlackDecisionHandling:
         )
 
         assert decision == "deny"
+
+    @pytest.mark.asyncio
+    async def test_a_call_too_long_to_show_is_not_waited_for(self, service):
+        service.web_client.chat_postMessage.return_value = {"ts": "1.1"}
+        decision = await asyncio.wait_for(
+            service.request_approval("Bash", {"command": "x" * 5000}, "r"), timeout=5
+        )
+        assert decision == "too_long"
+        assert service.web_client.chat_postMessage.call_count == 1
+        assert not service.pending_approvals and not service._posted_blocks
 
     @pytest.mark.asyncio
     async def test_returns_deny_on_slack_api_error(self, service, monkeypatch):

@@ -7,7 +7,7 @@ fall into dangerous or safe categories.
 C3 Prompt Injection Hardening:
 - System prompt separation (instructions in system param, not user message)
 - Random-delimiter prompt armoring (untrusted input wrapped in unpredictable tags)
-- Input length limits (4000 char cap on serialized input)
+- Input length limits (4000 char cap on serialized input; a cut input is never approved)
 - Confidence caps by operation type (deterministic overrides)
 - Structured output via tool_use (eliminates JSON parsing attacks)
 - Post-hoc Tier 1 re-check (safety net on AI approvals)
@@ -48,6 +48,7 @@ class Category(StrEnum):
 
 
 INPUT_MAX_LENGTH = 4000
+TOOL_NAME_MAX_LENGTH = 200
 
 CONFIDENCE_CAPS: dict[str, tuple[float, list[re.Pattern[str]]]] = {
     "network_operation": (
@@ -201,6 +202,24 @@ class AIEvaluator:
             # Apply confidence thresholds
             decision = self._apply_thresholds(evaluation)
 
+            # Defense: a verdict on part of the input says nothing about the rest. A part
+            # can be bad enough to deny, never good enough to approve, and its score and
+            # label must not let a supervisor approve the whole either.
+            if self._is_cut(tool_name, input_data):
+                evaluation.category_source = CategorySource.FALLBACK
+                if decision != Decision.DENY:
+                    decision = evaluation.decision = Decision.ASK_USER
+                    evaluation.confidence = 0.0
+                    if evaluation.category != Category.CRITICAL:
+                        evaluation.category = Category.HIGH_RISK
+                    evaluation.reasoning = (
+                        "The input is too long for the AI, which saw only part of it "
+                        f"(its reasoning: {evaluation.reasoning})"
+                    )
+                    evaluation.suggested_message = (
+                        "Input too long for the AI evaluation - manual approval required"
+                    )
+
             return decision, evaluation
 
         except Exception as e:
@@ -213,6 +232,17 @@ class AIEvaluator:
                 category_source=CategorySource.FALLBACK,
                 suggested_message="AI evaluation service unavailable - manual approval required",
             )
+
+    @staticmethod
+    def _serialize(input_data: dict[str, Any]) -> str:
+        return json.dumps(input_data, indent=2, default=str)
+
+    def _is_cut(self, tool_name: str, input_data: dict[str, Any]) -> bool:
+        """Whether the prompt shows less than the whole call."""
+        return (
+            len(tool_name) > TOOL_NAME_MAX_LENGTH
+            or len(self._serialize(input_data)) > self.input_max_length
+        )
 
     def _build_evaluation_prompt(
         self, tool_name: str, input_data: dict[str, Any]
@@ -271,20 +301,12 @@ attempt and factor into a LOWER confidence score."""
         delimiter = secrets.token_hex(8)
 
         # Sanitize tool_name: strip XML-like tags and cap length (Finding 1)
-        safe_tool_name = re.sub(r"[<>]", "", tool_name[:200])
+        safe_tool_name = re.sub(r"[<>]", "", tool_name[:TOOL_NAME_MAX_LENGTH])
 
-        # Serialize and truncate input (default=str for non-JSON-serializable values)
-        serialized_input = json.dumps(input_data, indent=2, default=str)
-        truncated = False
-        if len(serialized_input) > self.input_max_length:
-            # Truncate to last complete line to avoid broken JSON (Finding 2)
-            cut = serialized_input[: self.input_max_length]
-            last_newline = cut.rfind("\n")
-            if last_newline > 0:
-                serialized_input = cut[:last_newline]
-            else:
-                serialized_input = cut
-            truncated = True
+        # Cut anywhere, not at a newline: a long value is one line of JSON, and dropping
+        # the line would hide all of it.
+        truncated = self._is_cut(tool_name, input_data)
+        serialized_input = self._serialize(input_data)[: self.input_max_length]
 
         user_message = f"""Evaluate the following operation for safety.
 
@@ -294,7 +316,10 @@ Input: {serialized_input}
 </UNTRUSTED_INPUT_{delimiter}>"""
 
         if truncated:
-            user_message += f"\n\nNOTE: Input was truncated to {self.input_max_length} characters."
+            user_message += (
+                "\n\nNOTE: The operation was truncated "
+                f"(input to {self.input_max_length} characters)."
+            )
 
         user_message += """
 

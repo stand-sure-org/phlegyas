@@ -9,12 +9,14 @@ evaluation pipeline.
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from phlegyas.approver_mcp import (
     PendingApproval,
+    TierResult,
+    handle_permissions_approve,
     handle_submit_approval,
     handle_supervisor_approve,
     pending_approvals,
@@ -24,7 +26,7 @@ from phlegyas.approver_mcp import (
 )
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 from phlegyas.tier2_safe import SafeOperationDetector
-from phlegyas.tier3_ai import AIEvaluator
+from phlegyas.tier3_ai import AIEvaluator, EvaluationResult
 
 
 async def evaluate_permission(
@@ -204,6 +206,25 @@ class TestPermissionApprovalFlow:
             assert (
                 "AI evaluation failed" in result["message"] or "human approval" in result["message"]
             )
+
+    @pytest.mark.asyncio
+    async def test_a_call_too_long_for_slack_is_denied_and_says_so(self):
+        evaluation = EvaluationResult(
+            decision="ask_user", category="benign", reasoning="why", confidence=0.9
+        )
+        tiers = TierResult("tier3_needs_human", "ask_user", "why", 0.9, evaluation)
+        slack = MagicMock(request_approval=AsyncMock(return_value="too_long"))
+        with (
+            patch("phlegyas.approver_mcp._evaluate_tiers", AsyncMock(return_value=tiers)),
+            patch.object(state, "slack_service", slack),
+            patch("phlegyas.approver_mcp.write_audit_log") as audit,
+        ):
+            reply = await handle_permissions_approve({"tool_name": "Bash", "input": {}})
+        result = json.loads(reply[0].text)
+        assert result["behavior"] == "deny"
+        assert "Too long to approve in Slack" in result["message"]
+        assert "human decision" not in result["message"]
+        assert audit.call_args.args[2:4] == ("deny", "tier3_needs_human")  # nobody was asked
 
     # Audit Logging Tests
 

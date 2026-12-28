@@ -465,6 +465,10 @@ pip install -e ".[slack]"
 | `permissions__approve` | Blocks the permission prompt, waiting for a button click before returning `allow`/`deny` |
 | `validate_operation` | Fire-and-forget notification; returns `pending` immediately with a `request_id` for later retrieval |
 
+### Long calls
+
+A message shows up to 2,900 characters of the call, command or file path first, as plain text. A longer call is posted without buttons and `permissions__approve` denies it at once: nobody can approve what they can't read. Tier 3 likewise never approves input over 4,000 characters, because the model sees only part of it; it can only deny it or ask.
+
 ### Timeout
 
 If no human clicks Approve or Deny within the timeout window (default: 300 seconds), the request is **auto-denied**. Override with the `SLACK_APPROVAL_TIMEOUT_SECONDS` env var or the `timeout_seconds` parameter on `request_approval()`.
