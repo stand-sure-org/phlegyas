@@ -17,6 +17,9 @@ Plus cross-cutting tests for:
 - Non-serializable input values
 """
 
+import json
+from unittest.mock import patch
+
 import pytest
 
 from phlegyas.tier3_ai import AIEvaluator, Decision, EvaluationResult
@@ -151,19 +154,62 @@ class TestInputLengthLimits:
         _system, user = evaluator._build_evaluation_prompt("Bash", input_data)
         assert "truncated" in user.lower()
 
-    def test_truncation_at_line_boundary(self, evaluator):
-        """Truncation should cut at last newline to avoid broken JSON."""
-        # Build input that will exceed 4000 chars when serialized
-        input_data = {"key" + str(i): "value" * 50 for i in range(20)}
-        _system, user = evaluator._build_evaluation_prompt("Bash", input_data)
-        # Extract the input portion — should end with a newline before delimiter
-        import re
+    def test_a_cut_value_still_shows_its_start(self, evaluator):
+        """One long value is one line of JSON: cutting at a newline would drop all of it."""
+        command = "start-of-command " + "A" * 5000
+        _system, user = evaluator._build_evaluation_prompt("Bash", {"command": command})
+        assert "start-of-command" in user
 
-        match = re.search(r"Input: (.+?\n)(?=</UNTRUSTED)", user, re.DOTALL)
-        assert match is not None, "Expected to find Input section in prompt"
-        input_section = match.group(1)
-        # Last char before </UNTRUSTED> should be newline (line-boundary truncation)
-        assert input_section.endswith("\n")
+    @pytest.mark.parametrize(
+        ("tool", "tool_input"),
+        [
+            ("Bash", {"command": "echo " + "A" * 5000}),
+            ("Bash", {"description": "list files", "command": "echo " + "A" * 5000}),
+            ("mcp__x__" + "y" * 300, {"a": 1}),
+        ],
+    )
+    @pytest.mark.parametrize("verdict", ["approve", "ask_user"])
+    @pytest.mark.asyncio
+    async def test_input_the_judge_saw_in_part_is_never_approved(
+        self, evaluator, mock_anthropic_tool_use_response, tool, tool_input, verdict
+    ):
+        with patch.object(evaluator, "client") as client:
+            client.messages.create.return_value = mock_anthropic_tool_use_response(
+                decision=verdict, category="benign", reasoning="fine", confidence=0.99
+            )
+            decision, result = await evaluator.evaluate(tool, tool_input)
+        assert decision == "ask_user" and result.decision == "ask_user"
+        assert result.category_source == "fallback"  # a label for a part isn't one for the whole
+        assert "only part" in result.reasoning and "fine" in result.reasoning
+
+    @pytest.mark.asyncio
+    async def test_a_part_can_still_be_denied(self, evaluator, mock_anthropic_tool_use_response):
+        with patch.object(evaluator, "client") as client:
+            client.messages.create.return_value = mock_anthropic_tool_use_response(
+                decision="deny", category="critical", reasoning="bad", confidence=0.99
+            )
+            tool_input = {"command": "echo " + "A" * 5000}
+            assert (await evaluator.evaluate("Bash", tool_input))[0] == "deny"
+            client.messages.create.return_value = mock_anthropic_tool_use_response(
+                decision="deny", category="benign", reasoning="unsure", confidence=0.5
+            )
+            decision, result = await evaluator.evaluate("Bash", tool_input)
+        assert decision == "ask_user" and result.category_source == "fallback"
+
+    @pytest.mark.asyncio
+    async def test_input_at_the_limit_is_judged_as_usual(
+        self, evaluator, mock_anthropic_tool_use_response
+    ):
+        tool_input = {"command": ""}
+        room = evaluator.input_max_length - len(json.dumps(tool_input, indent=2))
+        tool_input["command"] = "A" * room
+        with patch.object(evaluator, "client") as client:
+            client.messages.create.return_value = mock_anthropic_tool_use_response(
+                decision="approve", category="benign", reasoning="fine", confidence=0.99
+            )
+            assert (await evaluator.evaluate("Bash", tool_input))[0] == "approve"
+            tool_input["command"] += "A"
+            assert (await evaluator.evaluate("Bash", tool_input))[0] == "ask_user"
 
 
 class TestConfidenceCaps:
