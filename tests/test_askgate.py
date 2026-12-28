@@ -107,11 +107,31 @@ def test_no_github_repo(tmp_path, home, url) -> None:
     assert role.repo == str(repo) and role.github_repo is None
 
 
-def test_last_origin_url_wins(tmp_path, home) -> None:
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "\turl = https://github.com/a/b.git\n",
+        "\tURL = https://github.com/a/b.git\n",
+        "\turl = https://github.com/a/b.git ; note\n",
+        "\turl=\n",
+        '[remote "origin"]\n\turl = https://github.com/a/b.git\n',
+        '\tpushurl = https://github.com/a/b.git\n[core]\n[remote "origin"] url = x\n',
+    ],
+)
+def test_two_origin_urls_mean_no_repo(tmp_path, home, extra) -> None:
+    """git and gh fetch from the first and push to all: no single answer is right."""
     repo = _repo(tmp_path)
     cfg = repo / ".git" / "config"
-    cfg.write_text(cfg.read_text() + '[remote "origin"]\n\turl = https://github.com/a/b.git\n')
-    assert askgate.resolve_role({"cwd": str(repo)}, {}).github_repo == "a/b"
+    cfg.write_text(cfg.read_text() + extra)
+    assert askgate.resolve_role({"cwd": str(repo)}, {}).github_repo is None
+
+
+def test_urls_of_other_sections_do_not_count(tmp_path, home) -> None:
+    repo = _repo(tmp_path)
+    cfg = repo / ".git" / "config"
+    cfg.write_text(cfg.read_text() + '[submodule "x"]\n\turl = https://github.com/a/b.git\n')
+    role = askgate.resolve_role({"cwd": str(repo)}, {})
+    assert role.github_repo == "stand-sure-org/phlegyas"
 
 
 def test_insteadof_rewrites_mean_no_repo(tmp_path, home) -> None:

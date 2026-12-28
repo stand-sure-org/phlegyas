@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from phlegyas import gated_actions as ga
@@ -352,3 +354,21 @@ def test_a_merge_through_an_aliased_shell_is_gated_and_never_covered(monkeypatch
     verdict = guard._judge(json.dumps(payload), {}, policy, seen)
     assert verdict.tier == "gated_action_uncovered"
     assert seen["ctx"]["gated_action"]["covered_by"] is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/rulesets " + "curl " * 40_000,
+        "merge; " + "pr " * 60_000,
+        "pr merge" + " --admi" * 40_000,
+        "merge " + "/pulls/a" * 30_000,
+        "delete " + "-aX " * 40_000,
+        "delete -X DELETE " + "repos/a/b/" * 20_000,
+    ],
+)
+def test_finding_answers_quickly_on_long_input(command) -> None:
+    """A hook that times out may let the call through."""
+    start = time.perf_counter()
+    _bash(command)
+    assert time.perf_counter() - start < 3

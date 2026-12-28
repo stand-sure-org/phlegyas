@@ -99,6 +99,7 @@ _GITHUB_URL = re.compile(
 _REMOTE = re.compile(r'^\s*\[\s*remote\s+"origin"\s*\]\s*$')
 _SECTION = re.compile(r"^\s*\[")
 _URL = re.compile(r"^\s*url\s*=\s*(\S+)\s*$")
+_ANY_URL = re.compile(r"(?i)\burl\s*=")  # git's own reading is looser than _URL
 
 
 def _read_small(path: str) -> str | None:
@@ -146,17 +147,22 @@ def _github_repo(repo: str) -> str | None:
         return None
     in_origin = False
     found: str | None = None
+    urls = 0
     for line in config.splitlines():
         if _REMOTE.match(line):
             in_origin = True
             continue
         if _SECTION.match(line):
-            in_origin = False
+            # A header may have a url on the same line; one of origin's counts too.
+            in_origin = bool(re.search(r'(?i)\[\s*remote\s+"origin"', line))
+        if not in_origin:
             continue
-        url = _URL.match(line) if in_origin else None
+        urls += len(_ANY_URL.findall(line))
+        url = _URL.match(line)
         if url:
-            found = url.group(1)  # git uses the last url of the remote
-    if found is None or re.search(r"(?mi)^\s*insteadof\s*=", config):
+            found = url.group(1)
+    # git and gh fetch from the first url and push to every one, so several mean no one repo.
+    if found is None or urls != 1 or re.search(r"(?mi)^\s*insteadof\s*=", config):
         return None  # url rewrites: the url above may not be where git goes
     m = _GITHUB_URL.match(found)
     if not m or not m.group(2):

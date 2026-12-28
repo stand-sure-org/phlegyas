@@ -47,7 +47,10 @@ _LONG_BOOL = frozenset(
 _PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/\d+/?$")
 _GATED_TEXT = re.compile(r"merge|delete|ruleset", re.IGNORECASE)  # generous pre-filter
 _GRAPHQL_MERGE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge")
-_PR_MERGE_TEXT = re.compile(r"\bpr\b[^;&|\n]*\bmerge\b")
+# One command of a list or pipeline. Words are looked for one after the other in each, since a
+# single pattern with a gap (`pr.*merge`) takes quadratic time when the first word repeats.
+_SEPARATOR = re.compile(r"[;&|\n]")
+_CURL_BODY = re.compile(r"\s(?:-[A-Za-z]*[dFT]|--(?:data|json|form|upload-file))")
 _ADMIN = re.compile(r"(?:^|\s)--admin(?:=\S*)?(?=$|\s)")
 _REPO_DELETE_TEXT = re.compile(r"\brepo\s+delete\b")
 _METHOD_TEXT = r"(?:(?<![\w-])-[A-Za-z]*X[\s=]*|--(?:method|request)[=\s]+)['\"]?"
@@ -59,7 +62,6 @@ _GRAPHQL_REPO_DELETE = re.compile(r"\bdeleteRepository\b")
 _WRITE_TEXT = re.compile(
     _METHOD_TEXT + r"(?i:POST|PUT|PATCH)\b"
     r"|\s-i?[fF](?:\s|=|\w+=)|\s--(?:field|raw-field|input)(?:\s|=)"
-    r"|\bcurl\b[^|;&\n]*\s(?:-[A-Za-z]*[dFT]|--(?:data|json|form|upload-file))"
 )
 _BODY_FLAGS = ("raw-field", "field", "input")
 ADMIN_MERGE = ("merge_admin", "merge")
@@ -217,6 +219,16 @@ def _method(call: _Call) -> str | None:
     return given[-1].upper() if given else None  # gh uses the last one
 
 
+def _followed_by(command: str, word: str, then: re.Pattern[str]) -> bool:
+    """Whether one command in the text has ``word`` and, after it, a match of ``then``."""
+    first = re.compile(rf"\b{word}\b")
+    for part in _SEPARATOR.split(command):
+        m = first.search(part)
+        if m and then.search(part, m.end()):
+            return True
+    return False
+
+
 def find(tool_name: str, input_data: Any) -> GatedAction | None:
     """The gated action this call performs, or None."""
     if not isinstance(tool_name, str):
@@ -251,7 +263,7 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
     # ruleset write can't hide behind a merge in the same command (the tightest mode wins).
     kind = None
     classes: list[str] = []
-    if _PR_MERGE_TEXT.search(command):
+    if _followed_by(command, "pr", re.compile(r"\bmerge\b")):
         kind = "gh_pr_merge"
         classes += ADMIN_MERGE if _ADMIN.search(command) else ("merge",)
     elif _GRAPHQL_MERGE.search(command) or _MERGE_PATH.search(command):
@@ -278,7 +290,9 @@ def _write_text(command: str) -> tuple[str | None, list[str]]:
         kind = "delete_text"
         classes.append("repo_delete")
     rulesets = bool(_RULESETS.search(command))
-    if _GRAPHQL_RULESET.search(command) or (rulesets and _WRITE_TEXT.search(command)):
+    if _GRAPHQL_RULESET.search(command) or (
+        rulesets and (_WRITE_TEXT.search(command) or _followed_by(command, "curl", _CURL_BODY))
+    ):
         kind = kind or "ruleset_text"
         classes.append("ruleset_write")
     if _DELETE_METHOD_TEXT.search(command):
