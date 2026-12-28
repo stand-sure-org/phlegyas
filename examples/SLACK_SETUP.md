@@ -37,7 +37,7 @@ Socket Mode allows your local Python script to receive interactive button clicks
    - Token Name: `socket-mode-token`
    - Scope: `connections:write`
 4. Click **"Generate"**
-5. **Copy the token** (starts with `xapp-...`) → Save to `.env` as `SLACK_APP_TOKEN`
+5. **Copy the token** (starts with `xapp-...`) → Save it as `SLACK_APP_TOKEN` (Step 6)
 
 ## Step 3: Add Bot Token Scopes
 
@@ -48,7 +48,7 @@ Socket Mode allows your local Python script to receive interactive button clicks
    - `users:read` - Read user names for audit trail
 4. Scroll to top and click **"Install to Workspace"**
 5. Click **"Allow"**
-6. **Copy the Bot User OAuth Token** (starts with `xoxb-...`) → Save to `.env` as `SLACK_BOT_TOKEN`
+6. **Copy the Bot User OAuth Token** (starts with `xoxb-...`) → Save it as `SLACK_BOT_TOKEN` (Step 6)
 
 ## Step 4: Create Approval Channel
 
@@ -66,7 +66,7 @@ Socket Mode allows your local Python script to receive interactive button clicks
 
 ## Step 6: Configure Environment Variables
 
-Add to your `.env` file:
+Put these in the environment of the phlegyas MCP server (the `env` of its entry in your MCP config). They are not read from a `.env` file:
 
 ```bash
 # Slack Integration (Optional)
@@ -194,11 +194,11 @@ Input:
 ## Troubleshooting
 
 ### "SLACK_BOT_TOKEN environment variable not set"
-- Check `.env` file exists and is loaded
+- Check it is in the MCP server's environment (a `.env` file is not enough)
 - Verify token starts with `xoxb-`
 
 ### "SLACK_APP_TOKEN environment variable not set"
-- Check `.env` file has app token
+- Check it is in the MCP server's environment (a `.env` file is not enough)
 - Verify token starts with `xapp-`
 
 ### Bot not posting to channel
@@ -217,7 +217,7 @@ Input:
 
 ## Security Considerations
 
-1. **Token Security**: Never commit `.env` file with tokens to git
+1. **Token Security**: Never commit a file with tokens to git
 2. **Channel Access**: Limit `#approvals` channel to authorized personnel only
 3. **Audit Trail**: All Slack approvals logged to `audit.jsonl` with user ID
 4. **Timeout**: Use conservative timeouts (5 minutes) to prevent stale approvals

@@ -177,7 +177,8 @@ def implicit_target(role: Role, env: Mapping[str, str]) -> str | None:
     """Where ``gh`` sends a merge that names no repository, or None if we can't be sure.
 
     ``gh`` prefers ``GH_REPO``, then the default set with ``gh repo set-default``, then an
-    ``upstream`` remote over ``origin``. So it is the session's repo only when ``origin`` is the
+    ``upstream`` remote over ``origin``. (If ``origin`` is a fork it may offer the parent, but
+    only by asking on a terminal, which an agent's shell doesn't have.) So it is the session's repo only when ``origin`` is the
     only remote and nothing else can add or choose one.
     """
     if role.repo is None or role.github_repo is None or env.get("GH_REPO"):

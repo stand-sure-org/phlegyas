@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, find_dotenv
 from mcp.server import Server, ServerRequestContext
 from mcp.server.stdio import stdio_server
 from mcp.types import (
@@ -46,9 +46,6 @@ try:
 except ImportError:
     _slack_available = False
 
-# Load environment variables
-load_dotenv()
-
 # Configure logging
 log_level = os.getenv("LOG_LEVEL", "INFO")
 logging.basicConfig(
@@ -56,6 +53,29 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+
+def _load_env_file(path: str) -> None:
+    """Take the API key, and nothing else, from a ``.env`` file.
+
+    The file is looked for next to this module and in the folders above it. With phlegyas in a
+    virtual environment inside a project, that is the project's own file, which an agent can
+    write. Its other settings could loosen thresholds or send calls to another judge or Slack.
+    """
+    values = dotenv_values(path) if path else {}
+    if values.get("ANTHROPIC_API_KEY"):
+        os.environ.setdefault("ANTHROPIC_API_KEY", values["ANTHROPIC_API_KEY"])
+    ignored = sorted(k for k in values if k != "ANTHROPIC_API_KEY" and k not in os.environ)
+    if ignored:
+        logger.warning(
+            "Ignored settings in %s: %r. Only ANTHROPIC_API_KEY is read from a .env file; "
+            "set the others in the MCP server's environment.",
+            path,
+            ignored,
+        )
+
+
+_load_env_file(find_dotenv())
 
 # ---------------------------------------------------------------------------
 # Constants — kept at module level for backward-compatible test imports
@@ -1361,6 +1381,10 @@ def _load_pending_from_file(request_id: str, file_queue: FileQueueWriter) -> Pen
         reason=data.get("reason", ""),
         confidence=confidence,
         tier=data.get("tier", "tier3_needs_human"),
+        # An untrusted label can only raise the risk: policy keeps `critical` and counts
+        # anything else as high_risk.
+        category=data.get("category"),
+        category_source=CategorySource.NONE,
         workflow_id=data.get("workflow_id"),
         agent_id=data.get("agent_id"),
         created_at=created_at,
@@ -1463,6 +1487,18 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
         }
         return [TextContent(type="text", text=json.dumps(result))]
 
+    # A request known only from its file: the file is the record, so decide it there first.
+    # Someone else may have answered since it was read.
+    if loaded_from_file and not state.file_queue.resolve(
+        request_id, decision, f"supervisor:{supervisor_id}"
+    ):
+        result = {
+            "success": False,
+            "error": "not_found",
+            "message": f"Pending approval {request_id} was answered by someone else, or is gone.",
+        }
+        return [TextContent(type="text", text=json.dumps(result))]
+
     # approve or deny — resolve the request
     final_decision = "allow" if decision == "approve" else "deny"
     tier_label = "tier3_supervisor_approved" if decision == "approve" else "tier3_supervisor_denied"
@@ -1479,7 +1515,7 @@ async def handle_supervisor_approve(arguments: dict[str, Any]) -> list[TextConte
     state.resolved_approvals[request_id] = pending
 
     # Update file queue
-    if state.file_queue:
+    if state.file_queue and not loaded_from_file:
         state.file_queue.resolve(request_id, decision, f"supervisor:{supervisor_id}")
     nudgehound.approval_answered(request_id)
 
