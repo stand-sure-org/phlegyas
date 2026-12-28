@@ -210,9 +210,18 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
 
 
 def _gated_action(
-    raw: str, tool_name: str, input_data: Any, env: Mapping[str, str], resolved, seen: dict
+    raw: str,
+    tool_name: str,
+    input_data: Any,
+    env: Mapping[str, str],
+    resolved,
+    seen: dict,
+    judged: tuple[str, Any] | None = None,
 ) -> Verdict | None:
-    """Ask (interactive) or deny (unattended) an uncovered gated action when enforcing."""
+    """Ask (interactive) or deny (unattended) an uncovered gated action when enforcing.
+
+    ``judged`` is the call after tool aliases, when that differs: an MCP shell runs merges too.
+    """
     from phlegyas.policy import GATED_LEVELS, gated_mode, gated_modes
 
     modes = gated_modes(resolved)
@@ -220,12 +229,19 @@ def _gated_action(
         return None
     mode = max(modes, key=GATED_LEVELS.index)  # until the action's class is known
     try:
+        from dataclasses import replace
+
         from phlegyas import gated_actions
 
         action = gated_actions.find(tool_name, input_data)
+        if action is None and judged is not None:
+            action = gated_actions.find(*judged)
+            if action is not None:  # it may run elsewhere, so no rule covers it
+                action = replace(action, plain=False)
     except Exception as exc:  # noqa: BLE001 - finding failed
         _add_notes(seen, [f"gated_action_unchecked: {type(exc).__name__}: {exc}"])
-        command = input_data.get("command") if isinstance(input_data, dict) else None
+        shell_input = judged[1] if judged is not None else input_data
+        command = shell_input.get("command") if isinstance(shell_input, dict) else None
         if (
             mode == "enforce"
             and isinstance(command, str)
@@ -247,7 +263,12 @@ def _gated_action(
 
         role = askgate.resolve_role({"cwd": _payload_cwd(raw)}, env)
         unattended = unattended or role.kind == askgate.UNATTENDED
-        if action.coverable:  # only a plain merge; the other classes never reach a rule
+        known = env.get("GH_HOST", "github.com") == "github.com" and (
+            action.github_repo or askgate.implicit_target(role, env)
+        )
+        if action.coverable and not known:
+            _add_notes(seen, ["gated_action_target_unknown: gh may merge in another repository"])
+        elif action.coverable:  # only a plain merge; the other classes never reach a rule
             rules = askgate.load_standing_rules()
             _add_notes(seen, rules.notes)
             rule = rules.covers(role, gated_actions.KIND, action.as_action())
@@ -344,7 +365,8 @@ def _judge(
 
     # Ask-gate gated actions (merges): checked before any tier can approve, in
     # advisory mode too. `log` only records what `enforce` would do.
-    gated = _gated_action(raw, tool_name, input_data, env, resolved, seen)
+    judged = (judged_name, judged_input) if judged_name != tool_name else None
+    gated = _gated_action(raw, tool_name, input_data, env, resolved, seen, judged)
     if gated is not None:
         return gated
 

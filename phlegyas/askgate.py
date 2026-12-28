@@ -99,6 +99,7 @@ _GITHUB_URL = re.compile(
 _REMOTE = re.compile(r'^\s*\[\s*remote\s+"origin"\s*\]\s*$')
 _SECTION = re.compile(r"^\s*\[")
 _URL = re.compile(r"^\s*url\s*=\s*(\S+)\s*$")
+_ANY_URL = re.compile(r"(?i)\burl\s*=")  # git's own reading is looser than _URL
 
 
 def _read_small(path: str) -> str | None:
@@ -146,17 +147,22 @@ def _github_repo(repo: str) -> str | None:
         return None
     in_origin = False
     found: str | None = None
+    urls = 0
     for line in config.splitlines():
         if _REMOTE.match(line):
             in_origin = True
             continue
         if _SECTION.match(line):
-            in_origin = False
+            # A header may have a url on the same line; one of origin's counts too.
+            in_origin = bool(re.search(r'(?i)\[\s*remote\s+"origin"', line))
+        if not in_origin:
             continue
-        url = _URL.match(line) if in_origin else None
+        urls += len(_ANY_URL.findall(line))
+        url = _URL.match(line)
         if url:
-            found = url.group(1)  # git uses the last url of the remote
-    if found is None or re.search(r"(?mi)^\s*insteadof\s*=", config):
+            found = url.group(1)
+    # git and gh fetch from the first url and push to every one, so several mean no one repo.
+    if found is None or urls != 1 or re.search(r"(?mi)^\s*insteadof\s*=", config):
         return None  # url rewrites: the url above may not be where git goes
     m = _GITHUB_URL.match(found)
     if not m or not m.group(2):
@@ -165,6 +171,27 @@ def _github_repo(repo: str) -> str | None:
     if name.endswith(".git"):
         name = name[: -len(".git")]
     return f"{owner}/{name}".lower() if name else None
+
+
+def implicit_target(role: Role, env: Mapping[str, str]) -> str | None:
+    """Where ``gh`` sends a merge that names no repository, or None if we can't be sure.
+
+    ``gh`` prefers ``GH_REPO``, then the default set with ``gh repo set-default``, then an
+    ``upstream`` remote over ``origin``. So it is the session's repo only when ``origin`` is the
+    only remote and nothing else can add or choose one.
+    """
+    if role.repo is None or role.github_repo is None or env.get("GH_REPO"):
+        return None
+    common = _git_common_dir(role.repo)
+    config = _read_small(os.path.join(common, "config")) if common else None
+    if not config or len(config.encode("utf-8", "replace")) >= _MAX_GIT_FILE:
+        return None  # may be cut
+    if len(re.findall(r"(?i)\[\s*remote\b", config)) != 1:
+        return None
+    if re.search(r"(?i)\[\s*include|worktreeconfig", config):
+        return None
+    chosen = re.findall(r"(?i)gh-resolved\s*=\s*(\S*)", config)
+    return role.github_repo if all(c == "base" for c in chosen) else None
 
 
 # ----------------------------------------------------------------------

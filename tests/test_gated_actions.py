@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from phlegyas import gated_actions as ga
@@ -229,3 +231,144 @@ def test_malformed_gated_actions_value_is_rejected(value) -> None:
 
     assert not policy._VALIDATORS["gated_actions"](value)
     assert policy.DEFAULT_POLICY.gated_actions == "log"
+
+
+# ----------------------------------------------------------------------
+# A gh call is read the way gh reads it
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "repo"),
+    [
+        ("gh pr merge 5 -sR o/n", "o/n"),
+        ("gh pr merge 5 -sRo/n", "o/n"),
+        ("gh pr merge 5 -R=o/n", "o/n"),
+        ("gh pr merge 5 -b 'see /x' -R o/n", "o/n"),
+        ("gh api -iX PUT repos/o/n/pulls/5/merge", "o/n"),
+        ("gh api -X GET -X PUT repos/o/n/pulls/5/merge", "o/n"),
+    ],
+)
+def test_grouped_and_attached_flags_are_read(command, repo) -> None:
+    action = _bash(command)
+    assert action is not None and action.plain and action.github_repo == repo
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # an endpoint with anything besides the merge path
+        "gh api -X PUT 'repos/:owner/:repo/pulls/5/merge?x=/repos/covered/r/pulls/5/merge'",
+        "gh api -X PUT 'repos/o/n/pulls/5/merge?x=1'",
+        "gh api -X PUT 'repos/o/n/pulls/5/merge#x'",
+        "gh api -X PUT repos/o/n/pulls/5/%6Derge",
+        "gh api -X PUT https://ghe.example/api/v3/repos/o/n/pulls/5/merge",
+        "gh api -X PUT x/repos/o/n/pulls/5/merge",
+        # placeholders gh fills in itself
+        "gh api -X PUT repos/:owner/:repo/pulls/5/merge",
+        "gh api -X PUT repos/{owner}/{repo}/pulls/5/merge",
+        "gh api -X PUT repositories/12/pulls/5/merge",
+        "gh api -X PUT -X GET repos/o/n/pulls/5/merge",
+        # a repository we can't read is not the same as none
+        "gh pr merge 5 -R ghe.example/o/n",
+        "gh pr merge 5 -sR ghe.example/o/n",
+        "gh pr merge 5 -R git@ghe.example:o/n",
+        "gh pr merge 5 --repo=",
+        "gh pr merge 5 -R",
+        # a flag we don't know may take the next word
+        "gh pr merge 5 --new-flag o/n",
+        "gh pr merge 5 -z",
+        "gh pr merge 5 6",
+        # continued lines
+        "gh pr \\\n  merge 5",
+        "gh pr checks 5 && gh pr \\\n merge 5",
+        "gh pr checks 5 && gh 'pr' 'merge' 5",
+    ],
+)
+def test_merges_no_rule_can_cover(command) -> None:
+    action = _bash(command)
+    assert action is not None and "merge" in action.classes, command
+    assert not action.plain, command
+
+
+def _guard_env_repo(tmp_path, monkeypatch, extra: str = "") -> str:
+    home = tmp_path / "home"
+    repo = home / "work" / "n"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (repo / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = https://github.com/o/n.git\n' + extra
+    )
+    monkeypatch.setenv("HOME", str(home))
+    return str(repo.resolve())
+
+
+UPSTREAM = '[remote "upstream"]\n\turl = https://github.com/up/n.git\n'
+
+
+@pytest.mark.parametrize(
+    ("command", "extra", "env", "covered"),
+    [
+        ("gh pr merge 5", "", {}, True),
+        ("gh pr merge 5", "\tgh-resolved = base\n", {}, True),
+        ("gh pr merge 5", UPSTREAM, {}, False),
+        ("gh pr merge 5", "\tgh-resolved = up/n\n", {}, False),
+        ("gh pr merge 5", "[include]\n\tpath = more\n", {}, False),
+        ("gh pr merge 5", "[extensions]\n\tworktreeConfig = true\n", {}, False),
+        ("gh pr merge 5", "# " + "x" * 70_000, {}, False),
+        ("gh pr merge 5", "", {"GH_REPO": "up/n"}, False),
+        ("gh pr merge 5", "", {"GH_HOST": "ghe.example"}, False),
+        ("gh pr merge 5 -R o/n", UPSTREAM, {"GH_REPO": "up/n"}, True),
+        ("gh pr merge 5 -R o/n", "", {"GH_HOST": "ghe.example"}, False),
+        ("gh pr merge 5 -R o/n", "", {"GH_HOST": "github.com"}, True),
+    ],
+)
+def test_a_merge_is_covered_only_when_its_target_is_known(
+    tmp_path, monkeypatch, command, extra, env, covered
+) -> None:
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": _guard_env_repo(tmp_path, monkeypatch, extra),
+    }
+    verdict, seen = _judge(
+        payload, env=env, mode="enforce", covers="rule-1", monkeypatch=monkeypatch
+    )
+    assert (seen["ctx"]["gated_action"]["covered_by"] == "rule-1") is covered
+    assert (verdict.tier != "gated_action_uncovered") is covered
+    unknown = any("gated_action_target_unknown" in n for n in seen.get("notes", []))
+    assert unknown is not covered
+
+
+def test_a_merge_through_an_aliased_shell_is_gated_and_never_covered(monkeypatch) -> None:
+    from phlegyas.tool_alias import ToolAlias
+
+    policy = DEFAULT_POLICY.replace(
+        gated_actions="enforce", tool_aliases=(ToolAlias("mcp__x__exec", "Bash", "cmd"),)
+    )
+    rules = askgate.StandingRules(None, present=False)
+    monkeypatch.setattr(rules, "covers", lambda *a, **k: "rule-1")
+    monkeypatch.setattr(askgate, "load_standing_rules", lambda *a, **k: rules)
+    payload = {"tool_name": "mcp__x__exec", "tool_input": {"cmd": "gh pr merge 5 -R o/n"}}
+    seen: dict = {}
+    verdict = guard._judge(json.dumps(payload), {}, policy, seen)
+    assert verdict.tier == "gated_action_uncovered"
+    assert seen["ctx"]["gated_action"]["covered_by"] is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/rulesets " + "curl " * 40_000,
+        "merge; " + "pr " * 60_000,
+        "pr merge" + " --admi" * 40_000,
+        "merge " + "/pulls/a" * 30_000,
+        "delete " + "-aX " * 40_000,
+        "delete -X DELETE " + "repos/a/b/" * 20_000,
+    ],
+)
+def test_finding_answers_quickly_on_long_input(command) -> None:
+    """A hook that times out may let the call through."""
+    start = time.perf_counter()
+    _bash(command)
+    assert time.perf_counter() - start < 3

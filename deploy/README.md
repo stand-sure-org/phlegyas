@@ -365,10 +365,11 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 ### Gated actions: merges (in `policy.json`)
 
-`"gated_actions"` is `"off"`, `"log"` (the default) or `"enforce"`. It applies in advisory mode too, after Tier 1 and before any tier can approve. It covers `gh pr merge`, `gh api` on `…/pulls/<n>/merge`, any command naming that endpoint, and MCP `*merge_pull_request*` tools.
+`"gated_actions"` is `"off"`, `"log"` (the default) or `"enforce"`. It applies in advisory mode too, after Tier 1 and before any tier can approve. It covers `gh pr merge`, `gh api` on `…/pulls/<n>/merge`, any command naming that endpoint, and MCP `*merge_pull_request*` tools, also when they run through a shell tool that `tool_aliases` maps to Bash (never covered by a rule).
 
 - `log` changes nothing. Each `guard.jsonl` line for a merge gets `context.gated_action`: `kind`, `plain`, the target `github_repo`, `covered_by`, and `would` (`covered`, `ask` or `deny`).
 - `enforce` asks in interactive sessions and denies in unattended ones, unless an ask-gate standing rule covers the merge (tier `gated_action_uncovered`). A covered merge still goes through the normal tiers and Claude Code's own permissions.
+- A rule covers a merge only if it can tell the target: `-R owner/name`, a github.com PR URL, or a full `repos/<o>/<n>/pulls/<n>/merge` endpoint with nothing after it. A merge that names no repository counts only when `origin` is the repository's only remote and nothing (`GH_REPO`, `gh repo set-default`, a config include, `extensions.worktreeConfig`) can choose another. Otherwise the line has a `gated_action_target_unknown` note. `GH_HOST` set to anything but `github.com` means no merge is covered. Not checked: your global git config and `gh`'s own config, which an agent running as you can also change.
 - Only a plain call can be covered: the `gh` command alone, called by its bare name, with no prefix, list, pipe or substitution. Its target is `-R`/`--repo`, a PR URL or the `gh api` path, else the session's repo. A call to another GitHub host (`--hostname`) is never covered.
 - `PHLEGYAS_GATED_ACTIONS` can only tighten the mode.
 - Plan: keep `log` for a week, review the `would` values, then switch to `enforce`.
