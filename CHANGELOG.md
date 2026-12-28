@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **agy sessions get the gated-actions step.** Merges, deletes and ruleset writes made through agy are now recorded in `log` mode, and always prompt in `enforce` (`force_ask`, so agy's allowlist can't pass them). Before, they were neither. **If you are reviewing a log week, it has no agy merges in it.**
 - **`phlegyas-setup --check` no longer reports the hand-back gate's hook** as an older or partial guard entry.
 
 ## [0.12.1] - 2026-12-27

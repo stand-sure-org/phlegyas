@@ -19,6 +19,8 @@ This adapter only ever *tightens* agy's own permission system:
 - a Tier 2.5 pinned script -> ``deny``      (the allowlist entry was granted
   that no longer matches                     to the pinned content)
 - names a credential       -> ``force_ask`` (prompts even if allowlisted)
+- a gated action (merge,   -> ``force_ask`` when the policy enforces it, or
+  delete, ruleset write)      ``deny`` if the session is known to be unattended
 - anything else            -> ``ask``       (agy's allowlist decides)
 - bad input or any error   -> ``deny``      (fail closed)
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TextIO
@@ -170,6 +173,54 @@ def _fail_open(env: Mapping[str, str], policy: Policy | None) -> bool:
         return False
 
 
+def _gated_action(
+    tool_name: str, input_data: dict[str, Any], env: Mapping[str, str], policy: Policy | None
+) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
+    """What to log about a gated action, and the decision if the policy enforces its class.
+
+    No standing rule is consulted: rules are written for Claude Code sessions.
+    """
+    from phlegyas import policy as policy_mod
+
+    if tool_name != "Bash":
+        return None, None
+    resolved = (
+        policy_mod.current_policy(env) if policy is None else policy_mod.resolve_policy(policy, env)
+    )
+    modes = policy_mod.gated_modes(resolved)
+    if all(m == "off" for m in modes):
+        return None, None
+    unattended = bool(resolved.noninteractive)
+    enforced = _decision(
+        DENY if unattended else FORCE_ASK, "this merge, delete or rule change needs a human"
+    )
+    try:
+        from phlegyas import gated_actions
+
+        action = gated_actions.find(tool_name, input_data)
+    except Exception as exc:  # noqa: BLE001 - unsure: treat a likely one as found
+        likely = re.search(
+            r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets", input_data.get("command", "")
+        )
+        logged = {"unchecked": type(exc).__name__}
+        return logged, enforced if likely and "enforce" in modes else None
+    if action is None:
+        return None, None
+    mode = policy_mod.gated_mode(resolved, action.classes)
+    if mode == "off":
+        return None, None
+    logged = {
+        "kind": action.kind,
+        "class": action.classes[0],
+        "plain": action.plain,
+        "github_repo": action.github_repo,
+        "covered_by": None,
+        "would": DENY if unattended else ASK,
+        "mode": mode,
+    }
+    return logged, enforced if mode == "enforce" else None
+
+
 def _decision(decision: str, reason: str) -> dict[str, str]:
     return {"decision": decision, "reason": f"phlegyas: {reason}"}
 
@@ -190,8 +241,14 @@ def _deny_patterns_broken() -> str | None:
     )
 
 
-def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str, str]:
-    """Judge one agy PreToolUse payload. Never returns ``allow``."""
+def decide(
+    raw: str, env: Mapping[str, str], policy: Policy | None, seen: dict[str, Any] | None = None
+) -> dict[str, str]:
+    """Judge one agy PreToolUse payload. Never returns ``allow``.
+
+    ``seen`` collects what the decision log records besides the decision.
+    """
+    seen = {} if seen is None else seen
     try:
         name, args = _parse(raw)
     except (ValueError, TypeError) as exc:
@@ -223,6 +280,12 @@ def decide(raw: str, env: Mapping[str, str], policy: Policy | None) -> dict[str,
             )
         if problem:
             return _decision(DENY, problem)
+
+    logged, gated = _gated_action(tool_name, input_data, env, policy)
+    if logged is not None:
+        seen["gated_action"] = logged
+    if gated is not None:
+        return gated
 
     # A broken deny-patterns.json (no good previous copy) means its private rules
     # are off: force a prompt until it is fixed. `ask` would let agy's allowlist pass it.
@@ -260,17 +323,23 @@ def main(
     out = stdout if stdout is not None else sys.stdout
     env = os.environ if env is None else env
     raw = ""
+    seen: dict[str, Any] = {}
     try:
         raw = (stdin if stdin is not None else sys.stdin).read()
-        result = decide(raw, env, policy)
+        result = decide(raw, env, policy, seen)
     except BaseException as exc:  # noqa: BLE001
         result = _decision(DENY, f"adapter error ({type(exc).__name__}); failing closed")
     _emit(out, result)
-    _record(env, raw, result)
+    _record(env, raw, result, seen)
     return 0
 
 
-def _record(env: Mapping[str, str], raw: str, result: Mapping[str, str]) -> None:
+def _record(
+    env: Mapping[str, str],
+    raw: str,
+    result: Mapping[str, str],
+    seen: Mapping[str, Any] | None = None,
+) -> None:
     """Append the decision to the user's decision log. Never raises."""
     try:
         from phlegyas import audit_log
@@ -290,6 +359,7 @@ def _record(env: Mapping[str, str], raw: str, result: Mapping[str, str]) -> None
             reason=result.get("reason"),
             judged_as=mapped[0] if mapped else None,
             session=audit_log.session_id(raw, "conversationId"),
+            context=seen,
         )
     except BaseException:  # noqa: BLE001 - logging must never change a decision
         pass
