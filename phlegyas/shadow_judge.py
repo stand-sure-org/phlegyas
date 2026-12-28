@@ -325,10 +325,11 @@ def judge(
             cache[key] = {k: v for k, v in result.items() if k != "latency_ms"}
             while len(cache) > CACHE_MAX:
                 cache.pop(next(iter(cache)))
+    session = {"session_id": line["session_id"]} if line.get("session_id") else {}
     return {
         "ts": _now(),
         "guard_ts": line.get("ts"),
-        "session_id": line.get("session_id"),
+        **session,
         "tool": line.get("tool"),
         "judged_as": line.get("judged_as"),
         "input": line.get("input"),
