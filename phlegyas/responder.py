@@ -166,7 +166,15 @@ class Responder:
         tmp.unlink(missing_ok=True)
         with open(tmp, "w", opener=lambda p, f: os.open(p, f | os.O_EXCL, 0o600)) as fh:
             json.dump(data, fh, indent=2)
-        os.replace(tmp, path)
+        try:
+            with file_queue.answering(path.parent):
+                if json.loads(read_small_file(path, MAX_STATUS_BYTES)).get("status") != "pending":
+                    raise OSError("someone else answered it")
+                os.replace(tmp, path)
+        except (_Unreadable, ValueError, AttributeError) as exc:
+            raise OSError("the request changed") from exc
+        finally:
+            tmp.unlink(missing_ok=True)
 
     # -- judging ----------------------------------------------------------------
 

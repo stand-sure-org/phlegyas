@@ -118,6 +118,21 @@ class TestAnswer:
         r = _responder(home, queue_dir)
         assert [r.scan(), r.scan()] == [1, 0]
 
+    def test_an_answer_that_arrives_meanwhile_stands(self, home, queue_dir, monkeypatch, capsys):
+        path = _request(queue_dir)
+        r = _responder(home, queue_dir)
+        ours = r._ours
+
+        def denied_meanwhile(*args):
+            request = ours(*args)
+            path.write_text(json.dumps({**json.loads(path.read_text()), "status": "denied"}))
+            return request
+
+        monkeypatch.setattr(r, "_ours", denied_meanwhile)
+        assert r.scan() == 0 and _status(path) == "denied"
+        assert "someone else answered it" in capsys.readouterr().err
+        assert [p.name for p in queue_dir.iterdir() if p.suffix == ".tmp"] == []
+
     def test_the_guard_accepts_the_answer(self, home, tmp_path, monkeypatch):
         """End to end: the real hook, the real heartbeat, no human notified."""
         import threading

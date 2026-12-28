@@ -7,7 +7,10 @@ and process it normally.
 """
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -15,11 +18,12 @@ from phlegyas.approver_mcp import (
     PendingApproval,
     _load_pending_from_file,
     call_tool,
+    handle_supervisor_approve,
     pending_approvals,
     resolved_approvals,
     state,
 )
-from phlegyas.file_queue import FileQueueWriter
+from phlegyas.file_queue import FileQueueWriter, answering
 
 # ---------------------------------------------------------------------------
 # FileQueueWriter.read_pending unit tests
@@ -331,3 +335,104 @@ class TestSupervisorApproveFileFallback:
         updated = json.loads(file_path.read_text())
         assert updated["status"] == "approve"
         assert updated["decided_by"] == "supervisor:supervisor-400"
+
+
+class TestApprovalFilesAreTheRecord:
+    """A request known only from its file: right file, still open, risk label kept."""
+
+    ID = "hook-req-900"
+
+    def _write(self, folder: Path, name: str | None = None, **changes) -> Path:
+        data = {
+            "schema_version": 2, "request_id": self.ID, "tool_name": "Bash",
+            "input_summary": "npm install x", "reason": "r", "confidence": 0.9,
+            "category": "moderate_risk", "workflow_id": "wf", "agent_id": "worker",
+            "status": "pending",
+        }  # fmt: skip
+        data.update(changes)
+        path = folder / f"{name or self.ID}.json"
+        path.write_text(json.dumps(data))
+        return path
+
+    async def _approve(self, folder: Path, request_id: str | None = None) -> dict:
+        with patch.object(state, "file_queue", FileQueueWriter(queue_dir=folder)):
+            reply = await handle_supervisor_approve(
+                {
+                    "request_id": request_id or self.ID, "decision": "approve",
+                    "supervisor_id": "boss", "workflow_id": "wf", "reasoning": "ok",
+                }
+            )  # fmt: skip
+        return json.loads(reply[0].text)
+
+    @pytest.fixture(autouse=True)
+    def _clean(self):
+        yield
+        state.resolved_approvals.pop(self.ID, None)
+
+    async def test_an_open_request_is_approved(self, tmp_path):
+        path = self._write(tmp_path)
+        assert (await self._approve(tmp_path))["success"] is True
+        assert json.loads(path.read_text())["status"] == "approve"
+
+    @pytest.mark.parametrize("status", ["deny", "denied", "approve", "expired", None])
+    async def test_a_decided_request_stays_decided(self, tmp_path, status):
+        path = self._write(tmp_path, status=status, decided_by="human:chris")
+        before = path.read_text()
+        assert (await self._approve(tmp_path))["error"] == "not_found"
+        assert path.read_text() == before and self.ID not in state.resolved_approvals
+
+    async def test_an_answer_that_arrives_meanwhile_wins(self, tmp_path):
+        path = self._write(tmp_path)
+        real = state.supervisor_policy.validate
+
+        def answered_meanwhile(*args):
+            self._write(tmp_path, status="deny", decided_by="human:chris")
+            return real(*args)
+
+        with patch.object(state.supervisor_policy, "validate", answered_meanwhile):
+            assert (await self._approve(tmp_path))["error"] == "not_found"
+        assert json.loads(path.read_text())["decided_by"] == "human:chris"
+        assert self.ID not in state.resolved_approvals
+
+    async def test_a_critical_request_cannot_be_delegated(self, tmp_path):
+        self._write(tmp_path, category="critical")
+        assert (await self._approve(tmp_path))["violation_code"] == "critical_override"
+
+    async def test_the_file_must_be_for_that_request(self, tmp_path):
+        self._write(tmp_path, name="other")
+        assert (await self._approve(tmp_path, "other"))["error"] == "not_found"
+
+    @pytest.mark.parametrize("bad", ["../hook-req-900", "sub/../x", "/etc/x", ".x", "a.b", "", 5])
+    def test_ids_that_are_not_plain_names_are_refused(self, tmp_path, bad):
+        queue = tmp_path / "queue"
+        queue.mkdir()
+        outside = self._write(tmp_path, request_id=bad)
+        writer = FileQueueWriter(queue_dir=queue)
+        assert writer.read_pending(bad) is None
+        assert writer.resolve(bad, "approve", "x") is False
+        assert json.loads(outside.read_text())["status"] == "pending"
+
+    def test_only_one_of_many_simultaneous_answers_counts(self, tmp_path):
+        """Every answerer sees "pending" before any of them writes, unless a lock stops it."""
+        path = self._write(tmp_path)
+        real = FileQueueWriter.read_pending
+
+        def slow_read(writer, request_id):
+            data = real(writer, request_id)
+            time.sleep(0.02)
+            return data
+
+        writers = [FileQueueWriter(queue_dir=tmp_path) for _ in range(8)]
+        with (
+            patch.object(FileQueueWriter, "read_pending", slow_read),
+            ThreadPoolExecutor(8) as pool,
+        ):
+            won = list(pool.map(lambda n: writers[n].resolve(self.ID, "deny", f"w{n}"), range(8)))
+        assert won.count(True) == 1
+        assert json.loads(path.read_text())["decided_by"] == f"w{won.index(True)}"
+
+    def test_a_lock_that_is_never_released_does_not_hang(self, tmp_path):
+        path = self._write(tmp_path)
+        with answering(tmp_path):
+            assert FileQueueWriter(queue_dir=tmp_path).resolve(self.ID, "approve", "x") is False
+        assert json.loads(path.read_text())["status"] == "pending"
