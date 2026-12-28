@@ -99,6 +99,21 @@ sudo install -o root -g wheel -m 755 deploy/install-runtime.sh scripts/runtime-m
     "/Library/Application Support/Phlegyas/libexec/"
 ```
 
+Those commands copy whatever is in the checkout at that moment. **Before you run any of the copies**,
+compare them with the release on GitHub; your user's processes can't change them any more. Every
+line must say `OK`:
+
+```sh
+tag=0.12.1   # the release you are installing
+for f in deploy/install-runtime.sh scripts/runtime-manifest.sh \
+    deploy/phlegyas-guard.sh deploy/install-deny-patterns.sh; do
+  curl -fsSL "https://raw.githubusercontent.com/stand-sure-org/phlegyas/$tag/$f" \
+    | cmp - "/Library/Application Support/Phlegyas/libexec/${f##*/}" && echo "OK $f"
+done
+```
+
+`phlegyas-setup` does this check for you, in the commands it prints.
+
 Then, after each `release-runtime.sh`:
 
 ```sh
@@ -117,6 +132,9 @@ extended attributes (an ACL would survive the `chown`, and `stat`'s mode string 
 copy against the release's manifest, smoke-tests it as `nobody`, then switches `current` there
 with an atomic rename.
 
+- `--expect <manifest-sha256> <symlinks-sha256>`, before the folder, makes it refuse a release whose
+  manifest or symlink list has another hash. `phlegyas-setup` passes the hashes it took right after
+  building.
 - Running it again for an already-installed release re-checks that release and re-points
   `current` at it, so that's how you roll back.
 - Anything that fails leaves `current` and the installed releases alone.

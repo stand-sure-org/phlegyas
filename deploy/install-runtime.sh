@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install a built guard runtime release into the root-owned runtime (DESIGN §4.1).
 #
-#   sudo deploy/install-runtime.sh <release-dir>
+#   sudo deploy/install-runtime.sh [--expect <manifest-sha256> <symlinks-sha256>] <release-dir>
 #
 # <release-dir> is a release that scripts/release-runtime.sh built and tested,
 # usually ~/Library/Application Support/phlegyas/runtime/current. This script:
@@ -10,7 +10,9 @@
 #   2. copies it into  /Library/Application Support/Phlegyas/runtime/releases/<name>
 #      (via a private .incoming dir), owned root:wheel, nothing group- or
 #      world-writable, no setuid/setgid bits
-#   3. checks the copy against the manifest again
+#      while it is being copied, only its owner can open it
+#   3. checks the copy against the manifest again, and the manifest and symlink
+#      list against the --expect hashes, if given
 #   4. smoke-tests the copy as `nobody`: self-test, a dangerous sample exits 2,
 #      a safe sample exits 0
 #   5. moves it into place and switches `current` with an atomic rename
@@ -23,7 +25,8 @@
 # Trust: the manifest proves the root copy is exactly what was staged, and the
 # root copy can't be changed by the user's processes afterwards. It does not
 # prove what was staged: install a release right after building it, and check
-# the commit it reports.
+# the commit it reports. --expect closes most of that gap: phlegyas-setup takes
+# the hashes right after building and puts them in the command it prints.
 #
 # Run as root, this script must not execute anything a user process can edit.
 # So it never runs from the checkout: a human installs it once, with the
@@ -49,7 +52,18 @@ umask 022
 
 die() { echo "install-runtime: $*" >&2; exit 1; }
 
-[ $# -eq 1 ] || { echo "usage: sudo $0 <release-dir>" >&2; exit 64; }
+usage() { echo "usage: sudo $0 [--expect <manifest-sha256> <symlinks-sha256>] <release-dir>" >&2; exit 64; }
+
+EXPECT_MANIFEST=
+EXPECT_SYMLINKS=
+if [ "${1:-}" = --expect ]; then
+    [ $# -eq 4 ] || usage
+    [[ "$2" =~ ^[0-9a-f]{64}$ && "$3" =~ ^[0-9a-f]{64}$ ]] || usage
+    EXPECT_MANIFEST=$2
+    EXPECT_SYMLINKS=$3
+    shift 3
+fi
+[ $# -eq 1 ] || usage
 
 DEFAULT_ROOT="/Library/Application Support/Phlegyas/runtime"
 ROOT=${PHLEGYAS_RUNTIME_ROOT:-$DEFAULT_ROOT}
@@ -150,6 +164,20 @@ has_acl() {
     grep -Eq '^ *[0-9]+: ' <<<"$out"
 }
 
+# The root-owned tree $1 carries the manifest and symlink list named by --expect.
+# Without --expect there is nothing to compare.
+check_expected() {
+    local f want got
+    [ -n "$EXPECT_MANIFEST" ] || return 0
+    for f in .phlegyas-manifest.sha256 .phlegyas-symlinks; do
+        want=$EXPECT_MANIFEST
+        [ "$f" = .phlegyas-manifest.sha256 ] || want=$EXPECT_SYMLINKS
+        [ -f "$1/$f" ] && [ ! -L "$1/$f" ] || die "$1 has no $f; not switching"
+        got=$(shasum -a 256 < "$1/$f")
+        [ "${got%% *}" = "$want" ] || die "$NAME is not the release that was built ($f differs); not switching"
+    done
+}
+
 "$MANIFEST_SH" verify "$SRC" || die "staged release $NAME does not match its manifest; not installing"
 
 mkdir -p "$RELEASES"
@@ -180,15 +208,19 @@ if [ -d "$DEST" ]; then
         [ -z "$odd" ] || die "installed release $NAME has a file not locked down: $odd; not switching"
     fi
     ! has_acl "$DEST" || die "installed release $NAME has an access control list on a file; not switching"
+    check_expected "$DEST"
     "$MANIFEST_SH" verify "$DEST" || die "installed release $NAME no longer matches its manifest; not switching"
     smoke_test "$DEST"
 else
+    # mktemp makes it 0700. It stays that way until the copy is locked down and
+    # checked: a file opened for writing earlier would stay writable afterwards.
     INCOMING=$(mktemp -d "$RELEASES/.incoming.XXXXXX")
-    chmod 755 "$INCOMING"
     /usr/bin/ditto --noacl --noextattr --noqtn "$SRC" "$INCOMING/$NAME"
     lock_down "$INCOMING/$NAME"
     ! has_acl "$INCOMING/$NAME" || die "the copy of $NAME still has an access control list; not installing"
+    check_expected "$INCOMING/$NAME"
     "$MANIFEST_SH" verify "$INCOMING/$NAME" || die "the copy of $NAME does not match its manifest; not installing"
+    chmod 755 "$INCOMING" # the smoke test runs as nobody
     smoke_test "$INCOMING/$NAME"
     mv "$INCOMING/$NAME" "$DEST"
 fi

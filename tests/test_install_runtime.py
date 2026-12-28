@@ -16,6 +16,7 @@ changes and the drop to `nobody` only happen when running as root.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -57,13 +58,20 @@ def _staged(tmp_path: Path, name: str = NAME, python: str | None = None) -> Path
     return rel
 
 
-def _install(src: Path | str, root: Path | None, **extra: str) -> subprocess.CompletedProcess:
+def _expect(rel: Path) -> list[str]:
+    names = (".phlegyas-manifest.sha256", ".phlegyas-symlinks")
+    return ["--expect", *(hashlib.sha256((rel / n).read_bytes()).hexdigest() for n in names)]
+
+
+def _install(
+    src: Path | str, root: Path | None, *options: str, trace: bool = False, **extra: str
+) -> subprocess.CompletedProcess:
     env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
     if root is not None:
         env["PHLEGYAS_RUNTIME_ROOT"] = str(root)
     env.update(extra)
     return subprocess.run(
-        ["/bin/bash", str(INSTALL), str(src)],
+        ["/bin/bash", *(["-x"] if trace else []), str(INSTALL), *options, str(src)],
         capture_output=True,
         text=True,
         env=env,
@@ -296,6 +304,72 @@ class TestRefusals:
         assert back.returncode != 0
         assert "access control list" in back.stderr
         assert _current(root) == "releases/0.5.1-12345678"
+
+
+@macos_only
+class TestExpectedHashes:
+    """--expect: the build that was made, not whatever is in the staging folder now."""
+
+    def _rebuild(self, rel: Path) -> None:
+        """Change a staged file and make the release's own manifest agree with it."""
+        (rel / "lib" / "data.txt").write_text("changed\n")
+        subprocess.run(["/bin/bash", str(MANIFEST_SH), "create", str(rel)], check=True)
+
+    def test_the_expected_release_is_installed(self, tmp_path, root):
+        rel = _staged(tmp_path)
+        proc = _install(rel, root, *_expect(rel))
+        assert proc.returncode == 0, proc.stderr
+        assert _current(root) == f"releases/{NAME}"
+        assert _install(rel, root, *_expect(rel)).returncode == 0  # and again
+
+    def test_a_changed_release_is_never_put_in_place(self, tmp_path, root):
+        first = _staged(tmp_path, name="0.5.1-12345678")
+        assert _install(first, root).returncode == 0
+        rel = _staged(tmp_path)
+        expected = _expect(rel)
+        self._rebuild(rel)
+        proc = _install(rel, root, *expected)
+        assert proc.returncode != 0
+        assert "not the release that was built" in proc.stderr
+        assert _current(root) == "releases/0.5.1-12345678"
+        assert [p.name for p in (root / "releases").iterdir()] == ["0.5.1-12345678"]
+
+    def test_a_different_symlink_list_is_refused(self, tmp_path, root):
+        rel = _staged(tmp_path)
+        expected = _expect(rel)
+        (rel / "lib" / "link").unlink()
+        self._rebuild(rel)
+        expected[1] = _expect(rel)[1]
+        assert _install(rel, root, *expected).returncode != 0
+        assert not (root / "current").exists()
+
+    def test_an_installed_release_that_differs_is_not_pointed_at(self, tmp_path, root):
+        rel = _staged(tmp_path)
+        expected = _expect(rel)
+        self._rebuild(rel)
+        assert _install(rel, root).returncode == 0
+        assert _install(_staged(tmp_path, name="0.5.1-12345678"), root).returncode == 0
+        proc = _install(rel, root, *expected)
+        assert proc.returncode != 0
+        assert "not the release that was built" in proc.stderr
+        assert _current(root) == "releases/0.5.1-12345678"
+
+    @pytest.mark.parametrize(
+        "options", [["--expect"], ["--expect", "a" * 64], ["--expect", "x", "y"], ["--other"]]
+    )
+    def test_bad_options_are_refused(self, tmp_path, root, options):
+        assert _install(_staged(tmp_path), root, *options).returncode != 0
+        assert not root.exists()
+
+    def test_the_copy_stays_private_until_it_is_locked_and_checked(self, tmp_path, root):
+        proc = _install(_staged(tmp_path), root, trace=True)
+        assert proc.returncode == 0
+        steps = [line for line in proc.stderr.splitlines() if ".incoming." in line]
+
+        def at(text: str) -> int:
+            return next(i for i, line in enumerate(steps) if text in line)
+
+        assert at("ditto") < at("chmod -R go-w") < at("verify") < at("chmod 755")
 
 
 class TestScript:

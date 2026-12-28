@@ -599,14 +599,19 @@ def file_commands(m: Machine, files: list[tuple[Path, bytes, str, object]]) -> l
     ]
 
 
-def runtime_command(m: Machine, release: Path) -> str:
-    """Install the release, then check that the root-owned copy is the one just built."""
+def runtime_command(m: Machine, release: Path, *, expect: bool) -> str:
+    """Install the release, and check that the root-owned copy is the one just built.
+
+    With `expect` the installer checks that itself, before it puts anything in place. Releases
+    before 0.13 have an installer without the option; there, only the check afterwards remains.
+    """
     installed = m.base / "runtime" / "releases" / release.name
     sums = {
         installed / name: hashlib.sha256((release / name).read_bytes()).hexdigest()
         for name in MANIFESTS
     }
-    return f"{_sudo(m.libexec / 'install-runtime.sh', release)} && {_verify(sums)}"
+    options = ("--expect", *sums.values()) if expect else ()
+    return f"{_sudo(m.libexec / 'install-runtime.sh', *options, release)} && {_verify(sums)}"
 
 
 def settings_commands(m: Machine, drafts: Path, stanza: bytes) -> list[str]:
@@ -680,7 +685,8 @@ def _setup_from(
         commands += file_commands(m, to_install)
     if not runtime.ok or installed_commit(m) != commit:
         print(f"Building the guard from {ref} ({commit[:8]})...", flush=True)
-        commands.append(runtime_command(m, build(m, repo, commit)))
+        expect = b"--expect" in files["deploy/install-runtime.sh"]
+        commands.append(runtime_command(m, build(m, repo, commit), expect=expect))
     if commands:
         _print_commands(list(dict.fromkeys(commands)))
         print("\nThen run phlegyas-setup again. Nothing is guarded until the last step.")
