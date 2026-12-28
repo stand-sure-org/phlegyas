@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -45,3 +49,17 @@ def test_the_environment_wins(env_file, monkeypatch, caplog) -> None:
 def test_no_file_is_fine(caplog) -> None:
     approver_mcp._load_env_file("")
     assert not caplog.text
+
+
+def test_the_server_uses_it_at_start(tmp_path) -> None:
+    """In a copy of the package with a .env above it, as in a project's virtual environment."""
+    package = Path(approver_mcp.__file__).parent
+    shutil.copytree(package, tmp_path / "phlegyas", ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / ".env").write_text("".join(f"{name}=from-file\n" for name in NAMES))
+    code = f"import os, phlegyas.approver_mcp; print([n for n in {NAMES!r} if n in os.environ])"
+    env = {k: v for k, v in os.environ.items() if k not in NAMES}
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, env={**env, "PYTHONPATH": str(tmp_path)},
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert done.stdout.strip() == "['ANTHROPIC_API_KEY']", done.stderr[-500:]

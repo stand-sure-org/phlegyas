@@ -7,6 +7,8 @@ and process it normally.
 """
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +23,7 @@ from phlegyas.approver_mcp import (
     resolved_approvals,
     state,
 )
-from phlegyas.file_queue import FileQueueWriter
+from phlegyas.file_queue import FileQueueWriter, answering
 
 # ---------------------------------------------------------------------------
 # FileQueueWriter.read_pending unit tests
@@ -409,3 +411,28 @@ class TestApprovalFilesAreTheRecord:
         assert writer.read_pending(bad) is None
         assert writer.resolve(bad, "approve", "x") is False
         assert json.loads(outside.read_text())["status"] == "pending"
+
+    def test_only_one_of_many_simultaneous_answers_counts(self, tmp_path):
+        """Every answerer sees "pending" before any of them writes, unless a lock stops it."""
+        path = self._write(tmp_path)
+        real = FileQueueWriter.read_pending
+
+        def slow_read(writer, request_id):
+            data = real(writer, request_id)
+            time.sleep(0.02)
+            return data
+
+        writers = [FileQueueWriter(queue_dir=tmp_path) for _ in range(8)]
+        with (
+            patch.object(FileQueueWriter, "read_pending", slow_read),
+            ThreadPoolExecutor(8) as pool,
+        ):
+            won = list(pool.map(lambda n: writers[n].resolve(self.ID, "deny", f"w{n}"), range(8)))
+        assert won.count(True) == 1
+        assert json.loads(path.read_text())["decided_by"] == f"w{won.index(True)}"
+
+    def test_a_lock_that_is_never_released_does_not_hang(self, tmp_path):
+        path = self._write(tmp_path)
+        with answering(tmp_path):
+            assert FileQueueWriter(queue_dir=tmp_path).resolve(self.ID, "approve", "x") is False
+        assert json.loads(path.read_text())["status"] == "pending"
