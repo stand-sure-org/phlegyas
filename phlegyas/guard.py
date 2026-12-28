@@ -271,7 +271,9 @@ def _gated_action(
         elif action.coverable:  # only a plain merge; the other classes never reach a rule
             rules = askgate.load_standing_rules()
             _add_notes(seen, rules.notes)
-            rule = rules.covers(role, gated_actions.KIND, action.as_action())
+            # Rules see where the merge goes, also when the command names no repository.
+            target = replace(action, github_repo=known)
+            rule = rules.covers(role, gated_actions.KIND, target.as_action())
     except Exception as exc:  # noqa: BLE001 - no rules: uncovered
         _add_notes(seen, [f"gated_action_rules_unavailable: {type(exc).__name__}: {exc}"])
     would = "covered" if rule else ("deny" if unattended else "ask")

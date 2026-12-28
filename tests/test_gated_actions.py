@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import time
+from pathlib import Path
 
 import pytest
 
 from phlegyas import gated_actions as ga
+from phlegyas.tier2_5_trust import ScriptTrustStore
 
 
 def _bash(command: str) -> ga.GatedAction | None:
@@ -112,7 +117,6 @@ def test_gh_repo_env_makes_the_target_unknown() -> None:
 # The guard step
 # ----------------------------------------------------------------------
 
-import json  # noqa: E402
 
 from phlegyas import askgate, guard  # noqa: E402
 from phlegyas.policy import DEFAULT_POLICY  # noqa: E402
@@ -372,3 +376,42 @@ def test_finding_answers_quickly_on_long_input(command) -> None:
     start = time.perf_counter()
     _bash(command)
     assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize(
+    ("command", "origin", "extra", "covered"),
+    [
+        ("gh pr merge 5", "stand-sure-org/phlegyas", "", True),
+        ("gh pr merge 5 -R stand-sure-org/phlegyas", "o/n", "", True),
+        ("gh pr merge 5", "o/n", "", False),  # no rule for that repository
+        ("gh pr merge 5 -R o/n", "stand-sure-org/phlegyas", "", False),
+        ("gh pr merge 5", "stand-sure-org/phlegyas", UPSTREAM, False),
+        ("gh pr merge 5 --admin", "stand-sure-org/phlegyas", "", False),
+        ("gh pr merge 5 && ls", "stand-sure-org/phlegyas", "", False),
+    ],
+)
+def test_real_compiled_rules_cover_a_merge_by_its_target(
+    tmp_path, monkeypatch, command, origin, extra, covered
+) -> None:
+    """With the real Wasm rules: a rule must see the target even if the command names none."""
+    wasm = (Path(__file__).parent / "fixtures/askgate/rules.wasm").read_bytes()
+    store = tmp_path / "trusted.json"
+    section = {
+        "version": 1,
+        "wasm_sha256": "sha256:" + hashlib.sha256(wasm).hexdigest(),
+        "wasm_b64": base64.b64encode(wasm).decode(),
+        "entrypoints": sorted(askgate.ENTRYPOINTS),
+        "approved_at": "2026-12-19T00:00:00Z",
+    }
+    store.write_text(json.dumps({askgate.SECTION_KEY: section}))
+    rules = askgate.load_standing_rules(ScriptTrustStore(store))
+    assert rules.valid
+    monkeypatch.setattr(askgate, "load_standing_rules", lambda *a, **k: rules)
+    cwd = Path(_guard_env_repo(tmp_path, monkeypatch, extra))
+    config = cwd / ".git" / "config"
+    config.write_text(config.read_text().replace("github.com/o/n", f"github.com/{origin}"))
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    verdict, seen = _judge(payload, mode="enforce")
+    logged = seen["ctx"]["gated_action"]
+    assert logged["covered_by"] == ("merge-own-pr-phlegyas" if covered else None)
+    assert (verdict.tier != "gated_action_uncovered") is covered

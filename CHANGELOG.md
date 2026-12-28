@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A standing rule can cover a plain `gh pr merge 5`.** When the command named no repository, a rule written like the example never matched, even where the guard knew the target. Rules now get that target. **This makes more merges coverable** if you have pinned standing rules and set `gated_actions` to `enforce`; the conditions on when a target is known are above, under Security. No rule needs to change.
 - **agy sessions get the gated-actions step.** Merges, deletes and ruleset writes made through agy are now recorded in `log` mode, and always prompt in `enforce` (`force_ask`, so agy's allowlist can't pass them). Before, they were neither. **If you are reviewing a log week, it has no agy merges in it.**
 - **`phlegyas-setup --check` no longer reports the hand-back gate's hook** as an older or partial guard entry.
 
