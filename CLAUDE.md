@@ -232,6 +232,8 @@ ruff check --fix phlegyas/ tests/
 
 ### Environment Variables
 
+Set these in the MCP server's environment. From a `.env` file, only `ANTHROPIC_API_KEY` is read (since 0.13); other names in it are ignored with a warning. A project's `.env` can still supply the key itself, unless the environment already has one.
+
 **Required:**
 - `ANTHROPIC_API_KEY` - Your Anthropic API key
 

@@ -6,11 +6,15 @@ so that external processes (Pharos, scripts, Cygnus supervisor) can
 observe and act on them without MCP access.
 """
 
+import fcntl
 import json
 import logging
 import os
+import re
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +25,33 @@ from phlegyas.sanitize import sanitize_value as _sanitize_value
 logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_DIR = Path.home() / ".claude" / "pending-approvals"
+
+
+@contextmanager
+def answering(folder: Path) -> Iterator[None]:
+    """Hold the queue folder's lock while checking that a request is open and answering it.
+
+    Without it, two answers could both see "pending" and the later one would win. The lock
+    is on the folder, so no lock file is left behind. Raises OSError after two seconds.
+    """
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.01)
+        yield
+    finally:
+        os.close(fd)  # also releases the lock
+
+
+# An id names a file in the queue folder, so it can't hold a separator or a dot.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -135,54 +166,73 @@ class FileQueueWriter:
                 logger.warning(f"Failed to clean up temp file: {cleanup_err}")
             return None
 
+    def _path(self, request_id: Any) -> Path | None:
+        """The request's file, or None for an id that isn't a plain name (it may be a path)."""
+        if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+            logger.warning("Refused an approval request id that is not a plain name")
+            return None
+        return self.queue_dir / f"{request_id}.json"
+
     def read_pending(self, request_id: str) -> dict | None:
         """
         Read a pending approval file and return its parsed contents.
 
-        Returns None if the file does not exist, contains invalid JSON,
-        or cannot be read (e.g. mid-write race).
+        Returns None if the file does not exist, contains invalid JSON, is another
+        request's, is already decided, or cannot be read (e.g. mid-write race).
         """
         try:
-            file_path = self.queue_dir / f"{request_id}.json"
-            if not file_path.exists():
+            file_path = self._path(request_id)
+            if file_path is None or not file_path.exists():
                 return None
-            return json.loads(file_path.read_text())
-        except (json.JSONDecodeError, OSError) as e:
+            data = json.loads(file_path.read_text())
+            if not isinstance(data, dict) or data.get("request_id") != request_id:
+                logger.warning(f"Approval file {request_id} is not for that request")
+                return None
+            if data.get("status") != "pending":
+                return None  # a decided file stays for a while; it can't be decided again
+            return data
+        except (ValueError, OSError) as e:
             logger.warning(f"Failed to read pending approval file {request_id}: {e}")
             return None
 
-    def resolve(self, request_id: str, resolution: str, decided_by: str) -> None:
+    def resolve(self, request_id: str, resolution: str, decided_by: str) -> bool:
         """
         Update the file's status to resolved and schedule deletion.
 
-        If the file does not exist, logs a warning and returns.
+        Returns False, and changes nothing, if there is no file or it is already decided.
         """
         try:
-            file_path = self.queue_dir / f"{request_id}.json"
-            if not file_path.exists():
-                logger.warning(f"Cannot resolve: file not found for {request_id}")
-                return
+            file_path = self._path(request_id)
+            if file_path is None or not file_path.exists():
+                logger.warning(f"Cannot resolve: no file for {request_id}")
+                return False
+            with answering(self.queue_dir):
+                data = self.read_pending(request_id)
+                if data is None:
+                    logger.warning(f"Cannot resolve: {request_id} is already decided")
+                    return False
 
-            data = json.loads(file_path.read_text())
-            data["status"] = resolution
-            data["decided_by"] = decided_by
-            data["decided_at"] = datetime.now(UTC).isoformat()
+                data["status"] = resolution
+                data["decided_by"] = decided_by
+                data["decided_at"] = datetime.now(UTC).isoformat()
 
-            # Atomic update: chmod tmp before rename (same as write_pending)
-            tmp_path = self.queue_dir / f"{request_id}.json.tmp"
-            with open(tmp_path, "w") as f:
-                json.dump(data, f, indent=2)
-            os.chmod(str(tmp_path), 0o600)
-            os.rename(str(tmp_path), str(file_path))
+                # Atomic update: chmod tmp before rename (same as write_pending)
+                tmp_path = self.queue_dir / f"{request_id}.json.tmp"
+                with open(tmp_path, "w") as f:
+                    json.dump(data, f, indent=2)
+                os.chmod(str(tmp_path), 0o600)
+                os.rename(str(tmp_path), str(file_path))
 
             logger.info(f"Resolved approval file: {request_id} -> {resolution}")
 
             # Schedule deletion after configurable TTL (default 300s)
             # to give external watchers (Cygnus/Pharos) time to observe resolution
             self.delete_after(request_id, delay_seconds=self.resolve_ttl)
+            return True
 
         except Exception as e:
             logger.warning(f"Failed to resolve approval file {request_id}: {e}")
+            return False
 
     def delete_after(self, request_id: str, delay_seconds: int = 300) -> None:
         """
@@ -195,8 +245,8 @@ class FileQueueWriter:
             try:
                 if delay_seconds > 0:
                     time.sleep(delay_seconds)
-                file_path = self.queue_dir / f"{request_id}.json"
-                if file_path.exists():
+                file_path = self._path(request_id)
+                if file_path is not None and file_path.exists():
                     file_path.unlink()
                     logger.info(f"Deleted approval file: {request_id}")
             except Exception as e:

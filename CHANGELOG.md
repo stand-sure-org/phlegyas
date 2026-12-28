@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gated actions read a `gh` call the way `gh` does.** Grouped and attached flags (`-iX DELETE`, `-R=o/n`), repeated flags, `:owner/:repo` placeholders, continued lines, `curl --request` and `curl -d` are now recognised, and so are calls through a shell tool aliased to Bash. Finding them no longer slows down on very long commands.
 - **A standing rule covers a merge only when the guard can tell its target.** The `gh api` endpoint must be the merge path and nothing else, and a repository that can't be read is no longer treated as "none given". A merge that names no repository needs `origin` to be the only remote, with no `GH_REPO`, no other `gh repo set-default` and no config includes. With `GH_HOST` set to another host, nothing is covered. An `origin` with more than one URL counts as no repository; the last URL was used before, but `gh` uses the first. The guard then logs a `gated_action_target_unknown` note.
 - **The shadow judge's trusted facts hold only phlegyas's own labels.** File, program and folder names from the command were in that block too; they now appear only in the untrusted input. The judge still changes no decision. Its verdicts before and after this change aren't strictly comparable, because its prompt changed.
+- **From a `.env` file, only `ANTHROPIC_API_KEY` is read.** With phlegyas installed in a project's virtual environment, that file is the project's own, and its settings could change thresholds, the judge's address or the Slack channel. **If you kept Slack tokens, `CLAUDE_MODEL`, thresholds or other settings in `.env`, move them to the MCP server's environment.** The server's log names the settings it ignores.
+- **An answered approval request can't be answered again.** `supervisor_approve` could act on a request's file after a human had denied it. When phlegyas's tools or its responder answer at the same moment, only the first answer counts. The file must now be for that request and still pending, its id must be a plain name, and a `critical` label in it is kept, so a supervisor can't approve it.
 - **The by-hand install steps in `deploy/README.md` now compare the root-owned scripts with the release** before you run them.
 
 **Install the root-owned scripts again** with this release: `install-runtime.sh` changed. `phlegyas-setup` prints the commands.
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **agy sessions get the gated-actions step.** Merges, deletes and ruleset writes made through agy are now recorded in `log` mode, and always prompt in `enforce` (`force_ask`, so agy's allowlist can't pass them). Before, they were neither. **If you are reviewing a log week, it has no agy merges in it.**
 - **`phlegyas-setup --check` no longer reports the hand-back gate's hook** as an older or partial guard entry.
 
 ## [0.12.1] - 2026-12-27
