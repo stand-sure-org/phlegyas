@@ -289,7 +289,7 @@ SLACK_APP_TOKEN=xapp-your-app-token
 SLACK_APPROVAL_CHANNEL=approvals
 ```
 
-A call too long to show in full (over 2,900 characters) is posted without buttons and denied. Auto-denies after 300 seconds (configurable via `SLACK_APPROVAL_TIMEOUT_SECONDS`). See `examples/SLACK_SETUP.md` for full setup guide.
+A call too long to show in full (over 2,900 characters) is posted without buttons and denied. Secrets phlegyas recognises are shown as `***REDACTED***`. If a hidden part could contain a command (`TOKEN=$(…)`), the call can't be approved in Slack either. Auto-denies after 300 seconds (configurable via `SLACK_APPROVAL_TIMEOUT_SECONDS`). See `examples/SLACK_SETUP.md` for full setup guide.
 
 ## Architecture
 
