@@ -199,23 +199,26 @@ class AIEvaluator:
             # Defense: Confidence caps by operation type
             evaluation = self._apply_confidence_caps(evaluation, tool_name, input_data)
 
-            # Defense: a verdict on part of the input says nothing about the rest. A part
-            # can be bad enough to deny, never good enough to approve.
-            cut = self._is_cut(tool_name, input_data)
-            if cut:
-                evaluation.category_source = CategorySource.FALLBACK
-            if cut and evaluation.decision != Decision.DENY:
-                evaluation.decision = Decision.ASK_USER
-                evaluation.reasoning = (
-                    "The input is too long for the AI, which saw only part of it "
-                    f"(its reasoning: {evaluation.reasoning})"
-                )
-                evaluation.suggested_message = (
-                    "Input too long for the AI evaluation - manual approval required"
-                )
-
             # Apply confidence thresholds
             decision = self._apply_thresholds(evaluation)
+
+            # Defense: a verdict on part of the input says nothing about the rest. A part
+            # can be bad enough to deny, never good enough to approve, and its score and
+            # label must not let a supervisor approve the whole either.
+            if self._is_cut(tool_name, input_data):
+                evaluation.category_source = CategorySource.FALLBACK
+                if decision != Decision.DENY:
+                    decision = evaluation.decision = Decision.ASK_USER
+                    evaluation.confidence = 0.0
+                    if evaluation.category != Category.CRITICAL:
+                        evaluation.category = Category.HIGH_RISK
+                    evaluation.reasoning = (
+                        "The input is too long for the AI, which saw only part of it "
+                        f"(its reasoning: {evaluation.reasoning})"
+                    )
+                    evaluation.suggested_message = (
+                        "Input too long for the AI evaluation - manual approval required"
+                    )
 
             return decision, evaluation
 

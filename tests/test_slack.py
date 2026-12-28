@@ -277,6 +277,8 @@ class TestSlackMessageBuilding:
     def test_input_that_fits_is_complete_and_can_be_approved(self, service):
         blocks = self._build(service, {"command": "x" * 2000 + "END"})
         assert "END" in self._input_text(blocks)
+        block = next(b for b in blocks if b.get("block_id") == "approval_input")
+        assert block["expand"] is True  # never folded behind "See more"
         assert any(b.get("block_id") == "approval_actions" for b in blocks)
 
     @pytest.mark.parametrize(

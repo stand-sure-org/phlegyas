@@ -7,7 +7,7 @@ workers within the same workflow.
 """
 
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -15,9 +15,13 @@ from phlegyas.approver_mcp import (
     PendingApproval,
     call_tool,
     handle_submit_approval,
+    handle_supervisor_approve,
+    handle_validate_operation,
     pending_approvals,
     resolved_approvals,
+    state,
 )
+from phlegyas.tier3_ai import AIEvaluator
 
 
 @pytest.fixture(autouse=True)
@@ -723,3 +727,44 @@ class TestSupervisorApproveToolRegistration:
         assert "decision" in required
         assert "supervisor_id" in required
         assert "workflow_id" in required
+
+
+class TestCallTheJudgeSawInPart:
+    """The judge's score for a cut call must not let a supervisor approve the whole."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("size", "approved"), [(10, True), (5000, False)])
+    async def test_supervisor_cannot_approve_it(
+        self, mock_env_vars, mock_anthropic_tool_use_response, size, approved
+    ):
+        evaluator = AIEvaluator(api_key="sk-ant-test-key")
+        evaluator.client = MagicMock()
+        evaluator.client.messages.create.return_value = mock_anthropic_tool_use_response(
+            decision="approve" if size > 4000 else "ask_user", category="benign", confidence=0.99
+        )
+        with (
+            patch.object(state, "ai_evaluator", evaluator),
+            patch.object(state, "slack_service", None),
+            patch("phlegyas.approver_mcp._notify_pending"),
+        ):
+            reply = await handle_validate_operation(
+                {
+                    "tool_name": "CustomTool",
+                    "input": {"action": "x" * size},
+                    "workflow_id": "wf-cut",
+                    "agent_id": "worker",
+                }
+            )
+            pending = json.loads(reply[0].text)
+            assert pending["status"] == "pending"
+            reply = await handle_supervisor_approve(
+                {
+                    "request_id": pending["request_id"],
+                    "decision": "approve",
+                    "supervisor_id": "boss",
+                    "workflow_id": "wf-cut",
+                    "reasoning": "looks fine",
+                }
+            )
+        resolved = pending["request_id"] in state.resolved_approvals
+        assert resolved is approved, reply[0].text

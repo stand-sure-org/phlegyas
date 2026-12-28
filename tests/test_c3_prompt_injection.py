@@ -179,7 +179,9 @@ class TestInputLengthLimits:
             )
             decision, result = await evaluator.evaluate(tool, tool_input)
         assert decision == "ask_user" and result.decision == "ask_user"
-        assert result.category_source == "fallback"  # a label for a part isn't one for the whole
+        # A score and a label for a part aren't ones for the whole.
+        assert result.category_source == "fallback" and result.category == "high_risk"
+        assert result.confidence == 0.0
         assert "only part" in result.reasoning and "fine" in result.reasoning
 
     @pytest.mark.asyncio
@@ -194,7 +196,8 @@ class TestInputLengthLimits:
                 decision="deny", category="benign", reasoning="unsure", confidence=0.5
             )
             decision, result = await evaluator.evaluate("Bash", tool_input)
-        assert decision == "ask_user" and result.category_source == "fallback"
+        assert decision == "ask_user" and result.decision == "ask_user"
+        assert result.category_source == "fallback" and result.confidence == 0.0
 
     @pytest.mark.asyncio
     async def test_input_at_the_limit_is_judged_as_usual(

@@ -217,13 +217,14 @@ class TestPermissionApprovalFlow:
         with (
             patch("phlegyas.approver_mcp._evaluate_tiers", AsyncMock(return_value=tiers)),
             patch.object(state, "slack_service", slack),
-            patch.object(state, "enable_audit_log", False),
+            patch("phlegyas.approver_mcp.write_audit_log") as audit,
         ):
             reply = await handle_permissions_approve({"tool_name": "Bash", "input": {}})
         result = json.loads(reply[0].text)
         assert result["behavior"] == "deny"
         assert "Too long to approve in Slack" in result["message"]
         assert "human decision" not in result["message"]
+        assert audit.call_args.args[2:4] == ("deny", "tier3_needs_human")  # nobody was asked
 
     # Audit Logging Tests
 

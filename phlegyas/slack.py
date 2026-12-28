@@ -400,6 +400,7 @@ class SlackApprovalService:
             {
                 "type": "section",
                 "block_id": "approval_input",
+                "expand": True,  # else Slack may fold the end behind "See more"
                 "text": _plain(f"Input:\n{input_str}"),
             },
             {"type": "section", "text": _plain(f"Reasoning:\n{reasoning[:REASONING_MAX_CHARS]}")},
