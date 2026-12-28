@@ -3,13 +3,12 @@ phlegyas-trust: manage the Tier 2.5 script trust store.
 
 The store is root-owned (``/Library/Application Support/Phlegyas/trusted-scripts.json``)
 so agents can't add to it. This CLI therefore never writes it: ``trust`` and
-``--revoke`` print the complete new store on stdout, plus the ``sudo install``
-line to put it in place, on stderr.
+``--revoke`` print the complete new store on stdout, plus the ``sudo`` steps to
+review it and put it in place, on stderr.
 
     phlegyas-trust ~/.claude/hooks/agent-git-guarded.sh \\
         --with ~/.claude/hooks/agent-git-policy.sh --note "bot commits" > /tmp/trusted.json
-    sudo install -o root -g wheel -m 644 /tmp/trusted.json \\
-        "/Library/Application Support/Phlegyas/trusted-scripts.json"
+    # then run the printed sudo steps: copy it to a root-owned folder, read it, install it
 
     # A program pinned for some subcommands only (path must be called in full):
     phlegyas-trust ~/.local/bin/mytool --subcommand audit --subcommand "pr watch" \\
@@ -23,6 +22,7 @@ line to put it in place, on stderr.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -32,8 +32,9 @@ from phlegyas.tier2_5_trust import ScriptTrustStore
 
 def _load(store_arg: str | None) -> ScriptTrustStore:
     if store_arg:
-        return ScriptTrustStore(Path(store_arg))
-    store = tier2_5_trust.load_trust_store()
+        store = ScriptTrustStore(Path(store_arg))
+    else:
+        store = tier2_5_trust.load_trust_store()
     for note in store.notes:
         print(f"Warning: {note} (starting from an empty store)", file=sys.stderr)
     return store
@@ -42,12 +43,38 @@ def _load(store_arg: str | None) -> ScriptTrustStore:
 def _emit(store: ScriptTrustStore) -> None:
     sys.stdout.write(store.to_json())
     target = tier2_5_trust.TRUST_STORE_PATH
+    copy = target.parent / "incoming" / target.name
     print(
-        "\nThe complete new store is on stdout. Save it, then install it as root:\n"
-        f'  sudo install -d -o root -g wheel -m 755 "{target.parent}"\n'
-        f'  sudo install -o root -g wheel -m 644 <saved-file> "{target}"',
+        "\nThe complete new store is on stdout. Save it, copy it to a root-owned folder where no"
+        "\nagent can change it, read that copy, and only then install it:\n"
+        f'  sudo install -d -o root -g wheel -m 755 "{target.parent}" "{copy.parent}"\n'
+        f'  sudo install -o root -g wheel -m 644 <saved-file> "{copy}"\n'
+        f'  phlegyas-trust --list --store "{copy}"\n'
+        f'  sudo install -o root -g wheel -m 644 "{copy}" "{target}"',
         file=sys.stderr,
     )
+
+
+def _shown(value: object) -> str:
+    """Text from the store with anything that could redraw or reorder the screen escaped."""
+    return "".join(
+        c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in str(value)
+    )
+
+
+def _list_sections(store: ScriptTrustStore) -> bool:
+    """Everything that isn't a script or a binary, long values shortened. False if none."""
+    sections = store.sections()
+    for name, value in sorted(sections.items()):
+        print(f"Section {_shown(name)}:")
+        items = value.items() if isinstance(value, dict) else [("value", value)]
+        for key, item in items:
+            text = _shown(json.dumps(item) if not isinstance(item, str) else item)
+            if len(text) > 200:
+                text = f"{text[:40]}... ({len(text)} characters)"
+            print(f"    {_shown(key)}: {text}")
+        print()
+    return bool(sections)
 
 
 def cmd_trust_binary(args: argparse.Namespace) -> int:
@@ -112,33 +139,34 @@ def cmd_list(args: argparse.Namespace) -> int:
     store = _load(args.store)
     entries = store.list_trusted()
     binaries = store.list_binaries()
+    sections = _list_sections(store)
     if binaries:
         print(f"Pinned binaries ({len(binaries)}), full path only:")
         for path, entry in sorted(binaries.items()):
-            print(f"\n  {path}")
+            print(f"\n  {_shown(path)}")
             print(f"    hash:        {entry['content_hash']}")
-            print(f"    approved_at: {entry.get('approved_at', '?')}")
+            print(f"    approved_at: {_shown(entry.get('approved_at', '?'))}")
             if entry.get("note"):
-                print(f"    note:        {entry['note']}")
+                print(f"    note:        {_shown(entry['note'])}")
             for sub in entry["subcommands"]:
                 refused = sub.get("deny_flags")
                 extra = f" (refuses {', '.join(refused)})" if refused else ""
-                print(f"    subcommand:  {' '.join(sub['words'])}{extra}")
+                print(f"    subcommand:  {_shown(' '.join(sub['words']) + extra)}")
         if entries:
             print()
     if not entries:
-        if not binaries:
+        if not binaries and not sections:
             print("No trusted scripts.")
         return 0
     print(f"Trusted scripts ({len(entries)}):")
     for path, entry in sorted(entries.items()):
-        print(f"\n  {path}")
+        print(f"\n  {_shown(path)}")
         print(f"    hash:        {entry['content_hash']}")
-        print(f"    approved_at: {entry.get('approved_at', '?')}")
+        print(f"    approved_at: {_shown(entry.get('approved_at', '?'))}")
         if entry.get("note"):
-            print(f"    note:        {entry['note']}")
+            print(f"    note:        {_shown(entry['note'])}")
         for dep, digest in entry.get("dependencies", {}).items():
-            print(f"    depends on:  {dep} ({digest})")
+            print(f"    depends on:  {_shown(dep)} ({digest})")
     return 0
 
 

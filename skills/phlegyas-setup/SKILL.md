@@ -82,12 +82,13 @@ There is no example file in the repo. The schema is in `phlegyas/policy.py`; `"v
 }
 ```
 
-Explain each value; let the human choose. Tell them that with `"require_signed_decisions": "warn"`, any process running as them can approve a waiting call, the agent included: blocking mode then catches mistakes, not an agent that tries to get around it. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The human reads the file the agent wrote right before installing it:
+Explain each value; let the human choose. Tell them that with `"require_signed_decisions": "warn"`, any process running as them can approve a waiting call, the agent included: blocking mode then catches mistakes, not an agent that tries to get around it. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The first copy puts the draft where no agent can change it, so what the human reads is what gets installed.
 
 ```
-! cat /tmp/policy.json
-! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
-! sudo install -o root -g wheel -m 644 /tmp/policy.json "/Library/Application Support/Phlegyas/policy.json"
+! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming"
+! sudo install -o root -g wheel -m 644 /tmp/policy.json "/Library/Application Support/Phlegyas/incoming/policy.json"
+! cat -v "/Library/Application Support/Phlegyas/incoming/policy.json"
+! sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/policy.json" "/Library/Application Support/Phlegyas/policy.json"
 ```
 
 Agent verifies (expect `True ()`; anything in the notes explains why the file was ignored):
@@ -100,7 +101,7 @@ Agent verifies (expect `True ()`; anything in the notes explains why the file wa
 
 Use the `phlegyas-trust` skill. The store lives next to the policy, with the same root-only rules.
 
-Safe patterns (`safe-patterns.example.json`) go in the same directory, same rules. An old `~/.claude/safe-patterns.json` now only tightens: after the human reviews it, they run `! sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json "/Library/Application Support/Phlegyas/safe-patterns.json"`. Verify with `"$R/python" -I -c 'from phlegyas.tier2_safe import SafePatternStore; print(SafePatternStore().notes)'` (expect `()`).
+Safe patterns (`safe-patterns.example.json`) go in the same directory, same rules. An old `~/.claude/safe-patterns.json` now only tightens: install it with the same four steps as the policy (copy to `incoming/`, read that copy, install that copy). Verify with `"$R/python" -I -c 'from phlegyas.tier2_safe import SafePatternStore; print(SafePatternStore().notes)'` (expect `()`).
 
 ## 4. Install managed settings (root)
 
@@ -115,12 +116,13 @@ Safe patterns (`safe-patterns.example.json`) go in the same directory, same rule
 python3 -m json.tool < /tmp/managed-settings.json > /dev/null && echo valid
 ```
 
-The human reads it, then installs it:
+The human installs it the same way, reading the root-owned copy:
 
 ```
-! cat /tmp/managed-settings.json
-! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/ClaudeCode"
-! sudo install -o root -g wheel -m 644 /tmp/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"
+! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming" "/Library/Application Support/ClaudeCode"
+! sudo install -o root -g wheel -m 644 /tmp/managed-settings.json "/Library/Application Support/Phlegyas/incoming/managed-settings.json"
+! cat -v "/Library/Application Support/Phlegyas/incoming/managed-settings.json"
+! sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/managed-settings.json" "/Library/Application Support/ClaudeCode/managed-settings.json"
 ```
 
 An MDM profile in the `com.anthropic.claudecode` domain makes this file ignored. The human then removes any old user-settings `PreToolUse` entry that ran the guard from a repo venv, and restarts every Claude Code session.

@@ -105,3 +105,22 @@ def test_path_extraction():
         "```\nscripts/ignored-in-fence.sh\n```\n"
     )
     assert _repo_paths(body) == {"scripts/release-runtime.sh", "CHANGELOG.md", "phlegyas/x.py"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        *sorted(p.relative_to(REPO_ROOT) for p in (REPO_ROOT / "skills").glob("*/SKILL.md")),
+        "CLAUDE.md",
+        "deploy/README.md",
+        "deploy/mac-health-query.md",
+    ],
+    ids=str,
+)
+def test_a_draft_is_never_installed_straight_from_where_an_agent_can_change_it(path):
+    """It is copied to a root-owned folder, read there, and installed from there."""
+    text = (REPO_ROOT / path).read_text().replace("\\\n", " ")
+    for line in text.splitlines():
+        for step in re.findall(r"sudo install -o root[^`]*", line):
+            if re.search(r"(/tmp/|~/\.claude/safe|<draft>)", step):
+                assert "/incoming/" in step, step

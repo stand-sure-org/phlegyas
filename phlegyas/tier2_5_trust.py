@@ -422,6 +422,10 @@ class ScriptTrustStore:
         """A non-script section (such as ``standing_rules``) as loaded, or None. Never matched."""
         return self._other.get(name)
 
+    def sections(self) -> dict[str, Any]:
+        """Every non-script, non-binary section, as loaded."""
+        return dict(self._other)
+
     def set_section(self, name: str, value: Any) -> None:
         if name.startswith("/") or name == BINARIES_KEY:
             raise ValueError(f"{name!r} is not a section name")
