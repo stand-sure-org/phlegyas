@@ -40,6 +40,8 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from phlegyas.sanitize import mask_for_approval, sanitize_value
+
 logger = logging.getLogger(__name__)
 
 # Slack allows 3000 characters in a text object and 150 in a header.
@@ -230,8 +232,8 @@ class SlackApprovalService:
             timeout_seconds: Override default timeout. Falls back to self.timeout_seconds.
 
         Returns:
-            "allow" if the human approved, "deny" if denied or timed out, "too_long" if the
-            call can't be shown in full: it is posted without buttons, and nobody is waited for.
+            "allow" if the human approved, "deny" if denied or timed out, "not_shown" if
+            the call can't be shown in full: it is posted without buttons, and nobody is waited for.
         """
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
         message_ts: str | None = None
@@ -248,7 +250,7 @@ class SlackApprovalService:
             logger.info("Sent approval request to Slack: ts=%s", message_ts)
 
             if not any(b.get("block_id") == "approval_actions" for b in blocks):
-                return "too_long"
+                return "not_shown"
 
             # Cache the blocks for _update_message_with_decision
             self._posted_blocks[message_ts] = blocks
@@ -375,6 +377,9 @@ class SlackApprovalService:
             "critical": "🔴",
         }.get(category, "❓")
 
+        input_data, hidden, may_hide_code = mask_for_approval(input_data)
+        reasoning = sanitize_value(reasoning)
+
         # ASCII JSON: characters that could reorder or hide text appear as \uXXXX.
         ordered = {k: input_data[k] for k in FIRST_KEYS if k in input_data} | input_data
         input_str = json.dumps(ordered, indent=2, default=str)
@@ -387,8 +392,12 @@ class SlackApprovalService:
 
         if cut:
             footer = "Too long to show here in full, so it can't be approved in Slack."
+        elif may_hide_code:
+            footer = "A hidden secret may contain a command, so it can't be approved in Slack."
         else:
             footer = f"⏱️ Auto-denies in {self.timeout_seconds // 60} minutes | {timestamp}"
+            if hidden:
+                footer += " | Secrets are hidden as ***REDACTED***"
 
         blocks: list[dict[str, Any]] = [
             {"type": "header", "text": _plain(f"{risk_emoji} Permission Request: {tool_name}")},
@@ -406,7 +415,7 @@ class SlackApprovalService:
             {"type": "section", "text": _plain(f"Reasoning:\n{reasoning[:REASONING_MAX_CHARS]}")},
             {"type": "divider"},
         ]
-        if not cut:
+        if not cut and not may_hide_code:
             blocks.append(
                 {
                     "type": "actions",

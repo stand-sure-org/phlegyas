@@ -42,21 +42,48 @@ _SENSITIVE_PATTERNS = [
 ]
 
 
+_MASK = "***REDACTED***"
+# What a masked part must not hold if someone is to approve the call: it could be a command.
+_MAY_BE_CODE = re.compile(r"[;&|<>`()\n]")
+
+
 def sanitize_value(value: Any) -> Any:
     """Recursively mask sensitive patterns in a value."""
+    return _mask(value, [])
+
+
+def mask_for_approval(value: Any) -> tuple[Any, bool, bool]:
+    """Mask a call before it goes to a person elsewhere (Slack, or any other channel).
+
+    Returns the masked value, whether anything was masked, and whether a masked part may be
+    code. Masking can take more than the secret (``TOKEN=$(some-command)``), and nobody should
+    approve a command they can't see: don't offer approval when the last one is true.
+    """
+    removed: list[str] = []
+    masked = _mask(value, removed)
+    return masked, bool(removed), any(_MAY_BE_CODE.search(part) for part in removed)
+
+
+def _mask(value: Any, removed: list[str]) -> Any:
+    """Mask ``value``, adding each part taken out to ``removed``."""
     if isinstance(value, str):
-        masked = value
+
+        def hide(m: re.Match[str]) -> str:
+            removed.append(m.group(0)[len(m.group(1)) :])
+            return m.group(1) + _MASK
+
         for pattern in _SENSITIVE_PATTERNS:
-            masked = pattern.sub(lambda m: m.group(1) + "***REDACTED***", masked)
-        return masked
-    elif isinstance(value, dict):
-        return {
-            k: "***REDACTED***"
-            if isinstance(k, str) and isinstance(v, str) and v and _SENSITIVE_KEY.fullmatch(k)
-            else sanitize_value(v)
-            for k, v in value.items()
-        }
-    elif isinstance(value, list | tuple):
-        sanitized = [sanitize_value(item) for item in value]
-        return type(value)(sanitized)
+            value = pattern.sub(hide, value)
+        return value
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if isinstance(k, str) and isinstance(v, str) and v and _SENSITIVE_KEY.fullmatch(k):
+                removed.append(v)
+                out[k] = _MASK
+            else:
+                out[k] = _mask(v, removed)
+        return out
+    if isinstance(value, list | tuple):
+        return type(value)([_mask(item, removed) for item in value])
     return value

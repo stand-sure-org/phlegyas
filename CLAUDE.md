@@ -469,7 +469,7 @@ pip install -e ".[slack]"
 
 ### Long calls
 
-A message shows up to 2,900 characters of the call, command or file path first, as plain text. A longer call is posted without buttons and `permissions__approve` denies it at once: nobody can approve what they can't read. Tier 3 likewise never approves input over 4,000 characters, because the model sees only part of it; it can only deny it or ask.
+A message shows up to 2,900 characters of the call, command or file path first, as plain text. A longer call is posted without buttons and `permissions__approve` denies it at once: nobody can approve what they can't read. Secrets phlegyas recognises are shown as `***REDACTED***`. If a hidden part could contain a command (`TOKEN=$(…)`), the call can't be approved in Slack either. A new channel should use `sanitize.mask_for_approval` too. Tier 3 likewise never approves input over 4,000 characters, because the model sees only part of it; it can only deny it or ask.
 
 ### Timeout
 

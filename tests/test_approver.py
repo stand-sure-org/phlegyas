@@ -213,7 +213,7 @@ class TestPermissionApprovalFlow:
             decision="ask_user", category="benign", reasoning="why", confidence=0.9
         )
         tiers = TierResult("tier3_needs_human", "ask_user", "why", 0.9, evaluation)
-        slack = MagicMock(request_approval=AsyncMock(return_value="too_long"))
+        slack = MagicMock(request_approval=AsyncMock(return_value="not_shown"))
         with (
             patch("phlegyas.approver_mcp._evaluate_tiers", AsyncMock(return_value=tiers)),
             patch.object(state, "slack_service", slack),

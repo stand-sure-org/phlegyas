@@ -24,6 +24,7 @@ We therefore:
 """
 
 import asyncio
+import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -575,7 +576,7 @@ class TestSlackDecisionHandling:
         decision = await asyncio.wait_for(
             service.request_approval("Bash", {"command": "x" * 5000}, "r"), timeout=5
         )
-        assert decision == "too_long"
+        assert decision == "not_shown"
         assert service.web_client.chat_postMessage.call_count == 1
         assert not service.pending_approvals and not service._posted_blocks
 
@@ -840,3 +841,71 @@ class TestSlackConcurrentInteraction:
         await approve_task
 
         assert decision == "allow"
+
+
+# ---------------------------------------------------------------------------
+# Secrets are hidden, commands never are
+# ---------------------------------------------------------------------------
+
+
+def _shown(service, input_data, reasoning="r"):
+    """The whole message as text, and whether it has buttons."""
+    blocks = service._build_approval_blocks("Bash", input_data, reasoning, "high_risk")
+    return json.dumps(blocks), any(b.get("block_id") == "approval_actions" for b in blocks)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "input_data",
+    [
+        {"command": "deploy --token s3cr3tvalue now"},
+        {"command": "API_KEY=s3cr3tvalue deploy now"},
+        {"command": "curl -H 'Authorization: Bearer s3cr3tvalue' https://x.test now"},
+        {"command": "deploy now", "password": "s3cr3tvalue"},
+        {"command": "deploy now", "env": [{"token": "s3cr3tvalue"}]},
+    ],
+)
+def test_a_secret_is_hidden_and_the_call_can_still_be_approved(service, input_data):
+    text, buttons = _shown(service, input_data, reasoning="uses token=s3cr3tvalue")
+    assert "s3cr3tvalue" not in text and "***REDACTED***" in text
+    assert "now" in text and buttons and "hidden" in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "TOKEN=$(evil-tool) deploy",
+        "TOKEN=`evil-tool` deploy",
+        "password=x;evil-tool",
+        "password=x&&evil-tool",
+        "deploy --token x|evil-tool",
+        "token=<(evil-tool)",
+        "deploy sk-ant-abcdefgh;evil-tool",
+        "curl https://u:x;evil-tool@host",
+        "password=os.system('evil-tool')",
+    ],
+)
+def test_a_call_whose_hidden_part_may_be_code_cannot_be_approved(service, command):
+    """Masking can take more than the secret; nobody may approve a command they can't see."""
+    text, buttons = _shown(service, {"command": command})
+    assert not buttons and "can't be approved in Slack" in text
+
+
+@pytest.mark.unit
+def test_hidden_code_in_a_credential_field_counts_too(service):
+    assert not _shown(service, {"command": "run", "token": "x; evil-tool"})[1]
+
+
+@pytest.mark.unit
+def test_nothing_hidden_means_no_notice(service):
+    text, buttons = _shown(service, {"command": "npm install left-pad; ls $(pwd)"})
+    assert buttons and "hidden" not in text and "REDACTED" not in text
+
+
+@pytest.mark.unit
+def test_the_log_masks_as_before():
+    from phlegyas.sanitize import mask_for_approval, sanitize_value
+
+    for value in ("TOKEN=$(x) y", {"token": "a", "n": [1, "api_key: b"]}, 5, None):
+        assert mask_for_approval(value)[0] == sanitize_value(value)
