@@ -479,7 +479,7 @@ Approval decisions appear in `audit.jsonl` with these tier values:
 - `tier3_needs_human_human_approved` — Human approved via `submit_approval`
 - `tier3_needs_human_human_denied` — Human denied via `submit_approval`
 
-The guard's own log (`~/Library/Logs/phlegyas/guard.jsonl`) labels blocking-mode answers by who answered: `tier3_responder_approved`, `tier3_supervisor_approved` / `tier3_supervisor_denied`, else `tier3_human_approved` / `tier3_human_denied` (humans and timeouts).
+The guard's own log (`~/Library/Logs/phlegyas/guard.jsonl`) names who approved a blocking-mode call only when the approval was signed: `tier3_human_approved` (and `tier3_supervisor_approved`, once supervisors can sign). Any other approval is `tier3_unsigned_approved`, with the unproven name in `claimed_by`. Denials are `tier3_human_denied` (timeouts too), `tier3_supervisor_denied` or `tier3_responder_denied`.
 
 ### Setup Guide
 
@@ -487,7 +487,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4215 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4229 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -510,7 +510,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_slack.py` - Slack escalation service (35 tests)
 - `tests/test_blocking_hook.py` - Blocking hook unit tests (25 tests)
 - `tests/test_blocking_hook_integration.py` - Blocking hook integration tests (5 tests)
-- `tests/test_responder_phase.py` - Responder window in the blocking hook (36 tests)
+- `tests/test_responder_phase.py` - Responder window in the blocking hook (37 tests)
 - `tests/test_responder.py` - Queue responder (35 tests)
 - `tests/test_trust_cli.py` - Trust CLI tests (22 tests)
 - `tests/test_askgate.py` - Ask-gate role and standing rules (53 tests)
@@ -520,7 +520,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
-- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (69 tests)
+- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (78 tests)
 - `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data

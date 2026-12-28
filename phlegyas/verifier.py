@@ -121,6 +121,8 @@ class DecisionVerifier:
     # signer kind, or the queue file's ``decided_by`` (unsigned, so a claim).
     # None on expiry or when nothing says. Only labels the decision log.
     decided_by: str | None = field(default=None, init=False)
+    # True when that answer is a signed decision that verified.
+    signed: bool = field(default=False, init=False)
     _author: str | None = field(default=None, init=False, repr=False)
     _reported: set[str] = field(default_factory=set, init=False, repr=False)
 
@@ -137,7 +139,7 @@ class DecisionVerifier:
     # -- internals ------------------------------------------------------------
 
     def _scan(self) -> str | None:
-        self.decided_by = None
+        self.decided_by, self.signed = None, False
         if self.clock() >= self.request.expires_at:
             return DENY
 
@@ -167,7 +169,7 @@ class DecisionVerifier:
         if best is not None:
             result = self._consume(best)
             if result is not None:
-                self.decided_by = best[0].signer_kind
+                self.decided_by, self.signed = best[0].signer_kind, True
             return result
         if unsigned_approve:
             self.decided_by = self._author

@@ -39,7 +39,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from phlegyas.policy import REQUIRED_UID, check_owner_and_mode, load_policy, parse_policy
+from phlegyas.policy import (
+    REQUIRED_UID,
+    Policy,
+    check_owner_and_mode,
+    load_policy,
+    parse_policy,
+)
 
 REPO_URL = "https://github.com/stand-sure-org/phlegyas.git"
 HELPERS = (
@@ -186,7 +192,15 @@ def check_policy(m: Machine) -> Finding:
     if not policy.protected:
         return Finding("policy", False, "; ".join(policy.notes))
     detail = f"interactive {policy.approval_mode}, unattended {policy.approval_mode_noninteractive}"
+    if _unsigned_approvals(policy):
+        detail += "; approvals aren't signed, so an agent could approve its own call"
     return Finding("policy", True, detail)
+
+
+def _unsigned_approvals(policy: Policy) -> bool:
+    """Whether a call can wait for an approval that any of the user's processes could write."""
+    modes = (policy.approval_mode, policy.approval_mode_noninteractive)
+    return "blocking" in modes and policy.require_signed_decisions != "enforce"
 
 
 def _probe(command: list[str], call: dict[str, Any]) -> int:
@@ -276,6 +290,15 @@ def _is_guard_hook(m: Machine, event: str, entry: dict[str, Any], hook: dict[str
     )
 
 
+def _is_handback_hook(event: str, entry: dict[str, Any], hook: dict[str, Any]) -> bool:
+    """The optional hand-back gate (deploy/README.md). It sees no other tool."""
+    return (
+        event == "PreToolUse"
+        and entry.get("matcher") == "SubagentHandback"
+        and "phlegyas.handback_gate" in str(hook.get("command", ""))
+    )
+
+
 def only_managed_hooks(m: Machine) -> bool:
     value = False
     for path in managed_files(m):
@@ -305,6 +328,8 @@ def check_settings(m: Machine) -> Finding:
         for event, entry, hook in _hooks(_read_json(path)):
             if _is_guard_hook(m, event, entry, hook):
                 guards.append((path, hook))
+            elif _is_handback_hook(event, entry, hook):
+                continue
             elif event == "PreToolUse" and "phlegyas" in str(hook.get("command", "")).lower():
                 return Finding(
                     name,
@@ -511,12 +536,18 @@ def _describe_policy(draft: Path, data: bytes) -> None:
         print("This is NOT the default policy. If you didn't edit it, delete it and run")
         print("phlegyas-setup again. The differences:\n")
         print("\n".join(changed) + "\n")
-        return
-    print(
-        "Unattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
-        "\nfor someone to approve it, then is denied. If you want otherwise, edit the file and run"
-        "\nphlegyas-setup again before the steps below.\n"
-    )
+    else:
+        print(
+            "Unattended sessions are `blocking`: a call the guard can't clear waits up to 3 minutes"
+            "\nfor someone to approve it, then is denied. If you want otherwise, edit the file and"
+            "\nrun phlegyas-setup again before the steps below.\n"
+        )
+    if _unsigned_approvals(parse_policy(data, draft)):
+        print(
+            "Approvals aren't signed. Any process running as you can approve a waiting call, the"
+            "\nagent that is waiting included. This catches mistakes; it doesn't stop an agent that"
+            "\ntries to get around it. The log marks these as `tier3_unsigned_approved`.\n"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -75,8 +75,9 @@ def _ask(tier: str, reason: str) -> Verdict:
 def _answered_by(decided_by: object) -> str:
     """Who to name in a blocking decision's tier: responder, supervisor or human.
 
-    Unsigned ``decided_by`` values are claims, so this only labels the log.
-    Anything unrecognised, a timeout included, stays ``human`` as before.
+    Only for signed answers and denials. An unsigned approval names nobody, because
+    any process running as the user could have written it. Anything unrecognised, a
+    timeout included, is ``human``.
     """
     if decided_by == "responder":
         return "responder"
@@ -392,8 +393,14 @@ def _judge(
             config.context["entrypoint"] = env["CLAUDE_CODE_ENTRYPOINT"]
         approved = hook_blocking.run_blocking_delegation(tool_name, input_data, config) == 0
         who = _answered_by(config.decided_by)
+        if not config.signed and config.decided_by:
+            seen["ctx"]["claimed_by"] = config.decided_by
         if not approved:
             return _deny(f"tier3_{who}_denied", "approval denied or timed out")
+        if not config.signed:
+            return _allow(
+                "tier3_unsigned_approved", "approved in the queue file, without a signature"
+            )
         return _allow(f"tier3_{who}_approved")
 
     # Advisory: pass through, notify only for autonomous agents.

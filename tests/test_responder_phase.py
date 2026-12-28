@@ -310,6 +310,26 @@ class TestDecidedBy:
         config = _config(tmp_path, supervisor_timeout=0)
         assert _run(config, "approved", decided_by="responder") == 0
         assert config.decided_by == "responder"
+        assert config.signed is False
+
+    def test_a_forged_human_approval_is_logged_as_unsigned(self, tmp_path, notified, monkeypatch):
+        """End to end: the queue file is writable by the agent that is waiting."""
+        config = _config(tmp_path, supervisor_timeout=0)
+        monkeypatch.setattr(
+            hook_blocking,
+            "run_blocking_delegation",
+            lambda *a: _run(config, "approved", decided_by="human:chris"),
+        )
+        monkeypatch.setattr(hook_blocking, "get_blocking_config", lambda *a, **k: config)
+        call = {"tool_name": "Bash", "tool_input": {"command": "npm install left-pad"}}
+        env = {"HOME": str(tmp_path / "home")}
+        (tmp_path / "home").mkdir()
+        policy = DEFAULT_POLICY.replace(approval_mode="blocking")
+        assert guard.main(io.StringIO(json.dumps(call)), env, policy) == 0
+        log = tmp_path / "home" / "Library" / "Logs" / "phlegyas" / "guard.jsonl"
+        rec = json.loads(log.read_text())
+        assert rec["tier"] == "tier3_unsigned_approved"
+        assert rec["claimed_by"] == "human:chris"
 
     def test_timeout_reports_nobody(self, tmp_path, notified):
         config = _config(tmp_path, responder_timeout=1, human_timeout=1)

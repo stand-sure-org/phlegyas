@@ -109,6 +109,7 @@ class BlockingConfig:
     context: dict[str, Any] = field(default_factory=dict)
     # Output: who answered (DecisionVerifier.decided_by), for the guard's log.
     decided_by: str | None = None
+    signed: bool = False  # whether that answer carried a valid signature
 
     def audit_sink(self) -> AuditFn:
         if _SIGNING_IMPORT_ERROR is not None:
@@ -545,7 +546,7 @@ def _run_blocking_delegation(tool_name: str, input_data: dict, config: BlockingC
     try:
         return _delegate(tool_name, input_data, config, verifier, audit, mode)
     finally:
-        config.decided_by = verifier.decided_by
+        config.decided_by, config.signed = verifier.decided_by, verifier.signed
         try:  # in the guard, in the agent's environment: NudgeHound's own folder only
             nudgehound.approval_answered(request.request_id, default_folder_only=True)
         except Exception as exc:

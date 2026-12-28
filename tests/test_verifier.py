@@ -319,6 +319,7 @@ def test_unsigned_answer_reports_who_wrote_it(queue, events, human, status, deci
     v = _verifier(queue, events, human, mode="warn")
     assert v.scan() == result
     assert v.decided_by == decided_by
+    assert v.signed is False
 
 
 @pytest.mark.parametrize("decided_by", [None, 7, {"x": 1}, "", "r" * 200])
@@ -337,6 +338,15 @@ def test_signed_answer_reports_the_signer_kind(queue, events, human):
     v = _verifier(queue, events, human, mode="enforce")
     assert v.scan() == APPROVE
     assert v.decided_by == "human"
+    assert v.signed is True
+
+
+def test_unsigned_deny_over_a_signed_approval_is_not_signed(queue, events, human):
+    _decide(queue, human)
+    _status_by(queue, "denied", "human:chris")
+    v = _verifier(queue, events, human, mode="warn")
+    assert v.scan() == DENY
+    assert v.signed is False
 
 
 def test_nobody_decided_while_waiting_or_on_expiry(queue, events, human):
