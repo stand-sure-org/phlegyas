@@ -481,11 +481,10 @@ Approval decisions appear in `audit.jsonl` with these tier values:
 
 - `tier3_slack_approved` — Human clicked Approve in Slack
 - `tier3_slack_denied` — Human clicked Deny in Slack (or request timed out)
-- `tier3_supervisor_approved` — Supervisor agent approved within policy
-- `tier3_supervisor_denied` — Supervisor agent denied
+- `tier3_unsigned_approved` — Approved via `submit_approval` or `supervisor_approve`. The caller only says who it is, so the name is in `claimed_by`, unproven (before 0.13: `tier3_needs_human_human_approved` and `tier3_supervisor_approved`)
+- `tier3_supervisor_denied` — Denied via `supervisor_approve` (name in `claimed_by`)
 - `tier3_supervisor_escalated` — Supervisor escalated to human
-- `tier3_needs_human_human_approved` — Human approved via `submit_approval`
-- `tier3_needs_human_human_denied` — Human denied via `submit_approval`
+- `tier3_needs_human_human_denied` — Denied via `submit_approval` (name in `claimed_by`)
 
 The guard's own log (`~/Library/Logs/phlegyas/guard.jsonl`) names who approved a blocking-mode call only when the approval was signed: `tier3_human_approved` (and `tier3_supervisor_approved`, once supervisors can sign). Any other approval is `tier3_unsigned_approved`, with the unproven name in `claimed_by`. Denials are `tier3_human_denied` (timeouts too), `tier3_supervisor_denied` or `tier3_responder_denied`.
 

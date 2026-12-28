@@ -516,6 +516,7 @@ def policy_draft(drafts: Path) -> tuple[Path, bytes]:
             data = f.read()
     except OSError as exc:
         raise SetupError(f"can't read the draft policy {draft}: {exc}. Delete it.") from exc
+    # No owner check: a draft is the person's. These bytes are hashed, and only they get installed.
     loaded = parse_policy(data, draft)
     if not loaded.protected:
         raise SetupError(f"the draft policy isn't valid: {'; '.join(loaded.notes)}")

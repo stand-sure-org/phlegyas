@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The guard's log no longer says a human approved a call when it can't know.** In blocking mode, an approval without a valid signature is logged as `tier3_unsigned_approved`, with the name from the queue file in `claimed_by`. Before, it was `tier3_human_approved`, `tier3_supervisor_approved` or `tier3_responder_approved`. Only a human's approval can be signed today, so supervisor and responder approvals always get the new tier. An unsigned denial keeps its tier and also gets `claimed_by`. **If you filter `guard.jsonl` on those tiers, update the filter.** What gets approved hasn't changed.
+- **The MCP server's `audit.jsonl` doesn't vouch for an approver either.** An approval through `submit_approval` or `supervisor_approve` is now `tier3_unsigned_approved`, with the name the caller gave in `claimed_by`. It was `tier3_needs_human_human_approved` or `tier3_supervisor_approved`: **update anything that filters on those.** Denials keep their labels and get `claimed_by` too.
 - **`phlegyas-setup` says when approvals aren't signed.** With a blocking policy and `require_signed_decisions` below `enforce`, any process running as you can approve a waiting call, the agent included.
 
 ### Fixed

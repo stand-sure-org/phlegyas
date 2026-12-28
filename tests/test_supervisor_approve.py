@@ -440,7 +440,7 @@ class TestSupervisorApproveAuditTrail:
     @pytest.mark.asyncio
     @pytest.mark.unit
     async def test_approve_audit_tier_label(self):
-        """Supervisor approval writes tier3_supervisor_approved to audit."""
+        """The caller only says who it is, so the label doesn't name a supervisor."""
         _make_pending(request_id="audit-001", workflow_id="wf-001", agent_id="worker-001")
 
         with patch("phlegyas.approver_mcp.write_audit_log") as mock_audit:
@@ -457,7 +457,8 @@ class TestSupervisorApproveAuditTrail:
 
             mock_audit.assert_called_once()
             call_args = mock_audit.call_args
-            assert call_args[0][3] == "tier3_supervisor_approved"  # tier argument
+            assert call_args[0][3] == "tier3_unsigned_approved"  # tier argument
+            assert call_args[1]["claimed_by"] == "supervisor:supervisor-001"
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -480,6 +481,7 @@ class TestSupervisorApproveAuditTrail:
             mock_audit.assert_called_once()
             call_args = mock_audit.call_args
             assert call_args[0][3] == "tier3_supervisor_denied"
+            assert call_args[1]["claimed_by"] == "supervisor:supervisor-001"
 
     @pytest.mark.asyncio
     @pytest.mark.unit

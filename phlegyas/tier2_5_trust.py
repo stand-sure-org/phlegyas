@@ -216,10 +216,9 @@ def _plain_tokens(command: object) -> list[str] | None:
 def invoked_script(command: object) -> str | None:
     """The absolute script path a command runs, if it is one plain invocation."""
     tokens = _plain_tokens(command)
-    if not tokens:
+    if not tokens or not isinstance(command, str):
         return None
 
-    assert isinstance(command, str)
     raw = command.strip()
     target = tokens[0]
     if target in _SHELLS:
