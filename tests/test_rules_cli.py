@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from phlegyas import askgate, rules_cli, trust_cli
+from phlegyas import askgate, rules_cli, tier2_5_trust, trust_cli
 from phlegyas.tier2_5_trust import ScriptTrustStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "askgate"
@@ -40,7 +40,12 @@ def _run(capsys, *argv) -> tuple[int, str, str]:
 @pytest.mark.parametrize("module", [RULES, BUNDLE])
 def test_build_prints_the_store_with_the_section(capsys, store, module) -> None:
     code, out, err = _run(capsys, "--store", str(store), "build", str(module), "--note", "v1")
-    assert code == 0 and "sudo install" in err
+    assert code == 0
+    steps = [s for s in err.splitlines() if s.startswith("  ")]
+    incoming = f'/incoming/{tier2_5_trust.TRUST_STORE_PATH.name}"'
+    assert len(steps) == 4 and all(incoming in s for s in steps[1:])
+    assert "<saved-file>" in steps[1] and "sudo" not in steps[2]
+    assert steps[3].startswith("  sudo install") and "<saved-file>" not in steps[3]
     data = json.loads(out)
     section = data[askgate.SECTION_KEY]
     assert section["note"] == "v1" and section["entrypoints"] == sorted(askgate.ENTRYPOINTS)

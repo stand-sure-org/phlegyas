@@ -120,6 +120,14 @@ def test_judges_new_candidate_lines_once(home):
     assert row["cost_usd"] > 0
 
 
+def test_a_line_without_a_session_id_gets_none(home):
+    line = _line()
+    del line["session_id"]
+    _write(_log(home), line)
+    assert _run(home, FakeClient()) == 1
+    assert "session_id" not in _judged(home)[0]
+
+
 def test_partial_last_line_waits_for_its_newline(home):
     log = _log(home)
     log.write_text(json.dumps(_line())[:40])

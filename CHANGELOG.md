@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`install-runtime.sh` keeps its copy private until it is locked down and checked,** and takes `--expect` with the hashes of the build. `phlegyas-setup` passes them, so a build that changed after it was made is refused before anything is put in place, not reported afterwards.
-- **Files an agent drafts are reviewed where it can't change them.** `phlegyas-trust`, `phlegyas-rules`, the skills and the docs now have you copy a draft into the root-owned `incoming` folder, read that copy and install that copy.
+- **Files an agent drafts are reviewed where it can't change them.** `phlegyas-trust`, `phlegyas-rules`, the skills and the docs now have you copy a draft into the root-owned `incoming` folder, read that copy and install that copy. The printed review step runs the root-owned `phlegyas-trust` by its full path, or `/bin/cat -v` if no runtime is installed.
 - **`phlegyas-trust --list` shows everything in the store,** standing rules included, and escapes control characters. With `--store` it says when the file can't be read.
 - **The by-hand install steps in `deploy/README.md` now compare the root-owned scripts with the release** before you run them.
 

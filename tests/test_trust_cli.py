@@ -168,7 +168,7 @@ class TestParser:
         main([str(script)])
         steps = [s for s in capsys.readouterr().err.splitlines() if s.startswith("  ")]
         copy = next(i for i, s in enumerate(steps) if "<saved-file>" in s)
-        review = next(i for i, s in enumerate(steps) if "--list --store" in s)
+        review = next(i for i, s in enumerate(steps) if s.startswith("  /bin/cat -v"))
         place = next(
             i for i, s in enumerate(steps) if s.endswith('/trusted-scripts.json"') and i > review
         )
@@ -176,6 +176,18 @@ class TestParser:
         incoming = '/incoming/trusted-scripts.json"'
         assert incoming in steps[copy] and incoming in steps[review] and incoming in steps[place]
         assert "<saved-file>" not in steps[place]
+
+    def test_the_review_step_runs_the_root_owned_cli(self, script, installed, capsys):
+        cli = tier2_5_trust.TRUST_STORE_PATH.parent / "runtime/current/bin/phlegyas-trust"
+        cli.parent.mkdir(parents=True)
+        cli.touch()
+        main([str(script)])
+        assert f'\n  "{cli}" --list --store "' in capsys.readouterr().err
+
+    def test_without_a_runtime_the_review_step_uses_a_system_tool(self, script, installed, capsys):
+        main([str(script)])
+        err = capsys.readouterr().err
+        assert "\n  /bin/cat -v " in err and "phlegyas-trust" not in err
 
     def test_actions_are_mutually_exclusive(self):
         with pytest.raises(SystemExit):

@@ -44,12 +44,15 @@ def _emit(store: ScriptTrustStore) -> None:
     sys.stdout.write(store.to_json())
     target = tier2_5_trust.TRUST_STORE_PATH
     copy = target.parent / "incoming" / target.name
+    # A bare name could resolve to a file an agent can write, so name a root-owned program.
+    cli = target.parent / "runtime/current/bin/phlegyas-trust"
+    review = f'"{cli}" --list --store' if cli.is_file() else "/bin/cat -v"
     print(
         "\nThe complete new store is on stdout. Save it, copy it to a root-owned folder where no"
         "\nagent can change it, read that copy, and only then install it:\n"
         f'  sudo install -d -o root -g wheel -m 755 "{target.parent}" "{copy.parent}"\n'
         f'  sudo install -o root -g wheel -m 644 <saved-file> "{copy}"\n'
-        f'  phlegyas-trust --list --store "{copy}"\n'
+        f'  {review} "{copy}"\n'
         f'  sudo install -o root -g wheel -m 644 "{copy}" "{target}"',
         file=sys.stderr,
     )

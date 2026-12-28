@@ -2,7 +2,8 @@
 phlegyas-rules: pin ask-gate standing rules (Rego compiled to Wasm) in the trust store.
 
 Like ``phlegyas-trust``, it never writes the root-owned store: ``build`` and ``remove``
-print the complete new store on stdout and the ``sudo install`` line on stderr.
+print the complete new store on stdout, and on stderr the steps to copy it to a root-owned
+folder, review that copy and install it.
 
     opa build -t wasm -e phlegyas/askgate/covers -e phlegyas/askgate/rules_for_role \\
         rules.rego -o /tmp/askgate.tar.gz
