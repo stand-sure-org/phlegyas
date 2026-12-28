@@ -169,7 +169,7 @@ def test_blocking_hook_recalls_when_it_returns(monkeypatch, recalls) -> None:
     monkeypatch.setattr(
         hook_blocking,
         "DecisionVerifier",
-        lambda **k: type("V", (), {"decided_by": None, "request": Req})(),
+        lambda **k: type("V", (), {"decided_by": None, "signed": False, "request": Req})(),
     )
     monkeypatch.setattr(hook_blocking, "_delegate", lambda *a, **k: 0)
     config = hook_blocking.BlockingConfig(require_signed_decisions="off")
@@ -191,7 +191,7 @@ def test_blocking_hook_recall_failure_never_changes_the_answer(monkeypatch) -> N
     monkeypatch.setattr(
         hook_blocking,
         "DecisionVerifier",
-        lambda **k: type("V", (), {"decided_by": None, "request": Req})(),
+        lambda **k: type("V", (), {"decided_by": None, "signed": False, "request": Req})(),
     )
     monkeypatch.setattr(hook_blocking, "_delegate", lambda *a, **k: 2)
     config = hook_blocking.BlockingConfig(require_signed_decisions="off")

@@ -299,6 +299,29 @@ class TestExistingInstall:
         out = capsys.readouterr().out
         assert "NOT the default" in out and "fail_open: true (default false)" in out
         assert "Unattended sessions are `blocking`" not in out
+        assert "aren't signed" in out
+
+    @pytest.mark.parametrize(
+        ("changes", "warned"),
+        [
+            ({}, True),
+            ({"approval_mode_noninteractive": "advisory"}, False),
+            ({"approval_mode_noninteractive": "advisory", "approval_mode": "blocking"}, True),
+            ({"require_signed_decisions": "off"}, True),
+            ({"require_signed_decisions": "enforce"}, False),
+        ],
+    )
+    def test_says_when_a_waiting_call_could_approve_itself(self, m, capsys, changes, warned):
+        _run(m)
+        capsys.readouterr()
+        policy = {**setup_cli.POLICY, **changes}
+        (m.work / "setup" / "policy.json").write_text(json.dumps(policy))
+        _run(m)
+        assert ("aren't signed" in capsys.readouterr().out) is warned
+        _put(m.policy, json.dumps(policy))
+        finding = setup_cli.check_policy(m)
+        assert finding.ok
+        assert ("aren't signed" in finding.detail) is warned
 
     def test_an_invalid_draft_is_refused(self, m, capsys):
         _run(m)
@@ -366,6 +389,25 @@ class TestSettings:
         data["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
         self._install(m, data)
         assert not setup_cli.check_settings(m).ok
+
+    def _handback(self, matcher="SubagentHandback", module="phlegyas.handback_gate"):
+        hook = {"type": "command", "command": f"/bin/dash -c 'python -I -m {module}; exit 0'"}
+        return {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
+
+    def test_the_handback_gate_is_not_an_old_guard(self, m):
+        gate = m.drop_in.parent / "60-handback-gate.json"
+        self._install(m, self._handback(), gate)
+        assert setup_cli.check_settings(m).detail == "not installed"
+        self._install(m, self._settings(m))
+        assert setup_cli.check_settings(m).ok
+
+    @pytest.mark.parametrize(
+        "odd", [{"matcher": "*"}, {"matcher": "Bash"}, {"module": "phlegyas.guard"}]
+    )
+    def test_only_the_handback_gate_itself_is_exempt(self, m, odd):
+        self._install(m, self._settings(m))
+        self._install(m, self._handback(**odd), m.drop_in.parent / "60-handback-gate.json")
+        assert "older or partial" in setup_cli.check_settings(m).detail
 
     def test_group_writable_settings_are_a_problem(self, m):
         self._install(m, self._settings(m)).chmod(0o664)

@@ -82,7 +82,7 @@ There is no example file in the repo. The schema is in `phlegyas/policy.py`; `"v
 }
 ```
 
-Explain each value; let the human choose. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The human reads the file the agent wrote right before installing it:
+Explain each value; let the human choose. Tell them that with `"require_signed_decisions": "warn"`, any process running as them can approve a waiting call, the agent included: blocking mode then catches mistakes, not an agent that tries to get around it. If they raise the timeouts, the managed-settings hook `timeout` (240 s) must be raised to `human + supervisor + 60`. The human reads the file the agent wrote right before installing it:
 
 ```
 ! cat /tmp/policy.json
