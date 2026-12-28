@@ -141,6 +141,42 @@ class TestListVerify:
 
 
 class TestParser:
+    def test_list_shows_every_section(self, installed, capsys):
+        rules = {"version": 1, "wasm_sha256": "ab" * 32, "note": "v1", "wasm": "QUJD" * 200}
+        installed(json.dumps({"standing_rules": rules, "from_the_future": [1, 2]}))
+        assert main(["--list"]) == 0
+        out = capsys.readouterr().out
+        assert "No trusted scripts" not in out
+        assert "standing_rules" in out and "ab" * 32 in out and "from_the_future" in out
+        assert "QUJD" * 200 not in out  # the module itself is summarised
+
+    def test_list_never_prints_control_characters(self, script, installed, capsys):
+        main([str(script), "--note", "fine\x1b[2K\rhidden\u202e\nfake: line"])
+        installed(capsys.readouterr().out)
+        assert main(["--list"]) == 0
+        out = capsys.readouterr().out
+        assert not any(c in out for c in "\x1b\r\u202e")
+        assert "\\x1b[2K\\rhidden\\u202e\\nfake: line" in out
+
+    def test_list_says_when_a_named_store_is_unreadable(self, tmp_path, installed, capsys):
+        draft = tmp_path / "draft.json"
+        draft.write_text("{oops")
+        main(["--list", "--store", str(draft)])
+        assert "trust_store_invalid" in capsys.readouterr().err
+
+    def test_the_copy_that_is_reviewed_is_the_one_installed(self, script, installed, capsys):
+        main([str(script)])
+        steps = [s for s in capsys.readouterr().err.splitlines() if s.startswith("  ")]
+        copy = next(i for i, s in enumerate(steps) if "<saved-file>" in s)
+        review = next(i for i, s in enumerate(steps) if "--list --store" in s)
+        place = next(
+            i for i, s in enumerate(steps) if s.endswith('/trusted-scripts.json"') and i > review
+        )
+        assert copy < review < place
+        incoming = '/incoming/trusted-scripts.json"'
+        assert incoming in steps[copy] and incoming in steps[review] and incoming in steps[place]
+        assert "<saved-file>" not in steps[place]
+
     def test_actions_are_mutually_exclusive(self):
         with pytest.raises(SystemExit):
             build_parser().parse_args(["--list", "--verify"])

@@ -338,8 +338,7 @@ rollback approves nothing.
 ### CLI: `phlegyas-trust` (prints; you install with sudo)
 ```bash
 phlegyas-trust /path/to/script.sh --with /path/to/sourced.sh --note "why" > /tmp/trusted.json
-sudo install -o root -g wheel -m 644 /tmp/trusted.json \
-  "/Library/Application Support/Phlegyas/trusted-scripts.json"
+# then the sudo steps it prints: copy to the root-owned incoming/, read that copy, install that copy
 
 phlegyas-trust ~/.local/bin/mytool --subcommand audit --subcommand "pr watch" \
   --deny-flag "pr watch:--on-merge" --note "v0.1.0" > /tmp/trusted.json   # then install
@@ -353,10 +352,13 @@ phlegyas-trust --revoke /path/to/script.sh > /tmp/trusted.json   # then install 
 
 `SafePatternStore` (`phlegyas/tier2_safe.py`) loads project- or user-specific safe patterns from `/Library/Application Support/Phlegyas/safe-patterns.json` and merges them into Tier 2's built-in defaults. User patterns augment — they never replace — the built-in pattern sets.
 
-**Root-owned to loosen.** `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when the file is a regular file (not a symlink or hard link) owned by root and not writable by group or others, in a directory with the same ownership and mode. Otherwise only `sensitive_files`, which can only tighten, is used. The agent drafts the file; the human installs it:
+**Root-owned to loosen.** `safe_bash`, `safe_tools` and `safe_write_dirs` apply only when the file is a regular file (not a symlink or hard link) owned by root and not writable by group or others, in a directory with the same ownership and mode. Otherwise only `sensitive_files`, which can only tighten, is used. The agent drafts the file; the human copies it where no agent can change it, reads that copy and installs it:
 
 ```bash
-sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json "/Library/Application Support/Phlegyas/safe-patterns.json"
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming"
+sudo install -o root -g wheel -m 644 /tmp/safe-patterns.json "/Library/Application Support/Phlegyas/incoming/safe-patterns.json"
+cat -v "/Library/Application Support/Phlegyas/incoming/safe-patterns.json"
+sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/safe-patterns.json" "/Library/Application Support/Phlegyas/safe-patterns.json"
 ```
 
 **Legacy `~/.claude/safe-patterns.json`** (before 0.7) is still read, but only for `sensitive_files`, even when root-owned: an agent can write `~/.claude`. If it still has loosening keys, `SafePatternStore.notes` holds a `safe_patterns_legacy` note, and the guard writes it to the `notes` field of each `guard.jsonl` line.
@@ -487,7 +489,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4240 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4251 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -512,7 +514,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_blocking_hook_integration.py` - Blocking hook integration tests (5 tests)
 - `tests/test_responder_phase.py` - Responder window in the blocking hook (37 tests)
 - `tests/test_responder.py` - Queue responder (35 tests)
-- `tests/test_trust_cli.py` - Trust CLI tests (22 tests)
+- `tests/test_trust_cli.py` - Trust CLI tests (24 tests)
 - `tests/test_askgate.py` - Ask-gate role and standing rules (53 tests)
 - `tests/test_askgate_publish.py` - Ask-gate capture: the Stop hook that writes question events (41 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)

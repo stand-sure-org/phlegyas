@@ -44,11 +44,12 @@ Residual risk to state plainly: binaries the script executes are not pinned, and
    ```
    The output is the **complete** new store: the installed entries plus this one. If stderr says `Warning: ... (starting from an empty store)` while a store is installed, **stop**: installing this file would wipe every other pin. Find out why the installed store was unreadable first.
 4. **Show the human** the stderr summary (path and hash, each pinned dependency) and the current pins (`"$R/phlegyas-trust" --list`).
-5. **Human reads, then installs** it. The file was written by the agent, so the human looks at what is actually in it right before installing:
+5. **Human reads, then installs** it. The first copy puts the agent's draft where no agent can change it, so what the human reads is what gets installed.
    ```
-   ! "/Library/Application Support/Phlegyas/runtime/current/bin/phlegyas-trust" --list --store /tmp/trusted.json
-   ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas"
-   ! sudo install -o root -g wheel -m 644 /tmp/trusted.json "/Library/Application Support/Phlegyas/trusted-scripts.json"
+   ! sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming"
+   ! sudo install -o root -g wheel -m 644 /tmp/trusted.json "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json"
+   ! "/Library/Application Support/Phlegyas/runtime/current/bin/phlegyas-trust" --list --store "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json"
+   ! sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json" "/Library/Application Support/Phlegyas/trusted-scripts.json"
    ```
 6. **Verify.**
    ```sh

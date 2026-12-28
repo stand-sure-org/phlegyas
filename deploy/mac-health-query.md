@@ -50,8 +50,10 @@ it without a prompt (see `skills/phlegyas-trust`):
 
 ```bash
 phlegyas-trust /opt/mac-health/bin/mac-health-query --note "read-only triage queries" > /tmp/trusted.json
-sudo install -o root -g wheel -m 644 /tmp/trusted.json \
-  "/Library/Application Support/Phlegyas/trusted-scripts.json"
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming"
+sudo install -o root -g wheel -m 644 /tmp/trusted.json "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json"
+"/Library/Application Support/Phlegyas/runtime/current/bin/phlegyas-trust" --list --store "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json"   # read it
+sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/trusted-scripts.json" "/Library/Application Support/Phlegyas/trusted-scripts.json"
 ```
 
 Pinning doesn't change agy's decisions: phlegyas's agy hook never answers `allow`.

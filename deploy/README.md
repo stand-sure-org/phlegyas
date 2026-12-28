@@ -104,7 +104,7 @@ compare them with the release on GitHub; your user's processes can't change them
 line must say `OK`:
 
 ```sh
-tag=0.12.1   # the release you are installing
+tag=X.Y.Z   # change this to the release you are installing
 for f in deploy/install-runtime.sh scripts/runtime-manifest.sh \
     deploy/phlegyas-guard.sh deploy/install-deny-patterns.sh; do
   curl -fsSL "https://raw.githubusercontent.com/stand-sure-org/phlegyas/$tag/$f" \
@@ -164,9 +164,14 @@ symlink or hard link. Otherwise only its `sensitive_files` apply. The old
 loosening keys, `guard.jsonl` records a `safe_patterns_legacy` note. Move it:
 
 ```sh
-sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json \
-    "/Library/Application Support/Phlegyas/safe-patterns.json"
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/Phlegyas" "/Library/Application Support/Phlegyas/incoming"
+sudo install -o root -g wheel -m 644 ~/.claude/safe-patterns.json "/Library/Application Support/Phlegyas/incoming/safe-patterns.json"
+cat -v "/Library/Application Support/Phlegyas/incoming/safe-patterns.json"   # read it before the last step
+sudo install -o root -g wheel -m 644 "/Library/Application Support/Phlegyas/incoming/safe-patterns.json" "/Library/Application Support/Phlegyas/safe-patterns.json"
 ```
+
+An agent can change the file in `~/.claude`, but not the copy in `incoming`, so read that one.
+Install every file an agent drafted this way.
 
 ### Optional: tool aliases (in `policy.json`)
 

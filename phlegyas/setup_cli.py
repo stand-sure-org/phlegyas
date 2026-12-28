@@ -685,7 +685,7 @@ def _setup_from(
         commands += file_commands(m, to_install)
     if not runtime.ok or installed_commit(m) != commit:
         print(f"Building the guard from {ref} ({commit[:8]})...", flush=True)
-        expect = b"--expect" in files["deploy/install-runtime.sh"]
+        expect = b'if [ "${1:-}" = --expect ]; then' in files["deploy/install-runtime.sh"]
         commands.append(runtime_command(m, build(m, repo, commit), expect=expect))
     if commands:
         _print_commands(list(dict.fromkeys(commands)))
