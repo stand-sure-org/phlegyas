@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The guard notices sessions that skip Claude Code's approvals.** In advisory mode an unclear call is left to Claude Code's own prompt, and a session in `bypassPermissions` mode has none, so the call simply ran, reads of credential files included. With `"skipped_approvals": "enforce"` in `policy.json`, the guard asks about such calls in interactive sessions and denies them in unattended ones. The default, `"log"`, changes no decision: `guard.jsonl` records `approvals_skipped` with what `enforce` would do. agy sessions are not covered yet.
+- **The guard notices sessions that skip Claude Code's approvals.** In advisory mode an unclear call is left to Claude Code's own prompt, and a session in `bypassPermissions` mode has none, so the call simply ran, reads of credential files included. With `"skipped_approvals": "enforce"` in `policy.json`, the guard asks about such calls in interactive sessions and denies them in unattended ones. The default, `"log"`, changes no decision: `guard.jsonl` records `approvals_skipped` with what `enforce` would do. Plan mode is treated the same way, because a session that can bypass permissions also skips the prompt in plan mode and doesn't say so; with `enforce`, expect more questions in ordinary plan mode. agy sessions are not covered yet.
 
 ## [0.13.0] - 2026-12-28
 

@@ -161,12 +161,22 @@ def _payload_cwd(raw: str) -> str | None:
         return None
 
 
-def _skips_approvals(raw: str) -> bool:
-    """Whether Claude Code says this session runs without its own permission prompts."""
+# Permission modes in which Claude Code may not ask about an unclear call. In an interactive
+# session that can bypass permissions, plan mode runs such calls unasked too, and the payload
+# says only "plan", as in any other plan mode.
+_SKIPPING_MODES = {
+    "bypassPermissions": "this session skips approvals",
+    "plan": "a session in plan mode may skip approvals",
+}
+
+
+def _skipping_mode(raw: str) -> str | None:
+    """The session's permission mode, if Claude Code may not ask in it."""
     try:
-        return json.loads(raw).get("permission_mode") == "bypassPermissions"
+        mode = json.loads(raw).get("permission_mode")
     except (json.JSONDecodeError, AttributeError):
-        return False
+        return None
+    return mode if isinstance(mode, str) and mode in _SKIPPING_MODES else None
 
 
 def _session_context(env: Mapping[str, str]) -> dict[str, str]:
@@ -352,18 +362,23 @@ def _approvals_skipped(
     approvals has none. ``log`` only records what ``enforce`` would do.
     """
     mode = resolved.skipped_approvals
-    if mode == "off" or _only_steers(tool_name, input_data) or not _skips_approvals(raw):
+    session = _skipping_mode(raw)
+    if mode == "off" or session is None or _only_steers(tool_name, input_data):
         return None
     try:
         would = "deny" if _is_unattended(raw, env, resolved) else "ask"
     except Exception as exc:  # noqa: BLE001 - can't tell, so leave it to whoever is there
         _add_notes(seen, [f"approvals_skipped_role_unknown: {type(exc).__name__}: {exc}"])
         would = "ask"
-    seen.setdefault("ctx", {})["approvals_skipped"] = {"mode": mode, "would": would}
+    seen.setdefault("ctx", {})["approvals_skipped"] = {
+        "mode": mode,
+        "would": would,
+        "session": session,
+    }
     if mode != "enforce":
         return None
     reason = (
-        "phlegyas: this session skips approvals, and this call is not on the safe list, "
+        f"phlegyas: {_SKIPPING_MODES[session]}, and this call is not on the safe list, "
         "so a human has to decide."
     )
     if would == "deny":

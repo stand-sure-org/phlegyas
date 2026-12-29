@@ -1,4 +1,4 @@
-"""Sessions that skip Claude Code's own approvals (permission mode ``bypassPermissions``).
+"""Sessions that skip Claude Code's own approvals (``bypassPermissions``, maybe ``plan``).
 
 In advisory mode an unclear call is left to Claude Code's prompt. A session that skips
 approvals has no such prompt, so the guard has to ask or deny by itself.
@@ -77,15 +77,24 @@ def test_enforce_covers_credentials_writes_mcp_and_unknown_tools(run, tool, args
     assert run(tool, args)[1] is True
 
 
-@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan", "dontAsk", None, 7])
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "dontAsk", None, 7, ["plan"]])
 def test_other_permission_modes_are_unchanged(run, mode):
     code, asked, record = run(mode=mode)
     assert (code, asked, record["tier"]) == (0, False, "advisory_passthrough")
     assert "approvals_skipped" not in record["context"]
 
 
-def test_safe_calls_still_pass(run):
-    code, asked, record = run(args={"command": "pwd"})
+@pytest.mark.parametrize(("env", "code", "asked"), [({}, 0, True), (UNATTENDED, 2, False)])
+def test_plan_mode_counts_because_it_may_skip_approvals(run, env, code, asked):
+    """A session switched from bypass to plan mode runs unclear calls unasked, and says ``plan``."""
+    got_code, got_asked, record = run(mode="plan", env=env)
+    assert (got_code, got_asked, record["tier"]) == (code, asked, "approvals_skipped")
+    assert "may skip approvals" in record["reason"]
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "plan"])
+def test_safe_calls_still_pass(run, mode):
+    code, asked, record = run(args={"command": "pwd"}, mode=mode)
     assert (code, asked, record["tier"]) == (0, False, "tier2_safe")
 
 
@@ -109,11 +118,16 @@ def test_session_tools_pass(run, tool, args):
     assert (code, asked) == (0, False)
 
 
+@pytest.mark.parametrize("session", ["bypassPermissions", "plan"])
 @pytest.mark.parametrize(("env", "would"), [({}, "ask"), (UNATTENDED, "deny")])
-def test_log_mode_only_records(run, env, would):
-    code, asked, record = run(env=env, policy=_policy("log"))
+def test_log_mode_only_records(run, env, would, session):
+    code, asked, record = run(mode=session, env=env, policy=_policy("log"))
     assert (code, asked, record["tier"]) == (0, False, "advisory_passthrough")
-    assert record["context"]["approvals_skipped"] == {"mode": "log", "would": would}
+    assert record["context"]["approvals_skipped"] == {
+        "mode": "log",
+        "would": would,
+        "session": session,
+    }
 
 
 def test_off_records_nothing(run):
