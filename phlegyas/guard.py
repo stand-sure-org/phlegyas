@@ -44,6 +44,30 @@ _SELF_TEST_DANGEROUS = ("Bash", {"command": "rm -rf /"})
 _SELF_TEST_SAFE = ("Bash", {"command": "pwd"})
 
 
+# Claude Code tools that only steer the session. What they start on this machine runs as
+# further tool calls, which are judged on their own. A tool not listed here (a new one,
+# any MCP tool) counts as unclear. So does Skill: a skill can run shell commands while it
+# loads, and the guard may not see those.
+_SESSION_TOOLS = frozenset(
+    {
+        "Agent",
+        "AskUserQuestion",
+        "EnterPlanMode",
+        "ExitPlanMode",
+        "StructuredOutput",
+        "SubagentHandback",
+        "Task",
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskOutput",
+        "TaskStop",
+        "TaskUpdate",
+        "TodoWrite",
+    }
+)
+
+
 class Verdict(NamedTuple):
     """One decision, as returned by ``_judge`` and recorded in the decision log."""
 
@@ -135,6 +159,14 @@ def _payload_cwd(raw: str) -> str | None:
         return os.getcwd()
     except OSError:
         return None
+
+
+def _skips_approvals(raw: str) -> bool:
+    """Whether Claude Code says this session runs without its own permission prompts."""
+    try:
+        return json.loads(raw).get("permission_mode") == "bypassPermissions"
+    except (json.JSONDecodeError, AttributeError):
+        return False
 
 
 def _session_context(env: Mapping[str, str]) -> dict[str, str]:
@@ -297,6 +329,48 @@ def _gated_action(
     return _ask("gated_action_uncovered", reason)
 
 
+def _only_steers(tool_name: str, input_data: dict) -> bool:
+    """A session tool, unless it starts an agent elsewhere, whose calls no guard here sees."""
+    return tool_name in _SESSION_TOOLS and input_data.get("isolation") in (None, "worktree")
+
+
+def _is_unattended(raw: str, env: Mapping[str, str], resolved) -> bool:
+    """Whether nobody is there to answer. Every claim in ``env`` can only say yes."""
+    if resolved.noninteractive:
+        return True
+    from phlegyas import askgate
+
+    return askgate.resolve_role({"cwd": _payload_cwd(raw)}, env).kind == askgate.UNATTENDED
+
+
+def _approvals_skipped(
+    raw: str, tool_name: str, input_data: dict, env: Mapping[str, str], resolved, seen: dict
+) -> Verdict | None:
+    """Ask (interactive) or deny (unattended) an unclear call nobody else would ask about.
+
+    Advisory mode leaves such a call to Claude Code's prompt, and a session that skips
+    approvals has none. ``log`` only records what ``enforce`` would do.
+    """
+    mode = resolved.skipped_approvals
+    if mode == "off" or _only_steers(tool_name, input_data) or not _skips_approvals(raw):
+        return None
+    try:
+        would = "deny" if _is_unattended(raw, env, resolved) else "ask"
+    except Exception as exc:  # noqa: BLE001 - can't tell, so leave it to whoever is there
+        _add_notes(seen, [f"approvals_skipped_role_unknown: {type(exc).__name__}: {exc}"])
+        would = "ask"
+    seen.setdefault("ctx", {})["approvals_skipped"] = {"mode": mode, "would": would}
+    if mode != "enforce":
+        return None
+    reason = (
+        "phlegyas: this session skips approvals, and this call is not on the safe list, "
+        "so a human has to decide."
+    )
+    if would == "deny":
+        return _deny("approvals_skipped", reason)
+    return _ask("approvals_skipped", reason)
+
+
 def _judge(
     raw: str, env: Mapping[str, str], policy: Policy | None, seen: dict | None = None
 ) -> Verdict:
@@ -428,6 +502,11 @@ def _judge(
                 "tier3_unsigned_approved", "approved in the queue file, without a signature"
             )
         return _allow(f"tier3_{who}_approved")
+
+    # Advisory leaves this to Claude Code's own prompt, if the session still has one.
+    skipped = _approvals_skipped(raw, tool_name, input_data, env, resolved, seen)
+    if skipped is not None:
+        return skipped
 
     # Advisory: pass through, notify only for autonomous agents.
     if ctx.get("agent") and ctx["agent"] != "interactive":

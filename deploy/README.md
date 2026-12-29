@@ -341,7 +341,7 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - `tier` is one of `tier1_dangerous`, `tier1_unavailable`, `tier1_unavailable_fail_open`,
   `tier2_safe`, `tier2_5_trusted_script`, `tier3_unsigned_approved`, `tier3_human_approved`,
   `tier3_human_denied`, `tier3_supervisor_approved`, `tier3_supervisor_denied`, `tier3_responder_denied`,
-  `advisory_passthrough`, `unparseable`, `guard_error`, or `agy`.
+  `advisory_passthrough`, `approvals_skipped`, `unparseable`, `guard_error`, or `agy`.
 - `tier3_unsigned_approved` is a blocking-mode approval without a valid signature. Any process running
   as you could have written it, the waiting agent included, so the tier names nobody; `claimed_by` holds
   the name the queue file gave. Only a signed approval is logged as `tier3_human_approved` or
@@ -379,6 +379,17 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - Runtimes before this ignore `gated_actions_by_class`, so a rollback keeps the policy valid (everything follows `gated_actions`). The new classes' log week starts when this runtime is installed.
 - agy sessions get the same step (see "agy" below). Before 0.13 they had none, so a log week from an older runtime has no agy merges in it.
 - Known gaps: gh aliases, and `git push` to a protected branch (branch protection covers that one).
+
+### Sessions that skip approvals (in `policy.json`)
+
+`"skipped_approvals"` is `"off"`, `"log"` (the default) or `"enforce"`. In advisory mode the guard leaves a call that no tier recognises to Claude Code's own prompt. A session started with `--dangerously-skip-permissions`, or otherwise in `bypassPermissions` mode, has no such prompt, so the call just runs.
+
+- `log` changes nothing. The `guard.jsonl` line gets `approvals_skipped`: `mode` and `would` (`ask` or `deny`).
+- `enforce` asks in interactive sessions and denies in unattended ones (tier `approvals_skipped`). Claude Code shows a hook's question even when approvals are skipped.
+- It covers every tool that the safe list and the trust store don't approve: shell commands, writes, credential reads, MCP tools and tools phlegyas doesn't know. Tools that only steer the session (`Agent`, `TodoWrite` and so on) pass; what they start here is judged call by call. An agent started with remote isolation, and `Skill`, count as unclear.
+- In blocking mode it does nothing extra: such calls already wait for an answer.
+- `PHLEGYAS_SKIPPED_APPROVALS` can only tighten it. Older runtimes ignore the key.
+- Not covered: the other permission modes. `auto` has Claude Code's own classifier, and `acceptEdits` approves file edits without asking. agy doesn't get this step.
 
 ### Optional: ask-gate capture (managed settings)
 

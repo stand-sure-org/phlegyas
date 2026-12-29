@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The guard notices sessions that skip Claude Code's approvals.** In advisory mode an unclear call is left to Claude Code's own prompt, and a session in `bypassPermissions` mode has none, so the call simply ran, reads of credential files included. With `"skipped_approvals": "enforce"` in `policy.json`, the guard asks about such calls in interactive sessions and denies them in unattended ones. The default, `"log"`, changes no decision: `guard.jsonl` records `approvals_skipped` with what `enforce` would do. agy sessions are not covered yet.
+
 ## [0.13.0] - 2026-12-28
 
 **A security-hardening release. Read "Upgrading from 0.12.1" first: the root-owned scripts changed, settings in `.env` are no longer read, and some audit labels changed.**
