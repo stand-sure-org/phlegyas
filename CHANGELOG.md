@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+**The guard can now stop unclear calls in Claude Code sessions that skip approvals. It only records them until you set `"skipped_approvals": "enforce"`.**
+
 ### Added
 
 - **The guard notices sessions that skip Claude Code's approvals.** In advisory mode an unclear call is left to Claude Code's own prompt, and a session in `bypassPermissions` mode has none, so the call simply ran, reads of credential files included. With `"skipped_approvals": "enforce"` in `policy.json`, the guard asks about such calls in interactive sessions and denies them in unattended ones. The default, `"log"`, changes no decision: `guard.jsonl` records `approvals_skipped` with what `enforce` would do. Plan mode is treated the same way, because a session that can bypass permissions also skips the prompt in plan mode and doesn't say so; with `enforce`, expect more questions in ordinary plan mode. agy sessions are not covered yet.
+
+### Upgrading from 0.13.0
+
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime (`uvx --from phlegyas@0.14.0 phlegyas-setup --ref 0.14.0` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them. The root-owned scripts haven't changed since 0.13.0.
+- **No decision changes until you turn it on.** To see what `enforce` would stop, look for `approvals_skipped` in `guard.jsonl` for a while first.
+- **Before you set `enforce`,** add the MCP tools that unattended agents need, such as one that asks you a question, to `safe_tools` in `safe-patterns.json`. Otherwise those calls are denied in sessions that skip approvals.
 
 ## [0.13.0] - 2026-12-28
 
@@ -559,6 +569,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.14.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.14.0
 [0.13.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.13.0
 [0.12.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.1
 [0.12.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.0
