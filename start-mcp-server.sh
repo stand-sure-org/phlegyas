@@ -18,10 +18,28 @@ if [ ! -x "$SERVER" ]; then
     exit 1
 fi
 
-# fnox resolves fnox.toml from the working directory; .env is found here too.
+# The server treats the folder it runs in as the project (Tier 2 approves writes
+# there), so it must run in the caller's folder, never in this checkout. Only
+# fnox runs here: it finds its config from the working directory. The server
+# finds this checkout's .env by itself.
+PROJECT_DIR="$(pwd)"
+
+# Runs after fnox, which may set AUDIT_LOG_FILE. A relative log path means this
+# checkout; otherwise every project would get its own audit.jsonl.
+# shellcheck disable=SC2016  # expanded by the inner shell
+START='
+cd "$1" || exit 1
+case "${AUDIT_LOG_FILE:=audit.jsonl}" in
+    /*) ;;
+    *) AUDIT_LOG_FILE="$2/$AUDIT_LOG_FILE" ;;
+esac
+export AUDIT_LOG_FILE
+exec "$3"
+'
+
 cd "$SCRIPT_DIR"
 
 if [ -x "$FNOX" ]; then
-    exec "$FNOX" exec -- "$SERVER"
+    exec "$FNOX" exec -- /bin/bash -c "$START" start-mcp-server "$PROJECT_DIR" "$SCRIPT_DIR" "$SERVER"
 fi
-exec "$SERVER"
+exec /bin/bash -c "$START" start-mcp-server "$PROJECT_DIR" "$SCRIPT_DIR" "$SERVER"
