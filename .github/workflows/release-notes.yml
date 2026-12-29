@@ -56,6 +56,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "phlegyas $GITHUB_REF_NAME" \
-            --notes-file release_notes.md
+          # Publishing a release on the website creates the tag, so a release may
+          # already exist. Fill in empty notes; never replace written ones.
+          if BODY=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body 2>/dev/null); then
+            if [ -z "$BODY" ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes-file release_notes.md
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "phlegyas $GITHUB_REF_NAME" \
+              --notes-file release_notes.md
+          fi
