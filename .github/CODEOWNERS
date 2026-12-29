@@ -10,3 +10,12 @@ tests/ @christopheranderson
 
 # Documentation
 **/*.md @christopheranderson
+
+# Paths that run code on contributors' machines or in CI, or that the owner manages directly.
+# Keep these last: the last matching line wins.
+/.github/                 @stand-sure-org-owner
+/.claude/                 @stand-sure-org-owner
+/.claude/ledger/
+/.pre-commit-config.yaml  @stand-sure-org-owner
+/.gitleaks.toml           @stand-sure-org-owner
+/.gitleaksignore          @stand-sure-org-owner
