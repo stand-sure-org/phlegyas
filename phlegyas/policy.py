@@ -64,6 +64,8 @@ class Policy:
     # A separate key, not a dict in gated_actions: runtimes before it ignore unknown keys,
     # so rolling back never makes a policy invalid.
     gated_actions_by_class: dict[str, str] = field(default_factory=dict)
+    # Unclear calls in a session that skips Claude Code's own approvals.
+    skipped_approvals: str = "log"
     protected: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -92,6 +94,7 @@ class ResolvedPolicy:
     responder_timeout_seconds: int = 0
     gated_actions: str = "log"
     gated_actions_by_class: dict[str, str] = field(default_factory=dict)
+    skipped_approvals: str = "log"
 
     @property
     def blocking(self) -> bool:
@@ -139,6 +142,7 @@ _VALIDATORS = {
     "responder_timeout_seconds": _non_negative_int,
     "tool_aliases": lambda v: parse_aliases(v) is not None,
     "gated_actions": lambda v: v in GATED_LEVELS,
+    "skipped_approvals": lambda v: v in GATED_LEVELS,
     "gated_actions_by_class": lambda v: (
         isinstance(v, dict) and all(k in GATE_CLASSES and m in GATED_LEVELS for k, m in v.items())
     ),
@@ -278,6 +282,9 @@ def resolve_policy(policy: Policy, env: Mapping[str, str]) -> ResolvedPolicy:
             cls: _tighter(GATED_LEVELS, mode, env.get("PHLEGYAS_GATED_ACTIONS"))
             for cls, mode in policy.gated_actions_by_class.items()
         },
+        skipped_approvals=_tighter(
+            GATED_LEVELS, policy.skipped_approvals, env.get("PHLEGYAS_SKIPPED_APPROVALS")
+        ),
     )
 
 
