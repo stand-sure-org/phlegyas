@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`start-mcp-server.sh` runs the server in the caller's folder.** It used to stay in the phlegyas checkout, which the server then took for the project: writes in the caller's own project went to Tier 3, and writes into the checkout passed Tier 2 from any project. The audit log still goes to the checkout unless `AUDIT_LOG_FILE` is an absolute path. The guard hook doesn't use this script.
+
 ## [0.14.0] - 2026-12-29
 
 **The guard can now stop unclear calls in Claude Code sessions that skip approvals. It only records them until you set `"skipped_approvals": "enforce"`.**
