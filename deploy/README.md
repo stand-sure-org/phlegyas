@@ -384,12 +384,13 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 `"skipped_approvals"` is `"off"`, `"log"` (the default) or `"enforce"`. In advisory mode the guard leaves a call that no tier recognises to Claude Code's own prompt. A session started with `--dangerously-skip-permissions`, or otherwise in `bypassPermissions` mode, has no such prompt, so the call just runs.
 
-- `log` changes nothing. The `guard.jsonl` line gets `approvals_skipped`: `mode` and `would` (`ask` or `deny`).
+- `log` changes nothing. The `guard.jsonl` line gets `approvals_skipped`: `mode`, `would` (`ask` or `deny`) and `session` (the permission mode).
 - `enforce` asks in interactive sessions and denies in unattended ones (tier `approvals_skipped`). Claude Code shows a hook's question even when approvals are skipped.
 - It covers every tool that the safe list and the trust store don't approve: shell commands, writes, credential reads, MCP tools and tools phlegyas doesn't know. Tools that only steer the session (`Agent`, `TodoWrite` and so on) pass; what they start here is judged call by call. An agent started with remote isolation, and `Skill`, count as unclear.
+- Plan mode counts too. An interactive session that can bypass permissions also runs unclear calls unasked in plan mode, and Claude Code tells the guard only `plan`. So with `enforce`, ordinary plan mode asks more often than before, about writing its plan file too, and unattended sessions in plan mode are denied such calls. In the log, `"session": "plan"` means approvals may have been skipped, not that they were.
 - In blocking mode it does nothing extra: such calls already wait for an answer.
 - `PHLEGYAS_SKIPPED_APPROVALS` can only tighten it. Older runtimes ignore the key.
-- Not covered: the other permission modes. `auto` has Claude Code's own classifier, and `acceptEdits` approves file edits without asking. agy doesn't get this step.
+- Not covered: the other permission modes, `default` included, where Claude Code asks. `auto` has Claude Code's own classifier, and `acceptEdits` approves file edits without asking. agy doesn't get this step.
 
 ### Optional: ask-gate capture (managed settings)
 

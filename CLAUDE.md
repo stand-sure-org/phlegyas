@@ -398,7 +398,7 @@ See `safe-patterns.example.json` in the repo root for a complete example with Te
 
 ## Sessions That Skip Approvals
 
-Policy `skipped_approvals` (`off`, `log` by default, `enforce`): in advisory mode, an unclear call from a Claude Code session in `bypassPermissions` mode is asked about (interactive) or denied (unattended), tier `approvals_skipped`. See deploy/README.md. agy is not covered.
+Policy `skipped_approvals` (`off`, `log` by default, `enforce`): in advisory mode, an unclear call from a Claude Code session in `bypassPermissions` or `plan` mode (plan mode may skip approvals without saying so) is asked about (interactive) or denied (unattended), tier `approvals_skipped`. See deploy/README.md. agy is not covered.
 
 ## Ask-Gate Standing Rules (groundwork)
 
@@ -530,7 +530,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
-- `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (33 tests)
+- `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (38 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
 - `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (80 tests)
 - `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
