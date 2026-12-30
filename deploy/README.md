@@ -355,6 +355,7 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
   policy is read (`unparseable`, `guard_error`) have none of the three.
 - `session_id` is the id the client sent with the call: Claude Code's `session_id`, or agy's
   `conversationId`. `judge.jsonl` has it too. It is missing if the client sent none.
+  An agy subagent has its own; `root_session_id` is the conversation it belongs to.
 - Inputs are masked (`phlegyas/sanitize.py`) and truncated; a line is at most 8 KiB.
 - The folder is 0700 and the file 0600. The log is never read back by phlegyas, and a
   logging failure never changes a decision.
@@ -571,8 +572,8 @@ or remove the hook. agy gets the guard's checks, but not its tamper resistance.
 | phlegyas finding | agy decision | Effect |
 |---|---|---|
 | Tier 1 match | `deny` | Refused, with the reason shown |
-| Names a credential file or secret variable | `force_ask` | Always prompts, even for allowlisted commands like `cat`. Headless `agy -p` refuses it |
-| Gated action (merge, delete, ruleset write) in `enforce` | `force_ask`, or `deny` if the session is known to be unattended | Always prompts. No standing rule covers it. In `log` mode only the log line gets `gated_action` |
+| Names a credential file or secret variable | `force_ask`, or `deny` in a headless run | Always prompts, even for allowlisted commands like `cat` |
+| Gated action (merge, delete, ruleset write) in `enforce` | `force_ask`, or `deny` in a headless run | Always prompts. No standing rule covers it. In `log` mode only the log line gets `gated_action` |
 | Anything else | `ask` | agy's own allowlist and prompts decide, as before |
 | Unreadable input or an internal error | `deny` | Fails closed |
 
@@ -603,9 +604,11 @@ running sessions anyway to be sure.
   `.agents/hooks.json` (see [Agent settings files](#agent-settings-files)). That stops the direct
   routes, not every program an agent could run as you.
 - A session started with `--dangerously-skip-permissions` treats `ask` as yes. Seen with agy 1.6.5:
-  `deny` still blocks, and `force_ask` still prompts in an interactive session. **With `agy -p` and
-  that flag, `force_ask` is ignored and the call runs**, so the guard can't protect credential reads
-  there.
+  `deny` still blocks, and `force_ask` still prompts in an interactive session. With `agy -p` and
+  that flag, agy ignores `force_ask` and runs the call. So the guard answers `deny` instead when
+  nobody can answer: when the nearest `agy` among its parent processes has `-p`, `--print` or
+  `--prompt`, or the environment marks the run as unattended. `guard.jsonl` records what it found in
+  `headless`.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.
 - The command runs under `/bin/dash`, whatever shell agy uses. Starting it, a SIP-protected
@@ -623,8 +626,10 @@ Tier 1 denies agent writes to the files that decide which hooks and permissions 
 Claude Code alike:
 
 - `~/.claude/settings.json` and `~/.claude/settings.local.json`
-- `~/.gemini/config/hooks.json`, `~/.gemini/config/config.json` and
+- `hooks.json`, `config.json` and `mcp_config.json` in `~/.gemini/config`, and
   `~/.gemini/antigravity-cli/settings.json`
+- the folders `skills`, `rules` and `plugins` in `~/.gemini/config`, and `~/.gemini/skills`, as for
+  `~/.claude/skills`, `~/.claude/hooks` and `~/.agents/skills`
 - `.agents/hooks.json` in any folder, and the same in `.agent`, `_agents` and `_agent`
 
 Reading and copying them stays allowed. To change one, let the agent write the new version to

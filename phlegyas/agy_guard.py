@@ -18,7 +18,8 @@ This adapter only ever *tightens* agy's own permission system:
                                              let these through)
 - a Tier 2.5 pinned script -> ``deny``      (the allowlist entry was granted
   that no longer matches                     to the pinned content)
-- names a credential       -> ``force_ask`` (prompts even if allowlisted)
+- names a credential       -> ``force_ask`` (prompts even if allowlisted), or
+                              ``deny`` in a headless run
 - a gated action (merge,   -> ``force_ask`` when the policy enforces it, or
   delete, ruleset write)      ``deny`` if the session is known to be unattended
 - anything else            -> ``ask``       (agy's allowlist decides)
@@ -312,6 +313,73 @@ def decide(
     return _decision(ASK, "no phlegyas objection; agy's permissions decide")
 
 
+_PRINT_FLAG_RE = re.compile(r"--?(?:p|print|prompt)(?:=.*)?")
+
+
+def _parents() -> list[str]:
+    """Command lines of this process's ancestors, nearest first; [] if unreadable."""
+    import subprocess
+
+    ps = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), None)
+    if ps is None:
+        return []
+    try:
+        listing = subprocess.run(  # noqa: S603 - fixed program and arguments
+            [ps, "-A", "-ww", "-o", "pid=,ppid=,args="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return []
+    table: dict[str, tuple[str, str]] = {}
+    for line in listing.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3:
+            table[fields[0]] = (fields[1], fields[2])
+    chain: list[str] = []
+    pid = str(os.getppid())
+    while pid in table and len(chain) < 40:
+        pid, args = table[pid]
+        chain.append(args)
+    return chain
+
+
+def is_headless(parents: Sequence[str]) -> bool | None:
+    """Whether the agy that started this hook runs a single prompt (``-p``).
+
+    ``parents`` are command lines, nearest first. None: no agy among them.
+    """
+    for args in parents:
+        words = args.split()
+        if words and os.path.basename(words[0]) == "agy":
+            return any(_PRINT_FLAG_RE.fullmatch(w) for w in words[1:])
+    return None
+
+
+def _if_nobody_can_answer(
+    decision: dict[str, str], env: Mapping[str, str], seen: dict[str, Any]
+) -> dict[str, str]:
+    """Turn ``force_ask`` into ``deny`` when no one is there to be asked.
+
+    agy 1.6.5 ignores ``force_ask``, and runs the call, with ``-p`` and
+    ``--dangerously-skip-permissions``. Without the second flag it refuses the call
+    and ends the run, so a ``deny`` is the better answer there too.
+    """
+    if decision.get("decision") != FORCE_ASK:
+        return decision
+    from phlegyas.policy import is_noninteractive
+
+    headless = True if is_noninteractive(env) else is_headless(_parents())
+    seen["headless"] = headless
+    if not headless:
+        return decision
+    why = decision["reason"].removeprefix("phlegyas: ")
+    return _decision(DENY, f"{why}, but nobody can answer in a headless run")
+
+
 def _emit(stdout: TextIO, decision: Mapping[str, str]) -> None:
     stdout.write(json.dumps(decision) + "\n")
     stdout.flush()
@@ -336,7 +404,7 @@ def main(
     seen: dict[str, Any] = {}
     try:
         raw = (stdin if stdin is not None else sys.stdin).read()
-        result = decide(raw, env, policy, seen)
+        result = _if_nobody_can_answer(decide(raw, env, policy, seen), env, seen)
     except BaseException as exc:  # noqa: BLE001
         result = _decision(DENY, f"adapter error ({type(exc).__name__}); failing closed")
     _emit(out, result)
@@ -359,6 +427,9 @@ def _record(
         except Exception:  # noqa: BLE001
             name, args = None, None
         mapped = to_phlegyas(name, args) if name else None
+        # A subagent has its own conversation; the root one names the session it is part of.
+        root = audit_log.session_id(raw, "rootConversationId")
+        context = {**({"root_session_id": root} if root else {}), **(seen or {})}
         audit_log.record_decision(
             env,
             hook="agy",
@@ -369,7 +440,7 @@ def _record(
             reason=result.get("reason"),
             judged_as=mapped[0] if mapped else None,
             session=audit_log.session_id(raw, "conversationId"),
-            context=seen,
+            context=context,
         )
     except BaseException:  # noqa: BLE001 - logging must never change a decision
         pass

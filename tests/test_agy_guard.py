@@ -24,6 +24,12 @@ from phlegyas import agy_guard
 from phlegyas.policy import DEFAULT_POLICY
 
 
+@pytest.fixture(autouse=True)
+def interactive_agy(monkeypatch):
+    """The tests don't run under agy; pretend an interactive one started the hook."""
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy"], raising=False)
+
+
 def payload(name, args, **extra):
     data = {
         "toolCall": {"id": "toolu_01", "name": name, "args": args},
@@ -567,3 +573,80 @@ def test_agy_edit_of_its_own_hooks_is_denied_and_says_what_to_do():
         assert answer["decision"] == "deny"
         assert "human" in answer["reason"]
         assert target not in answer["reason"]
+
+
+# --- force_ask when nobody can answer --------------------------------------
+# agy 1.6.5 ignores force_ask with -p and --dangerously-skip-permissions.
+
+CREDENTIAL = payload("read_file", {"Path": "/Users/x/.aws/credentials"})
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        ("agy -p do it --dangerously-skip-permissions", True),
+        ("agy --dangerously-skip-permissions --print x", True),
+        ("/Users/me/.local/bin/agy --prompt=x", True),
+        ("agy -print x", True),
+        ("agy -p x", True),
+        ("agy --dangerously-skip-permissions -c", False),
+        ("agy", False),
+        ("agy -i hello --print-timeout 5s", False),
+    ],
+)
+def test_headless_agy_is_recognised_by_its_flags(args, expected):
+    chain = [
+        "python -I -m phlegyas.agy_guard",
+        "/usr/bin/perl -e x",
+        "/bin/dash -c x",
+        args,
+        "-zsh",
+    ]
+    assert agy_guard.is_headless(chain) is expected
+
+
+def test_the_nearest_agy_counts():
+    assert agy_guard.is_headless(["sh", "agy -c", "zsh", "agy -p x"]) is False
+    assert agy_guard.is_headless(["sh", "agy -p x", "zsh", "agy -c"]) is True
+
+
+def test_no_agy_among_the_parents_is_unknown():
+    assert agy_guard.is_headless(["sh", "zsh"]) is None
+    assert agy_guard.is_headless([]) is None
+
+
+def test_a_forced_prompt_becomes_a_deny_when_headless(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -p x"])
+    answer = run(CREDENTIAL)
+    assert answer["decision"] == "deny"
+    assert "credential" in answer["reason"] and "nobody" in answer["reason"]
+
+
+def test_a_forced_prompt_stays_one_in_an_interactive_session(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -c"])
+    assert run(CREDENTIAL)["decision"] == "force_ask"
+
+
+def test_a_forced_prompt_becomes_a_deny_when_the_environment_says_unattended(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -c"])
+    out = io.StringIO()
+    env = {"PHLEGYAS_NONINTERACTIVE": "1"}
+    agy_guard.main(stdin=io.StringIO(CREDENTIAL), stdout=out, env=env, policy=DEFAULT_POLICY)
+    assert json.loads(out.getvalue())["decision"] == "deny"
+
+
+def test_the_process_list_is_read_only_for_a_forced_prompt(monkeypatch):
+    def fail():
+        raise AssertionError("read the process list")
+
+    monkeypatch.setattr(agy_guard, "_parents", fail)
+    assert run(bash("ls"))["decision"] == "ask"
+    assert run(bash("rm -rf /"))["decision"] == "deny"
+    assert "Tier 1" in run(bash("rm -rf /"))["reason"]
+
+
+def test_parents_lists_the_real_ancestors(monkeypatch):
+    monkeypatch.undo()
+    chain = agy_guard._parents()
+    assert any("pytest" in args for args in [*chain, " ".join(sys.argv)])
+    assert len(chain) >= 1
