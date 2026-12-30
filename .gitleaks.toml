@@ -1,6 +1,10 @@
 title = "Phlegyas Gitleaks Config"
 version = 3
 
+# Without this, gitleaks uses only the rules in this file. There are none, so it finds nothing.
+[extend]
+useDefault = true
+
 [allowlist]
 description = "Allow test fixtures with fake API keys"
 paths = [
