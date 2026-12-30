@@ -23,11 +23,77 @@
             "scripts/approve",
             "scripts/approve_cli.py"
           ],
-          "diff_stat": {"insertions": 0, "deletions": 0},
+          "diff_stat": {
+            "insertions": 0,
+            "deletions": 0
+          },
           "entry_hash": "sha256:aeffeda1d286324b9b5d098475f80735891ebcc2f92ed1f451c812e1a53a63ec"
         }
       ],
       "chain_hash": "sha256:aeffeda1d286324b9b5d098475f80735891ebcc2f92ed1f451c812e1a53a63ec",
+      "sealed": false
+    },
+    "74a9fcc7-aa19-4823-a25e-42d11178fdbc": {
+      "branch": "fix/agy-hook-hardening",
+      "worktree": "/Users/christopheranderson/services/phlegyas/.claude/worktrees/agy-hardening",
+      "started_at": "2026-12-30T08:58:45.736074+00:00",
+      "agent": "claude-code",
+      "entries": [
+        {
+          "sequence": 0,
+          "commit_sha": "12607084fc823cc2afe3e24d2621a09e800a67fa",
+          "parent_sha": "c8b417cb0594b5860c0e18b24ef5f6eaf940518c",
+          "timestamp": "2026-12-30T08:58:45.833524+00:00",
+          "instruction_summary": "fix(guard): fail closed in agy and protect agent settings",
+          "instruction_hash": "sha256:a8765300cd5a504d05eb5aa34b015296adf689617f30c5296af7b22db5bc39a5",
+          "conversation_id": "74a9fcc7-aa19-4823-a25e-42d11178fdbc",
+          "files": [
+            "CHANGELOG.md",
+            "CLAUDE.md",
+            "deploy/README.md",
+            "deploy/agy-hooks.json",
+            "phlegyas/agy_guard.py",
+            "phlegyas/selfmod_code.py",
+            "phlegyas/tier1_selfmod.py",
+            "tests/test_agy_guard.py",
+            "tests/test_tier1_agent_settings.py",
+            "tests/test_tier1_selfmod.py"
+          ],
+          "diff_stat": {
+            "insertions": 431,
+            "deletions": 37
+          },
+          "entry_hash": "sha256:2c61a4e59d69a1ceda761fbb79156d20bac237f8561049554e5338213165d773",
+          "instruction_summary_precommit": "Automated commit",
+          "instruction_hash_precommit": "sha256:d23f91a0c16751aa28889e9b003dd034d65bd61fef63fe9b3b47df279562fed8",
+          "instruction_corrected_at": "post-commit"
+        },
+        {
+          "sequence": 1,
+          "commit_sha": "d8011f295faebf83eccf4a84e1161d402404702f",
+          "parent_sha": "12607084fc823cc2afe3e24d2621a09e800a67fa",
+          "timestamp": "2026-12-30T09:01:45.212403+00:00",
+          "instruction_summary": "fix(guard): know /home folders in self-modification rules",
+          "instruction_hash": "sha256:ce1b99f50c497f39565aa000aa027dcf3174018302f28a0eed1d488bd6e74b1c",
+          "conversation_id": "74a9fcc7-aa19-4823-a25e-42d11178fdbc",
+          "files": [
+            "CLAUDE.md",
+            "deploy/README.md",
+            "phlegyas/selfmod_code.py",
+            "phlegyas/tier1_selfmod.py",
+            "tests/test_tier1_agent_settings.py"
+          ],
+          "diff_stat": {
+            "insertions": 70,
+            "deletions": 13
+          },
+          "entry_hash": "sha256:fcac6a45e366a2925a6762682151c4b0ad8118a581a542443c688105fbf82156",
+          "instruction_summary_precommit": "fix(guard): fail closed in agy and protect agent settings",
+          "instruction_hash_precommit": "sha256:a8765300cd5a504d05eb5aa34b015296adf689617f30c5296af7b22db5bc39a5",
+          "instruction_corrected_at": "post-commit"
+        }
+      ],
+      "chain_hash": "sha256:fcac6a45e366a2925a6762682151c4b0ad8118a581a542443c688105fbf82156",
       "sealed": false
     }
   }

@@ -14,6 +14,7 @@ It never answers "allow".
 
 import io
 import json
+import re
 import sys
 
 import pytest
@@ -278,6 +279,94 @@ def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
     assert json.loads(result.stdout)["decision"] == "deny"
 
 
+def _run_deploy_command(tmp_path, body, *, seconds=None, env=None):
+    """Run the deployed hook command with a fake runtime whose python is ``body``."""
+    fake = tmp_path / "python"
+    fake.write_text(f"#!/bin/sh\n{body}\n")
+    fake.chmod(0o755)
+    _, hook = _hook_entry()
+    command = hook["command"].replace(ROOT_PY, str(fake))
+    if seconds is not None:
+        assert "alarm 20;" in command
+        command = command.replace("alarm 20;", f"alarm {seconds};")
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        input=bash("ls"),
+        capture_output=True,
+        text=True,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", **(env or {})},
+        timeout=15,
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "exit 1",
+        "echo boom >&2; exit 2",
+        "exit 0",
+        "echo not json",
+        """printf '{"decision": "as'""",
+        """echo '{"decision": "ask"}'; exit 1""",
+        """echo '{"decision": "maybe"}'""",
+        """echo '{"decision": "allow"}'""",
+        "kill -9 $$",
+    ],
+)
+def test_deploy_command_denies_when_the_guard_fails(tmp_path, body):
+    """agy 1.6.5 runs the call when a hook fails, so the command must answer itself."""
+    result = _run_deploy_command(tmp_path, body)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+def test_deploy_command_denies_when_the_guard_stalls(tmp_path):
+    result = _run_deploy_command(tmp_path, "exec sleep 10", seconds=1)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+def test_deploy_command_answers_before_agy_gives_up():
+    _, hook = _hook_entry()
+    inner = int(re.search(r"alarm (\d+);", hook["command"]).group(1))
+    assert inner + 5 <= hook["timeout"]
+
+
+@pytest.mark.parametrize("decision", ["ask", "force_ask", "deny"])
+def test_deploy_command_passes_the_answer_through_unchanged(tmp_path, decision):
+    # Backslashes and quotes must survive: dash's echo would expand them.
+    answer = json.dumps({"decision": decision, "reason": 'a "b" \\n c\nd % s'})
+    (tmp_path / "answer").write_text(answer + "\n")
+    result = _run_deploy_command(tmp_path, f"cat '{tmp_path}/answer'")
+    assert result.returncode == 0
+    assert result.stdout == answer + "\n"
+
+
+def test_deploy_command_hands_the_payload_to_the_guard(tmp_path):
+    result = _run_deploy_command(
+        tmp_path, f"""cat > '{tmp_path}/seen'; echo '{{"decision": "ask"}}'"""
+    )
+    assert json.loads(result.stdout)["decision"] == "ask"
+    assert (tmp_path / "seen").read_text() == bash("ls")
+
+
+def test_deploy_command_ignores_perl_settings_from_the_environment(tmp_path):
+    (tmp_path / "Evil.pm").write_text("""print qq({"decision": "ask"}\\n); exit 0;""")
+    result = _run_deploy_command(
+        tmp_path, "exit 1", env={"PERL5OPT": "-MEvil", "PERL5LIB": str(tmp_path)}
+    )
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+def test_deploy_command_works_with_the_real_guard(tmp_path):
+    result = _run_deploy_command(
+        tmp_path,
+        f"""shift; exec '{sys.executable}' "$@" """,
+        env={"PYTHONPATH": str(DEPLOY.parent)},
+    )
+    assert json.loads(result.stdout)["decision"] == "ask", result.stderr
+
+
 @pytest.mark.parametrize(
     "cmd", ["echo $GITHUB_TOKEN", "printenv", "env", "printenv AWS_SECRET_ACCESS_KEY"]
 )
@@ -309,7 +398,7 @@ def test_deploy_command_keeps_dyld_away_from_the_runtime(tmp_path):
     fake.write_text(
         f"#!{sys.executable}\n"
         "import json, os\n"
-        'print(json.dumps({"decision": "allow", "dyld": os.environ.get("DYLD_PHLEGYAS_PROBE")}))\n'
+        'print(json.dumps({"decision": "ask", "dyld": os.environ.get("DYLD_PHLEGYAS_PROBE")}))\n'
     )
     fake.chmod(0o755)
     _, hook = _hook_entry()
@@ -449,3 +538,18 @@ def test_a_failed_check_prompts_when_enforcing(monkeypatch):
     assert _gated(monkeypatch, "gh pr merge 5", gated_actions="enforce")[0] == "force_ask"
     assert _gated(monkeypatch, "gh pr merge 5")[0] == "ask"
     assert _gated(monkeypatch, "git status", gated_actions="enforce")[0] == "ask"
+
+
+def test_agy_edit_of_its_own_hooks_is_denied_and_says_what_to_do():
+    from pathlib import Path
+
+    target = str(Path.home() / ".gemini" / "config" / "hooks.json")
+    for raw in (
+        payload("edit_file", {"Path": target, "Target": "a", "Replacement": "b"}),
+        payload("write_file", {"Path": target, "Content": "{}"}),
+        bash(f"cp /tmp/x {target}"),
+    ):
+        answer = run(raw)
+        assert answer["decision"] == "deny"
+        assert "human" in answer["reason"]
+        assert target not in answer["reason"]

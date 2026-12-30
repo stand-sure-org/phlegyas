@@ -594,14 +594,39 @@ deploy/install-agy-hook.sh --remove-gemini-cli-hook   # also drop the dead Gemin
 
 The script adds a named hook `phlegyas` to `~/.gemini/config/hooks.json`, agy's global hooks file.
 It keeps the other named hooks, writes a timestamped backup and preserves the file mode. Running it
-again replaces the `phlegyas` entry. agy loads hooks at session start, so restart running sessions.
+again replaces the `phlegyas` entry. agy 1.6.5 was seen to reload the file between turns; restart
+running sessions anyway to be sure.
 
 **Limits.**
-- `~/.gemini/config/hooks.json` is user-writable. Unlike Claude Code's managed settings, an agent
-  running as you can remove the entry.
+- `~/.gemini/config/hooks.json` is user-writable, and agy reloads it between turns. Tier 1 denies an
+  agent's edits to it, to agy's `config.json` and `settings.json`, and to a workspace's
+  `.agents/hooks.json` (see [Agent settings files](#agent-settings-files)). That stops the direct
+  routes, not every program an agent could run as you.
+- A session started with `--dangerously-skip-permissions` treats `ask` as yes. Seen with agy 1.6.5:
+  `deny` still blocks, and `force_ask` still prompts in an interactive session. **With `agy -p` and
+  that flag, `force_ask` is ignored and the call runs**, so the guard can't protect credential reads
+  there.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.
 - The command runs under `/bin/dash`, whatever shell agy uses. Starting it, a SIP-protected
   binary, drops `DYLD_*` variables, which the runtime's ad-hoc signed python would otherwise honour.
-- If the runtime is missing, the hook prints a `deny`. If the hook crashes or times out, agy
-  refuses the tool call (verified: a hook that exits non-zero blocks it).
+- **agy runs the call when a hook fails** (agy 1.6.5, seen with a non-zero exit, empty or invalid
+  output, an unknown decision, a timeout and a missing command; 1.5.22 refused a non-zero exit). So the hook command answers for the guard: it prints a `deny` if the runtime is missing, or if
+  the guard exits non-zero, prints anything but a decision, or takes over 20 seconds
+  (`/usr/bin/perl` sets the alarm; agy's own limit is 30). Hooks installed before this change lack
+  it: run `deploy/install-agy-hook.sh` again.
+
+### Agent settings files
+
+Tier 1 denies agent writes to the files that decide which hooks and permissions apply, for agy and
+Claude Code alike:
+
+- `~/.claude/settings.json` and `~/.claude/settings.local.json`
+- `~/.gemini/config/hooks.json`, `~/.gemini/config/config.json` and
+  `~/.gemini/antigravity-cli/settings.json`
+- `.agents/hooks.json` in any folder, and the same in `.agent`, `_agents` and `_agent`
+
+Reading and copying them stays allowed. To change one, let the agent write the new version to
+another file, read it, and copy it into place yourself; in Claude Code, `! cp draft.json
+~/.claude/settings.json` does it from the session. A project's own `.claude/settings.json` isn't
+covered.
