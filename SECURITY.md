@@ -40,5 +40,5 @@ This policy covers:
 
 | Version | Supported |
 |---------|-----------|
-| 0.12.x | Yes |
+| 0.15.x | Yes |
 | Older | No, please upgrade |
