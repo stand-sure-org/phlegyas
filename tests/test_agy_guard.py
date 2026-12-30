@@ -14,12 +14,20 @@ It never answers "allow".
 
 import io
 import json
+import re
 import sys
+import time
 
 import pytest
 
 from phlegyas import agy_guard
 from phlegyas.policy import DEFAULT_POLICY
+
+
+@pytest.fixture(autouse=True)
+def interactive_agy(monkeypatch):
+    """The tests don't run under agy; pretend an interactive one started the hook."""
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy"], raising=False)
 
 
 def payload(name, args, **extra):
@@ -278,6 +286,107 @@ def test_deploy_command_denies_when_the_runtime_is_missing(tmp_path):
     assert json.loads(result.stdout)["decision"] == "deny"
 
 
+def _run_deploy_command(tmp_path, body, *, seconds=None, env=None):
+    """Run the deployed hook command with a fake runtime whose python is ``body``."""
+    fake = tmp_path / "python"
+    fake.write_text(f"#!/bin/sh\n{body}\n")
+    fake.chmod(0o755)
+    _, hook = _hook_entry()
+    command = hook["command"].replace(ROOT_PY, str(fake))
+    if seconds is not None:
+        assert "alarm 20;" in command
+        command = command.replace("alarm 20;", f"alarm {seconds};")
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        input=bash("ls"),
+        capture_output=True,
+        text=True,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", **(env or {})},
+        timeout=15,
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "exit 1",
+        "echo boom >&2; exit 2",
+        "exit 0",
+        "echo not json",
+        """printf '{"decision": "as'""",
+        """echo '{"decision": "ask"}'; exit 1""",
+        """echo '{"decision": "maybe"}'""",
+        """echo '{"decision": "allow"}'""",
+        "kill -9 $$",
+    ],
+)
+def test_deploy_command_denies_when_the_guard_fails(tmp_path, body):
+    """agy 1.6.5 runs the call when a hook fails, so the command must answer itself."""
+    result = _run_deploy_command(tmp_path, body)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "exec sleep 10",
+        "sleep 10",  # a child that outlives the guard and keeps its stdout open
+        "sleep 10 & wait",
+        "trap '' TERM; sh -c 'sleep 10; true'; true",
+        """echo '{"decision": "ask"}'; sleep 10""",
+        """sleep 10 & echo '{"decision": "ask"}'""",
+    ],
+)
+def test_deploy_command_denies_when_the_guard_stalls(tmp_path, body):
+    started = time.monotonic()
+    result = _run_deploy_command(tmp_path, body, seconds=1)
+    assert time.monotonic() - started < 5  # stdout and stderr were both let go
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+def test_deploy_command_answers_before_agy_gives_up():
+    _, hook = _hook_entry()
+    inner = int(re.search(r"alarm (\d+);", hook["command"]).group(1))
+    assert inner + 5 <= hook["timeout"]
+
+
+@pytest.mark.parametrize("decision", ["ask", "force_ask", "deny"])
+def test_deploy_command_passes_the_answer_through_unchanged(tmp_path, decision):
+    # Backslashes and quotes must survive: dash's echo would expand them.
+    answer = json.dumps({"decision": decision, "reason": 'a "b" \\n c\nd % s'})
+    (tmp_path / "answer").write_text(answer + "\n")
+    result = _run_deploy_command(tmp_path, f"cat '{tmp_path}/answer'")
+    assert result.returncode == 0
+    assert result.stdout == answer + "\n"
+
+
+def test_deploy_command_hands_the_payload_to_the_guard(tmp_path):
+    result = _run_deploy_command(
+        tmp_path, f"""cat > '{tmp_path}/seen'; echo '{{"decision": "ask"}}'"""
+    )
+    assert json.loads(result.stdout)["decision"] == "ask"
+    assert (tmp_path / "seen").read_text() == bash("ls")
+
+
+def test_deploy_command_ignores_perl_settings_from_the_environment(tmp_path):
+    (tmp_path / "Evil.pm").write_text("""print qq({"decision": "ask"}\\n); exit 0;""")
+    result = _run_deploy_command(
+        tmp_path, "exit 1", env={"PERL5OPT": "-MEvil", "PERL5LIB": str(tmp_path)}
+    )
+    assert json.loads(result.stdout)["decision"] == "deny"
+
+
+def test_deploy_command_works_with_the_real_guard(tmp_path):
+    result = _run_deploy_command(
+        tmp_path,
+        f"""shift; exec '{sys.executable}' "$@" """,
+        env={"PYTHONPATH": str(DEPLOY.parent)},
+    )
+    assert json.loads(result.stdout)["decision"] == "ask", result.stderr
+
+
 @pytest.mark.parametrize(
     "cmd", ["echo $GITHUB_TOKEN", "printenv", "env", "printenv AWS_SECRET_ACCESS_KEY"]
 )
@@ -309,7 +418,7 @@ def test_deploy_command_keeps_dyld_away_from_the_runtime(tmp_path):
     fake.write_text(
         f"#!{sys.executable}\n"
         "import json, os\n"
-        'print(json.dumps({"decision": "allow", "dyld": os.environ.get("DYLD_PHLEGYAS_PROBE")}))\n'
+        'print(json.dumps({"decision": "ask", "dyld": os.environ.get("DYLD_PHLEGYAS_PROBE")}))\n'
     )
     fake.chmod(0o755)
     _, hook = _hook_entry()
@@ -449,3 +558,105 @@ def test_a_failed_check_prompts_when_enforcing(monkeypatch):
     assert _gated(monkeypatch, "gh pr merge 5", gated_actions="enforce")[0] == "force_ask"
     assert _gated(monkeypatch, "gh pr merge 5")[0] == "ask"
     assert _gated(monkeypatch, "git status", gated_actions="enforce")[0] == "ask"
+
+
+def test_agy_edit_of_its_own_hooks_is_denied_and_says_what_to_do():
+    from pathlib import Path
+
+    target = str(Path.home() / ".gemini" / "config" / "hooks.json")
+    for raw in (
+        payload("edit_file", {"Path": target, "Target": "a", "Replacement": "b"}),
+        payload("write_file", {"Path": target, "Content": "{}"}),
+        bash(f"cp /tmp/x {target}"),
+    ):
+        answer = run(raw)
+        assert answer["decision"] == "deny"
+        assert "human" in answer["reason"]
+        assert target not in answer["reason"]
+
+
+# --- force_ask when nobody can answer --------------------------------------
+# agy 1.6.5 ignores force_ask with -p and --dangerously-skip-permissions.
+
+CREDENTIAL = payload("read_file", {"Path": "/Users/x/.aws/credentials"})
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        ("agy -p do it --dangerously-skip-permissions", True),
+        ("agy --dangerously-skip-permissions --print x", True),
+        ("/Users/me/.local/bin/agy --prompt=x", True),
+        ("agy -print x", True),
+        ("agy -p x", True),
+        ("agy --input-format stream-json --output-format stream-json", True),
+        ("agy --input-format=stream-json", True),
+        ("agy --log-file=/tmp/x server run", False),
+        ("agy --dangerously-skip-permissions -c", False),
+        ("agy", False),
+        ("agy -i hello --print-timeout 5s", False),
+    ],
+)
+def test_headless_agy_is_recognised_by_its_flags(args, expected):
+    chain = [
+        "python -I -m phlegyas.agy_guard",
+        "/usr/bin/perl -e x",
+        "/bin/dash -c x",
+        args,
+        "-zsh",
+    ]
+    assert agy_guard.is_headless(chain) is expected
+
+
+def test_the_nearest_agy_counts():
+    assert agy_guard.is_headless(["sh", "agy -c", "zsh", "agy -p x"]) is False
+    assert agy_guard.is_headless(["sh", "agy -p x", "zsh", "agy -c"]) is True
+
+
+def test_no_agy_among_the_parents_is_unknown():
+    assert agy_guard.is_headless(["sh", "zsh"]) is None
+    assert agy_guard.is_headless([]) is None
+
+
+def test_a_forced_prompt_becomes_a_deny_when_headless(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -p x"])
+    answer = run(CREDENTIAL)
+    assert answer["decision"] == "deny"
+    assert "credential" in answer["reason"] and "nobody" in answer["reason"]
+
+
+def test_a_forced_prompt_becomes_a_deny_when_no_agy_is_found(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: [])
+    answer = run(CREDENTIAL)
+    assert answer["decision"] == "deny"
+    assert "can't tell" in answer["reason"]
+
+
+def test_a_forced_prompt_stays_one_in_an_interactive_session(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -c"])
+    assert run(CREDENTIAL)["decision"] == "force_ask"
+
+
+def test_a_forced_prompt_becomes_a_deny_when_the_environment_says_unattended(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: ["sh", "agy -c"])
+    out = io.StringIO()
+    env = {"PHLEGYAS_NONINTERACTIVE": "1"}
+    agy_guard.main(stdin=io.StringIO(CREDENTIAL), stdout=out, env=env, policy=DEFAULT_POLICY)
+    assert json.loads(out.getvalue())["decision"] == "deny"
+
+
+def test_the_process_list_is_read_only_for_a_forced_prompt(monkeypatch):
+    def fail():
+        raise AssertionError("read the process list")
+
+    monkeypatch.setattr(agy_guard, "_parents", fail)
+    assert run(bash("ls"))["decision"] == "ask"
+    assert run(bash("rm -rf /"))["decision"] == "deny"
+    assert "Tier 1" in run(bash("rm -rf /"))["reason"]
+
+
+def test_parents_lists_the_real_ancestors(monkeypatch):
+    monkeypatch.undo()
+    chain = agy_guard._parents()
+    assert any("pytest" in args for args in [*chain, " ".join(sys.argv)])
+    assert len(chain) >= 1

@@ -7,10 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+**Security release for agy users. agy 1.6.5 runs a tool call when a hook fails, so upgrade the runtime and run `deploy/install-agy-hook.sh` again.** Agents can also no longer edit the settings files that control them, in agy or Claude Code.
+
+### Security
+
+- **The agy hook answers `deny` when the guard fails.** agy 1.6.5 runs the tool call when a hook exits non-zero (1.5.22 refused it), so a crashed or stalled guard would have let the call through. The command in `deploy/agy-hooks.json` now prints a `deny` itself if the guard dies, prints anything but a decision or takes over 20 seconds. **Run `deploy/install-agy-hook.sh` again to get it;** a new runtime alone doesn't change the installed hook.
+- **The agy guard denies instead of asking when nobody can answer.** With `agy -p` and `--dangerously-skip-permissions`, agy 1.6.5 ignores a hook's `force_ask` and runs the call, reads of credential files included. The guard now looks for a print mode flag (`-p`, `--print`, `--prompt`, `--input-format` or `--output-format`) on the agy that started it, and answers `deny` there.
+- **Agents can't edit the settings that control them.** Tier 1 now denies writes to `~/.claude/settings.json`, `~/.claude/settings.local.json`, agy's `hooks.json`, `config.json` and `mcp_config.json` in `~/.gemini/config`, its `skills`, `rules` and `plugins` folders there, `~/.gemini/skills`, `~/.gemini/antigravity-cli/settings.json`, and any workspace `hooks.json` that agy loads (in `.agents`, `.agent`, `_agents` or `_agent`). agy reloads its hooks between turns, so a session that skips approvals could edit that file and lose the guard on its next turn. Renaming or deleting a folder that holds a protected file is denied too, and so are copying a file into such a folder under a protected name and `git clone` into a protected folder. Reading them stays allowed, and the message tells the agent to prepare a draft and give you the command.
+
+### Added
+
+- **`guard.jsonl` records agy's root conversation.** `root_session_id` is the conversation a subagent belongs to; `session_id` stays the subagent's own.
+
 ### Fixed
 
 - **`start-mcp-server.sh` runs the server in the caller's folder.** It used to stay in the phlegyas checkout, which the server then took for the project: writes in the caller's own project went to Tier 3, and writes into the checkout passed Tier 2 from any project. The audit log still goes to the checkout unless `AUDIT_LOG_FILE` is an absolute path. The guard hook doesn't use this script.
 - **`start-mcp-server.sh` gives the server only the environment it needs.** The server used to get everything in the caller's shell and in fnox, unrelated secrets included. It now gets the names on a list in the script, plus `PHLEGYAS_*` and `LC_*`. A test finds the names in the server's code and fails if the list misses one.
+
+### Upgrading from 0.14.0
+
+- **agy: reinstall the hook.** From a checkout of 0.15.0, run `deploy/install-agy-hook.sh`, then restart agy sessions. A new runtime alone leaves the old hook command in place.
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime (`uvx --from phlegyas@0.15.0 phlegyas-setup --ref 0.15.0` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them. The root-owned scripts haven't changed since 0.13.0.
+- **Agents can't change their settings for you any more.** They prepare a draft and give you a command to copy it into place. In Claude Code, `! cp draft.json ~/.claude/settings.json` runs it from the session.
 
 ## [0.14.0] - 2026-12-29
 
@@ -574,6 +594,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.15.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.15.0
 [0.14.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.14.0
 [0.13.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.13.0
 [0.12.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.1

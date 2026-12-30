@@ -4,7 +4,10 @@ Denies (``.specify/features/tier1-self-modification/DESIGN.md``):
 
 * writes into the agent's own control surface -- ``~/.claude/skills``,
   ``~/.claude/hooks``, ``~/.agents/skills`` -- and the shared git hooks
-  (``~/.config/git/hooks``, the global ``core.hooksPath``) by any route (redirect, tee,
+  (``~/.config/git/hooks``, the global ``core.hooksPath``), and into the settings files
+  that decide which hooks and permissions apply (``~/.claude/settings.json``, agy's
+  ``hooks.json``, ``config.json``, ``mcp_config.json`` and ``settings.json``) and agy's
+  own skills, rules and plugins, by any route (redirect, tee,
   ``sed -i``, cp/mv/ln/install, rm/chmod/touch/mkdir, git, an interpreter run
   there or naming the path), and Edit/Write/NotebookEdit into them;
 * spawning ``claude``/``agy``/``codex``/``gemini`` with permissions bypassed.
@@ -24,25 +27,57 @@ import re
 import shlex
 from typing import Any
 
+from phlegyas.selfmod_code import CODE_WRITE_RE as _CODE_WRITE_RE
+from phlegyas.selfmod_code import PROTECTED_REL, WORKSPACE_REL, code_writes_protected
+from phlegyas.shell_text import Budget
+
+SELFMOD_REASON = "Blocked: Agent self-modification - "
+# What the agent should do instead.
+SELFMOD_ADVICE = (
+    "a human must do this: write the new version to another file and give them a command to run"
+)
+
 HOME = os.path.expanduser("~")
 
-_ROOT_RE = re.compile(
-    r"^/users/[^/]+/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?:/|$)"
+_ROOT_RE = re.compile(rf"^/(?:users|home)/[^/]+/\.{PROTECTED_REL}(?:/|$)|.*/{WORKSPACE_REL}$")
+# Folders that hold a protected path: renaming or deleting one takes it away.
+_HOLDERS = (
+    ".claude",
+    ".agents",
+    ".gemini",
+    ".gemini/config",
+    ".gemini/antigravity-cli",
+    ".config/git",
 )
+_HOLDER_RE = re.compile(
+    r"^/(?:users|home)/[^/]+/(?:" + "|".join(re.escape(h) for h in _HOLDERS) + r")$"
+)
+_REAL_HOLDERS = frozenset(os.path.join(HOME, h).casefold() for h in _HOLDERS)
 _REAL_ROOTS = tuple(
     os.path.realpath(os.path.join(HOME, rel)).casefold()
-    for rel in (".claude/skills", ".claude/hooks", ".agents/skills", ".config/git/hooks")
+    for rel in (
+        ".claude/skills",
+        ".claude/hooks",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".agents/skills",
+        ".config/git/hooks",
+        ".gemini/config/hooks.json",
+        ".gemini/config/config.json",
+        ".gemini/config/mcp_config.json",
+        ".gemini/config/skills",
+        ".gemini/config/rules",
+        ".gemini/config/plugins",
+        ".gemini/skills",
+        ".gemini/antigravity-cli/settings.json",
+    )
 )
 # A protected path as written in shell text.
 _MENTION_RE = re.compile(
-    r"(?:~|\$\{?HOME\}?|/users/[^/\s'\"]+)/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?![\w.-])",
+    rf"(?:(?:~|\$\{{?HOME\}}?|/(?:users|home)/[^/\s'\"]+)/\.{PROTECTED_REL}|(?<![\w.-]){WORKSPACE_REL})(?![\w.-])",
     re.IGNORECASE,
 )
-from phlegyas.selfmod_code import CODE_WRITE_RE as _CODE_WRITE_RE  # noqa: E402
-from phlegyas.selfmod_code import code_writes_protected  # noqa: E402
-from phlegyas.shell_text import Budget  # noqa: E402
-
-_REASON = "Blocked: Agent self-modification - "
+_REASON = SELFMOD_REASON
 _AGENTS = frozenset({"claude", "agy", "codex", "gemini"})
 _INTERPRETERS_RE = re.compile(
     r"^(?:python[\d.]*|pypy\d*|perl|ruby|node|deno|bun|bash|sh|zsh|dash|ksh|osascript)$"
@@ -173,7 +208,7 @@ def check_file_tool(tool_name: str, input_data: dict[str, Any], cwd: str | None)
             return None
         path = os.path.join(cwd, path)
     if in_protected_root(path):
-        return f"{_REASON}{tool_name} into {path} (skills/hooks need a human; make this change yourself)"
+        return f"{_REASON}{tool_name} into {path} ({SELFMOD_ADVICE})"
     return None
 
 
@@ -186,9 +221,10 @@ def check_bash(command: str, cwd: str | None) -> str | None:
     walker = _Walker(cwd, command)
     try:
         walker.walk(command, depth=0)
+        found = walker.found
     except _Unparseable:
-        return _coarse(command, cwd)
-    return walker.found
+        found = _coarse(command, cwd)
+    return f"{found} ({SELFMOD_ADVICE})" if found else None
 
 
 _COARSE_WRITE_HEAD_RE = re.compile(
@@ -547,6 +583,36 @@ class _Walker:
             if self.protected(target):
                 self.deny(f"{head} writes {self.expand(target)}")
                 return
+        for target in self.placed(head, args):
+            if self.protected(target):
+                self.deny(f"{head} writes {target}")
+                return
+        for path in _taken_away(head, args):
+            if self.holds_protected(path):
+                self.deny(f"{head} takes away {self.expand(path)}")
+                return
+
+    def placed(self, head: str, args: list[str]) -> list[str]:
+        """Where `cp a/x b/y DIR` puts things if DIR is a folder: DIR/x, DIR/y."""
+        if head not in _LAST_OPERAND:
+            return []
+        sources, dest = _sources_and_dest(head, args)
+        if dest is None:
+            return []
+        folder = self.expand(dest)
+        names = (os.path.basename(self.expand(s).rstrip("/")) for s in sources)
+        return [os.path.join(folder, n) for n in names if n]
+
+    def holds_protected(self, word: str) -> bool:
+        path = self.expand(word)
+        if "$" in path or "(" in path:
+            return False
+        if not os.path.isabs(path):
+            if self.cwd is None:
+                return False
+            path = os.path.join(self.cwd, path)
+        path = os.path.normpath(path).casefold()
+        return path in _REAL_HOLDERS or _HOLDER_RE.match(path) is not None
 
     def command_with_unknown_targets(
         self, words: list[str], depth: int, replace: str | None = None
@@ -932,6 +998,28 @@ def _operands(args: list[str], head: str = "") -> list[str]:
     return out
 
 
+def _sources_and_dest(head: str, args: list[str]) -> tuple[list[str], str | None]:
+    """The operands of cp, mv, ln, install and the like: (what, where to)."""
+    for i, a in enumerate(args):
+        if a in ("-t", "--target-directory") and i + 1 < len(args):
+            return _operands(args[:i] + args[i + 2 :], head), args[i + 1]
+        if a.startswith("--target-directory="):
+            return _operands(args[:i] + args[i + 1 :], head), a.split("=", 1)[1]
+    ops = _operands(args, head)
+    if head == "ln" and len(ops) == 1:
+        return ops, "."
+    return (ops[:-1], ops[-1]) if len(ops) > 1 else ([], None)
+
+
+def _taken_away(head: str, args: list[str]) -> list[str]:
+    """Paths that a command deletes or renames."""
+    if head in ("rm", "rmdir", "unlink", "srm"):
+        return _operands(args, head)
+    if head in ("mv", "gmv"):
+        return _sources_and_dest(head, args)[0]
+    return []
+
+
 def _write_targets(head: str, args: list[str]) -> list[str]:
     if head in ("chmod", "chown", "chgrp"):
         ops = _operands(args, head)
@@ -1045,5 +1133,7 @@ def _git_targets(args: list[str]) -> list[str]:
         if a.startswith("-"):
             i += 1
             continue
+        if a == "clone":  # git clone URL [DIR]
+            return [where, *_operands(args[i + 1 :])[-1:]]
         return [where] if a in _GIT_WRITES else []
     return []

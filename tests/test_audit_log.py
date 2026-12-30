@@ -131,6 +131,19 @@ class TestRecords:
         (rec,) = _lines(home)
         assert "session_id" not in rec
 
+    def test_agy_root_conversation_is_recorded(self, home):
+        raw = json.dumps(
+            {
+                "toolCall": {"id": "1", "name": "run_command", "args": {"CommandLine": "ls"}},
+                "conversationId": "child-0001",
+                "rootConversationId": "root-0001",
+            }
+        )
+        agy_guard.main(stdin=io.StringIO(raw), stdout=io.StringIO(), env={"HOME": str(home)})
+        rec = _lines(home)[-1]
+        assert rec["session_id"] == "child-0001"
+        assert rec["root_session_id"] == "root-0001"
+
     def test_agy_conversation_is_the_session_id(self, home):
         from phlegyas import agy_guard
 
