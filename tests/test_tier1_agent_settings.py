@@ -22,6 +22,9 @@ PROTECTED = [
     f"{HOME}/.claude/settings.json",
     f"{HOME}/.claude/settings.local.json",
     "/work/repo/.agents/hooks.json",
+    "/work/repo/.agent/hooks.json",
+    "/work/repo/_agents/hooks.json",
+    "/work/repo/_agent/hooks.json",
 ]
 
 pytestmark = pytest.mark.unit
@@ -153,6 +156,8 @@ def test_neighbours_stay_allowed(detector, command):
         "/work/repo/.claude/settings.json",
         "/work/repo/.agents/README.md",
         "/work/repo/hooks.json",
+        "/work/repo/my_agents/hooks.json",
+        "/work/repo/agents/hooks.json",
     ],
 )
 def test_file_tools_elsewhere_stay_allowed(detector, path):

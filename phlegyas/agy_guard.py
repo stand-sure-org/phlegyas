@@ -229,6 +229,8 @@ def _gated_action(
 
 
 def _decision(decision: str, reason: str) -> dict[str, str]:
+    # deploy/agy-hooks.json accepts only output that starts with exactly
+    # `{"decision": "ask"` (or force_ask, deny): keep this key first and json.dumps' spacing.
     return {"decision": decision, "reason": f"phlegyas: {reason}"}
 
 

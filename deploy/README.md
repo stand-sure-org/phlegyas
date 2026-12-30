@@ -604,7 +604,8 @@ running sessions anyway to be sure.
   routes, not every program an agent could run as you.
 - A session started with `--dangerously-skip-permissions` treats `ask` as yes. Seen with agy 1.6.5:
   `deny` still blocks, and `force_ask` still prompts in an interactive session. **With `agy -p` and
-  that flag, `force_ask` is ignored and the call runs**, credential reads included.
+  that flag, `force_ask` is ignored and the call runs**, so the guard can't protect credential reads
+  there.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.
 - The command runs under `/bin/dash`, whatever shell agy uses. Starting it, a SIP-protected
@@ -623,7 +624,7 @@ Claude Code alike:
 - `~/.claude/settings.json` and `~/.claude/settings.local.json`
 - `~/.gemini/config/hooks.json`, `~/.gemini/config/config.json` and
   `~/.gemini/antigravity-cli/settings.json`
-- `.agents/hooks.json` in any folder
+- `.agents/hooks.json` in any folder, and the same in `.agent`, `_agents` and `_agent`
 
 Reading and copying them stays allowed. To change one, let the agent write the new version to
 another file, read it, and copy it into place yourself; in Claude Code, `! cp draft.json

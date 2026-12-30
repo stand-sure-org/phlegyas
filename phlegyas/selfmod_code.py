@@ -30,8 +30,9 @@ PROTECTED_REL = (
     r"(?:claude/(?:skills|hooks|settings(?:\.local)?\.json)|agents/skills|config/git/hooks"
     r"|gemini/(?:config/(?:hooks|config)|antigravity-cli/settings)\.json)"
 )
-# agy also loads hooks from the workspace, so this one counts in any folder.
-WORKSPACE_REL = r"\.agents/hooks\.json"
+# agy also loads hooks from the workspace (.agents, .agent, _agents or _agent), so this
+# one counts in any folder.
+WORKSPACE_REL = r"[._]agents?/hooks\.json"
 
 _PROTECTED_TEXT_RE = re.compile(rf"(?:^|/)\.{PROTECTED_REL}(?:/|$)", re.IGNORECASE)
 _WORKSPACE_TEXT_RE = re.compile(rf"(?:^|/){WORKSPACE_REL}$", re.IGNORECASE)
@@ -394,7 +395,7 @@ CODE_PATH_RE = re.compile(
 # Literals that are path *segments*: '.claude', 'skills' ... joined at runtime.
 _SEGMENT_RE = re.compile(
     r"""['"]\.claude['"].{0,40}['"](?:skills|hooks|settings(?:\.local)?\.json)['"]"""
-    r"""|['"]\.agents['"].{0,40}['"](?:skills|hooks\.json)['"]"""
+    r"""|['"]\.agents['"].{0,40}['"]skills['"]|['"][._]agents?['"].{0,40}['"]hooks\.json['"]"""
     r"""|['"]\.gemini['"].{0,40}['"](?:hooks|config|settings)\.json['"]"""
     r"""|['"]\.config['"].{0,40}['"]git['"].{0,40}['"]hooks['"]"""
 )
