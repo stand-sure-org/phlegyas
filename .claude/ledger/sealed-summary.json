@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "chains": {
+    "session-2026-02-11-fix-tests-cli": {
+      "branch": "init",
+      "worktree": "/Volumes/Repos/claude-permission-approver",
+      "started_at": "2026-02-11T12:00:00Z",
+      "agent": "claude-code-opus-4.6",
+      "chain_hash": "sha256:76f0e2dea1c130ce274d1bfcd6e7cca3a8f4e31ae7f9690c197a0ba3a1e55df2",
+      "sealed": true,
+      "sealed_at": "2026-12-30T15:13:41.816231+00:00",
+      "sealed_by_identity": "11789693+stand-sure@users.noreply.github.com",
+      "sealed_by_commit": "70986eee7e511de7022f2a21f49825064f5a28f5"
+    }
+  }
+}

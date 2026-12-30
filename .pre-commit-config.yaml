@@ -2,11 +2,9 @@ repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.24.2
     hooks:
-      - id: gitleaks-docker
-        name: Detect hardcoded secrets
-        description: Detect hardcoded secrets using Gitleaks
-        entry: zricethezav/gitleaks protect
-        language: docker_image
+      # Upstream's own command: scans the staged changes. No entry override: `protect` alone
+      # skips them, and the docker hook can't read a git worktree.
+      - id: gitleaks
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.11.4
     hooks:
