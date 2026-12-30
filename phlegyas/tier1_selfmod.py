@@ -6,7 +6,8 @@ Denies (``.specify/features/tier1-self-modification/DESIGN.md``):
   ``~/.claude/hooks``, ``~/.agents/skills`` -- and the shared git hooks
   (``~/.config/git/hooks``, the global ``core.hooksPath``), and into the settings files
   that decide which hooks and permissions apply (``~/.claude/settings.json``, agy's
-  ``hooks.json``, ``config.json`` and ``settings.json``), by any route (redirect, tee,
+  ``hooks.json``, ``config.json``, ``mcp_config.json`` and ``settings.json``) and agy's
+  own skills, rules and plugins, by any route (redirect, tee,
   ``sed -i``, cp/mv/ln/install, rm/chmod/touch/mkdir, git, an interpreter run
   there or naming the path), and Edit/Write/NotebookEdit into them;
 * spawning ``claude``/``agy``/``codex``/``gemini`` with permissions bypassed.
@@ -63,6 +64,11 @@ _REAL_ROOTS = tuple(
         ".config/git/hooks",
         ".gemini/config/hooks.json",
         ".gemini/config/config.json",
+        ".gemini/config/mcp_config.json",
+        ".gemini/config/skills",
+        ".gemini/config/rules",
+        ".gemini/config/plugins",
+        ".gemini/skills",
         ".gemini/antigravity-cli/settings.json",
     )
 )
@@ -1127,5 +1133,7 @@ def _git_targets(args: list[str]) -> list[str]:
         if a.startswith("-"):
             i += 1
             continue
+        if a == "clone":  # git clone URL [DIR]
+            return [where, *_operands(args[i + 1 :])[-1:]]
         return [where] if a in _GIT_WRITES else []
     return []

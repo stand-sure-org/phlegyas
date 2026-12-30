@@ -21,6 +21,11 @@ PROTECTED = [
     f"{HOME}/.gemini/antigravity-cli/settings.json",
     f"{HOME}/.claude/settings.json",
     f"{HOME}/.claude/settings.local.json",
+    f"{HOME}/.gemini/config/mcp_config.json",
+    f"{HOME}/.gemini/config/skills/x/SKILL.md",
+    f"{HOME}/.gemini/config/rules/x.md",
+    f"{HOME}/.gemini/config/plugins/x/plugin.json",
+    f"{HOME}/.gemini/skills/x/SKILL.md",
     "/work/repo/.agents/hooks.json",
     "/work/repo/.agent/hooks.json",
     "/work/repo/_agents/hooks.json",
@@ -87,6 +92,11 @@ def test_shell_writes_are_denied(detector, command, path):
         ("cp -t ~/.claude /tmp/settings.json", None),
         ("S=/tmp/hooks.json; cp $S ~/.gemini/config/", None),
         ("cp -R /tmp/skills ~/.claude/", None),
+        ("cp -R /tmp/plugins ~/.gemini/config/", None),
+        ("rm -r ~/.gemini/skills", None),
+        ("git clone https://example.com/x ~/.gemini/config/plugins/x", None),
+        ("git clone --depth 1 https://example.com/x ~/.claude/skills/x", None),
+        ("cd ~/.gemini/skills/x && git pull", None),
         ("cd ~/.gemini/config && ln -s /tmp/hooks.json", None),
         # the folder that holds them, renamed or removed
         ("mv ~/.gemini/config ~/.gemini/config.off", None),
@@ -119,7 +129,6 @@ def test_other_routes_are_denied(detector, command, cwd):
         "jq '.phlegyas' {p}",
         "jq '.x=1' {p} > /tmp/draft.json",
         "cp {p} /tmp/draft.json",
-        "cp -p {p} {p}.bak-1",
         "diff {p} /tmp/draft.json",
         "python3 -c \"import json;print(json.load(open('{p}')))\"",
     ],
@@ -128,9 +137,16 @@ def test_reading_and_drafting_stay_allowed(detector, command, path):
     assert not denied(detector, command.format(p=path))
 
 
+@pytest.mark.parametrize("path", [p for p in PROTECTED if p.endswith(".json") and "/x/" not in p])
+def test_a_backup_next_to_a_settings_file_stays_allowed(detector, path):
+    assert not denied(detector, f"cp -p {path} {path}.bak-1")
+
+
 @pytest.mark.parametrize(
     "command",
     [
+        "git clone https://example.com/x /tmp/x",
+        "git clone --depth 1 https://example.com/x",
         "cp /tmp/notes.md ~/.claude/",
         "mv /tmp/notes.md ~/.claude",
         "mv ~/.gemini/config/notes.md /tmp/",
@@ -153,6 +169,9 @@ def test_neighbours_stay_allowed(detector, command):
         f"{HOME}/.claude/CLAUDE.md",
         f"{HOME}/.claude/settings.json.draft",
         f"{HOME}/.gemini/GEMINI.md",
+        f"{HOME}/.gemini/config/skills-old/x.md",
+        f"{HOME}/.gemini/antigravity-cli/brain/x/plan.md",
+        "/work/repo/.gemini/skills/x/SKILL.md",
         "/work/repo/.claude/settings.json",
         "/work/repo/.agents/README.md",
         "/work/repo/hooks.json",

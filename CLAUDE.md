@@ -498,13 +498,13 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4742 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4878 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
 - `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to; so does masking (19 tests)
-- `tests/test_tier1_agent_settings.py` - Agent settings files: denied writes, allowed reads and drafts (242 tests)
+- `tests/test_tier1_agent_settings.py` - Agent settings files: denied writes, allowed reads and drafts (358 tests)
 - `tests/test_sanitize.py` - Credential masking (28 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)

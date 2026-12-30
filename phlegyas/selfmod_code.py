@@ -28,7 +28,8 @@ _UNKNOWN = "*"
 # reloads its hooks.json between turns, so one edit there switches the guard off.
 PROTECTED_REL = (
     r"(?:claude/(?:skills|hooks|settings(?:\.local)?\.json)|agents/skills|config/git/hooks"
-    r"|gemini/(?:config/(?:hooks|config)|antigravity-cli/settings)\.json)"
+    r"|gemini/(?:skills|config/(?:skills|rules|plugins|(?:hooks|config|mcp_config)\.json)"
+    r"|antigravity-cli/settings\.json))"
 )
 # agy also loads hooks from the workspace (.agents, .agent, _agents or _agent), so this
 # one counts in any folder.
@@ -396,7 +397,7 @@ CODE_PATH_RE = re.compile(
 _SEGMENT_RE = re.compile(
     r"""['"]\.claude['"].{0,40}['"](?:skills|hooks|settings(?:\.local)?\.json)['"]"""
     r"""|['"]\.agents['"].{0,40}['"]skills['"]|['"][._]agents?['"].{0,40}['"]hooks\.json['"]"""
-    r"""|['"]\.gemini['"].{0,40}['"](?:hooks|config|settings)\.json['"]"""
+    r"""|['"]\.gemini['"].{0,40}['"](?:skills|rules|plugins|(?:hooks|config|mcp_config|settings)\.json)['"]"""
     r"""|['"]\.config['"].{0,40}['"]git['"].{0,40}['"]hooks['"]"""
 )
 _WRITE_CALL_RE = re.compile(
