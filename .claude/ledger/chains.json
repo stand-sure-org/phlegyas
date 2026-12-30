@@ -23,11 +23,67 @@
             "scripts/approve",
             "scripts/approve_cli.py"
           ],
-          "diff_stat": {"insertions": 0, "deletions": 0},
+          "diff_stat": {
+            "insertions": 0,
+            "deletions": 0
+          },
           "entry_hash": "sha256:aeffeda1d286324b9b5d098475f80735891ebcc2f92ed1f451c812e1a53a63ec"
+        },
+        {
+          "sequence": 1,
+          "commit_sha": "d893e5e7ff90d3f1db12786931997ba0d132e2ab",
+          "parent_sha": "4ec53b44d03cdd8da2d10fd078d8bf2b32ab3243",
+          "timestamp": "2026-12-30T15:13:29.849999+00:00",
+          "instruction_summary": "fix(gitleaks): turn on the built-in rules",
+          "instruction_hash": "sha256:b818f5a80779cc0f2ea058ed62045656cda5d5afcca9cda05309553fa5cb4426",
+          "conversation_id": "session-2026-02-11-fix-tests-cli",
+          "files": [
+            ".gitleaks.toml"
+          ],
+          "diff_stat": {
+            "insertions": 4,
+            "deletions": 0
+          },
+          "entry_hash": "sha256:76f0e2dea1c130ce274d1bfcd6e7cca3a8f4e31ae7f9690c197a0ba3a1e55df2",
+          "instruction_summary_precommit": "fix(hooks): scan staged changes for secrets",
+          "instruction_hash_precommit": "sha256:2f06e46c85c0e0c6fa256d03d0fac5925441472aaf62fa8697e27f61f14a753f",
+          "instruction_corrected_at": "post-commit"
         }
       ],
-      "chain_hash": "sha256:aeffeda1d286324b9b5d098475f80735891ebcc2f92ed1f451c812e1a53a63ec",
+      "chain_hash": "sha256:76f0e2dea1c130ce274d1bfcd6e7cca3a8f4e31ae7f9690c197a0ba3a1e55df2",
+      "sealed": true,
+      "sealed_at": "2026-12-30T15:13:41.816231+00:00",
+      "sealed_by_identity": "11789693+stand-sure@users.noreply.github.com",
+      "sealed_by_commit": "70986eee7e511de7022f2a21f49825064f5a28f5"
+    },
+    "78da7d68-f338-44d9-b37e-0a2ad7616d8f": {
+      "branch": "fix/gitleaks-scan-staged",
+      "worktree": "/private/tmp/claude-502/s/219816143954/scratchpad/wt/phlegyas",
+      "started_at": "2026-12-29T21:03:12.807693+00:00",
+      "agent": "claude-code",
+      "entries": [
+        {
+          "sequence": 0,
+          "commit_sha": "4ec53b44d03cdd8da2d10fd078d8bf2b32ab3243",
+          "parent_sha": "c8b417cb0594b5860c0e18b24ef5f6eaf940518c",
+          "timestamp": "2026-12-29T21:03:13.042334+00:00",
+          "instruction_summary": "fix(hooks): scan staged changes for secrets",
+          "instruction_hash": "sha256:2f06e46c85c0e0c6fa256d03d0fac5925441472aaf62fa8697e27f61f14a753f",
+          "conversation_id": "78da7d68-f338-44d9-b37e-0a2ad7616d8f",
+          "files": [
+            ".pre-commit-config.yaml"
+          ],
+          "diff_stat": {
+            "insertions": 3,
+            "deletions": 5
+          },
+          "entry_hash": "sha256:2e169007bc781eee2aa5bc626692488885dd1aeeb53704533308a0224d6840d6",
+          "instruction_summary_precommit": "Automated commit",
+          "instruction_hash_precommit": "sha256:d23f91a0c16751aa28889e9b003dd034d65bd61fef63fe9b3b47df279562fed8",
+          "instruction_corrected_at": "post-commit"
+        }
+      ],
+      "chain_hash": "sha256:2e169007bc781eee2aa5bc626692488885dd1aeeb53704533308a0224d6840d6",
       "sealed": false
     }
   }
