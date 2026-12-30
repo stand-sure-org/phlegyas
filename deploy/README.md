@@ -613,7 +613,8 @@ running sessions anyway to be sure.
 - **agy runs the call when a hook fails** (agy 1.6.5, seen with a non-zero exit, empty or invalid
   output, an unknown decision, a timeout and a missing command; 1.5.22 refused a non-zero exit). So the hook command answers for the guard: it prints a `deny` if the runtime is missing, or if
   the guard exits non-zero, prints anything but a decision, or takes over 20 seconds
-  (`/usr/bin/perl` sets the alarm; agy's own limit is 30). Hooks installed before this change lack
+  (`/usr/bin/perl` keeps the time and kills the guard with anything it started; agy's own limit is
+  30). Hooks installed before this change lack
   it: run `deploy/install-agy-hook.sh` again.
 
 ### Agent settings files

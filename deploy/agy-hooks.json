@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash -c 'R=\"/Library/Application Support/Phlegyas/runtime/current/bin/python\"; unset PERL5OPT PERL5LIB PERL5DB; W=\"guard runtime missing\"; if [ -x \"$R\" ]; then W=\"guard failed or timed out\"; O=$(/usr/bin/perl -e \"\\$SIG{ALRM}=q(DEFAULT); alarm 20; exec @ARGV\" \"$R\" -I -m phlegyas.agy_guard) && case \"$O\" in \"{\\\"decision\\\": \\\"ask\\\"\"*\"}\" | \"{\\\"decision\\\": \\\"force_ask\\\"\"*\"}\" | \"{\\\"decision\\\": \\\"deny\\\"\"*\"}\") printf \"%s\\n\" \"$O\"; exit 0;; esac; fi; printf \"%s\\n\" \"{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"phlegyas: $W; failing closed\\\"}\"'",
+            "command": "/bin/dash -c 'R=\"/Library/Application Support/Phlegyas/runtime/current/bin/python\"; unset PERL5OPT PERL5LIB PERL5DB; W=\"guard runtime missing\"; if [ -x \"$R\" ]; then W=\"guard failed or timed out\"; O=$(/usr/bin/perl -e \"\\$p = open(\\$f, q(-|)); defined \\$p or exit 1; if (!\\$p) { setpgrp(0, 0); exec @ARGV; exit 127 } \\$SIG{ALRM} = sub { kill(q(KILL), -\\$p); exit 1 }; alarm 20; @o = <\\$f>; close(\\$f) or exit 1; print @o\" \"$R\" -I -m phlegyas.agy_guard) && case \"$O\" in \"{\\\"decision\\\": \\\"ask\\\"\"*\"}\" | \"{\\\"decision\\\": \\\"force_ask\\\"\"*\"}\" | \"{\\\"decision\\\": \\\"deny\\\"\"*\"}\") printf \"%s\\n\" \"$O\"; exit 0;; esac; fi; printf \"%s\\n\" \"{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"phlegyas: $W; failing closed\\\"}\"'",
             "timeout": 30
           }
         ]

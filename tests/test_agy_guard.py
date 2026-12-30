@@ -16,6 +16,7 @@ import io
 import json
 import re
 import sys
+import time
 
 import pytest
 
@@ -320,8 +321,21 @@ def test_deploy_command_denies_when_the_guard_fails(tmp_path, body):
     assert json.loads(result.stdout)["decision"] == "deny"
 
 
-def test_deploy_command_denies_when_the_guard_stalls(tmp_path):
-    result = _run_deploy_command(tmp_path, "exec sleep 10", seconds=1)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "exec sleep 10",
+        "sleep 10",  # a child that outlives the guard and keeps its stdout open
+        "sleep 10 & wait",
+        "trap '' TERM; sh -c 'sleep 10; true'; true",
+        """echo '{"decision": "ask"}'; sleep 10""",
+        """sleep 10 & echo '{"decision": "ask"}'""",
+    ],
+)
+def test_deploy_command_denies_when_the_guard_stalls(tmp_path, body):
+    started = time.monotonic()
+    result = _run_deploy_command(tmp_path, body, seconds=1)
+    assert time.monotonic() - started < 5  # stdout and stderr were both let go
     assert result.returncode == 0
     assert json.loads(result.stdout)["decision"] == "deny"
 
