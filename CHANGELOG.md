@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+**Security release for agy users. agy 1.6.5 runs a tool call when a hook fails, so upgrade the runtime and run `deploy/install-agy-hook.sh` again.** Agents can also no longer edit the settings files that control them, in agy or Claude Code.
+
 ### Security
 
 - **The agy hook answers `deny` when the guard fails.** agy 1.6.5 runs the tool call when a hook exits non-zero (1.5.22 refused it), so a crashed or stalled guard would have let the call through. The command in `deploy/agy-hooks.json` now prints a `deny` itself if the guard dies, prints anything but a decision or takes over 20 seconds. **Run `deploy/install-agy-hook.sh` again to get it;** a new runtime alone doesn't change the installed hook.
@@ -21,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`start-mcp-server.sh` runs the server in the caller's folder.** It used to stay in the phlegyas checkout, which the server then took for the project: writes in the caller's own project went to Tier 3, and writes into the checkout passed Tier 2 from any project. The audit log still goes to the checkout unless `AUDIT_LOG_FILE` is an absolute path. The guard hook doesn't use this script.
 - **`start-mcp-server.sh` gives the server only the environment it needs.** The server used to get everything in the caller's shell and in fnox, unrelated secrets included. It now gets the names on a list in the script, plus `PHLEGYAS_*` and `LC_*`. A test finds the names in the server's code and fails if the list misses one.
+
+### Upgrading from 0.14.0
+
+- **agy: reinstall the hook.** From a checkout of 0.15.0, run `deploy/install-agy-hook.sh`, then restart agy sessions. A new runtime alone leaves the old hook command in place.
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime (`uvx --from phlegyas@0.15.0 phlegyas-setup --ref 0.15.0` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them. The root-owned scripts haven't changed since 0.13.0.
+- **Agents can't change their settings for you any more.** They prepare a draft and give you a command to copy it into place. In Claude Code, `! cp draft.json ~/.claude/settings.json` runs it from the session.
 
 ## [0.14.0] - 2026-12-29
 
@@ -584,6 +594,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.15.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.15.0
 [0.14.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.14.0
 [0.13.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.13.0
 [0.12.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.12.1
