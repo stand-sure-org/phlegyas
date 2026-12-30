@@ -606,8 +606,9 @@ running sessions anyway to be sure.
 - A session started with `--dangerously-skip-permissions` treats `ask` as yes. Seen with agy 1.6.5:
   `deny` still blocks, and `force_ask` still prompts in an interactive session. With `agy -p` and
   that flag, agy ignores `force_ask` and runs the call. So the guard answers `deny` instead when
-  nobody can answer: when the nearest `agy` among its parent processes has `-p`, `--print` or
-  `--prompt`, or the environment marks the run as unattended. `guard.jsonl` records what it found in
+  nobody can answer: when the nearest `agy` among its parent processes has a print mode flag (`-p`,
+  `--print`, `--prompt`, `--input-format` or `--output-format`), when it finds no `agy` there, or
+  when the environment marks the run as unattended. `guard.jsonl` records what it found in
   `headless`.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.

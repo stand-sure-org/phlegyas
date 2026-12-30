@@ -589,6 +589,9 @@ CREDENTIAL = payload("read_file", {"Path": "/Users/x/.aws/credentials"})
         ("/Users/me/.local/bin/agy --prompt=x", True),
         ("agy -print x", True),
         ("agy -p x", True),
+        ("agy --input-format stream-json --output-format stream-json", True),
+        ("agy --input-format=stream-json", True),
+        ("agy --log-file=/tmp/x server run", False),
         ("agy --dangerously-skip-permissions -c", False),
         ("agy", False),
         ("agy -i hello --print-timeout 5s", False),
@@ -620,6 +623,13 @@ def test_a_forced_prompt_becomes_a_deny_when_headless(monkeypatch):
     answer = run(CREDENTIAL)
     assert answer["decision"] == "deny"
     assert "credential" in answer["reason"] and "nobody" in answer["reason"]
+
+
+def test_a_forced_prompt_becomes_a_deny_when_no_agy_is_found(monkeypatch):
+    monkeypatch.setattr(agy_guard, "_parents", lambda: [])
+    answer = run(CREDENTIAL)
+    assert answer["decision"] == "deny"
+    assert "can't tell" in answer["reason"]
 
 
 def test_a_forced_prompt_stays_one_in_an_interactive_session(monkeypatch):

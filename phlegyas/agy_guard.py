@@ -313,7 +313,8 @@ def decide(
     return _decision(ASK, "no phlegyas objection; agy's permissions decide")
 
 
-_PRINT_FLAG_RE = re.compile(r"--?(?:p|print|prompt)(?:=.*)?")
+# Print mode. Streaming runs have only the format flags, which nothing else uses.
+_PRINT_FLAG_RE = re.compile(r"--?(?:p|print|prompt|input-format|output-format)(?:=.*)?")
 
 
 def _parents() -> list[str]:
@@ -348,8 +349,9 @@ def _parents() -> list[str]:
 
 
 def is_headless(parents: Sequence[str]) -> bool | None:
-    """Whether the agy that started this hook runs a single prompt (``-p``).
+    """Whether the agy that started this hook runs in print mode.
 
+    agy 1.6.6 runs hooks as its own children, also while a shared server is up.
     ``parents`` are command lines, nearest first. None: no agy among them.
     """
     for args in parents:
@@ -374,9 +376,11 @@ def _if_nobody_can_answer(
 
     headless = True if is_noninteractive(env) else is_headless(_parents())
     seen["headless"] = headless
-    if not headless:
+    if headless is False:
         return decision
     why = decision["reason"].removeprefix("phlegyas: ")
+    if headless is None:
+        return _decision(DENY, f"{why}, but can't tell whether anyone can; failing closed")
     return _decision(DENY, f"{why}, but nobody can answer in a headless run")
 
 
