@@ -603,14 +603,14 @@ running sessions anyway to be sure.
   `.agents/hooks.json` (see [Agent settings files](#agent-settings-files)). That stops the direct
   routes, not every program an agent could run as you.
 - A session started with `--dangerously-skip-permissions` treats `ask` as yes. Seen with agy 1.6.5:
-  `deny` still blocks, and `force_ask` still prompts in an interactive session. `force_ask` with
-  `agy -p` and that flag is untested.
+  `deny` still blocks, and `force_ask` still prompts in an interactive session. **With `agy -p` and
+  that flag, `force_ask` is ignored and the call runs**, credential reads included.
 - Blocking delegation (supervisor or human approval through the queue) is not wired for agy:
   `agy -p` is not detected as non-interactive.
 - The command runs under `/bin/dash`, whatever shell agy uses. Starting it, a SIP-protected
   binary, drops `DYLD_*` variables, which the runtime's ad-hoc signed python would otherwise honour.
-- **agy runs the call when a hook fails** (agy 1.6.5, seen with a hook that exits 1; 1.5.22 refused
-  it). So the hook command answers for the guard: it prints a `deny` if the runtime is missing, or if
+- **agy runs the call when a hook fails** (agy 1.6.5, seen with a non-zero exit, empty or invalid
+  output, an unknown decision, a timeout and a missing command; 1.5.22 refused a non-zero exit). So the hook command answers for the guard: it prints a `deny` if the runtime is missing, or if
   the guard exits non-zero, prints anything but a decision, or takes over 20 seconds
   (`/usr/bin/perl` sets the alarm; agy's own limit is 30). Hooks installed before this change lack
   it: run `deploy/install-agy-hook.sh` again.

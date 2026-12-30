@@ -38,7 +38,7 @@ SELFMOD_ADVICE = (
 
 HOME = os.path.expanduser("~")
 
-_ROOT_RE = re.compile(rf"^/users/[^/]+/\.{PROTECTED_REL}(?:/|$)|.*/{WORKSPACE_REL}$")
+_ROOT_RE = re.compile(rf"^/(?:users|home)/[^/]+/\.{PROTECTED_REL}(?:/|$)|.*/{WORKSPACE_REL}$")
 # Folders that hold a protected path: renaming or deleting one takes it away.
 _HOLDERS = (
     ".claude",
@@ -48,7 +48,9 @@ _HOLDERS = (
     ".gemini/antigravity-cli",
     ".config/git",
 )
-_HOLDER_RE = re.compile(r"^/users/[^/]+/(?:" + "|".join(re.escape(h) for h in _HOLDERS) + r")$")
+_HOLDER_RE = re.compile(
+    r"^/(?:users|home)/[^/]+/(?:" + "|".join(re.escape(h) for h in _HOLDERS) + r")$"
+)
 _REAL_HOLDERS = frozenset(os.path.join(HOME, h).casefold() for h in _HOLDERS)
 _REAL_ROOTS = tuple(
     os.path.realpath(os.path.join(HOME, rel)).casefold()
@@ -66,7 +68,7 @@ _REAL_ROOTS = tuple(
 )
 # A protected path as written in shell text.
 _MENTION_RE = re.compile(
-    rf"(?:(?:~|\$\{{?HOME\}}?|/users/[^/\s'\"]+)/\.{PROTECTED_REL}|(?<![\w.-]){WORKSPACE_REL})(?![\w.-])",
+    rf"(?:(?:~|\$\{{?HOME\}}?|/(?:users|home)/[^/\s'\"]+)/\.{PROTECTED_REL}|(?<![\w.-]){WORKSPACE_REL})(?![\w.-])",
     re.IGNORECASE,
 )
 _REASON = SELFMOD_REASON

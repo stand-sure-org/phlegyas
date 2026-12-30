@@ -101,7 +101,7 @@ def is_protected_path(text: str) -> bool:
     home = HOME.casefold()
     if folded.startswith(home + "/"):
         rel_home = folded[len(home) :]
-    elif re.match(r"^/users/[^/]+/", folded):
+    elif re.match(r"^/(?:users|home)/[^/]+/", folded):
         rel_home = "/" + folded.split("/", 3)[3]
     if rel_home is None:
         return False
@@ -351,7 +351,7 @@ class _PyEval:
         # a shell string passed to subprocess/os.system
         return bool(
             re.search(
-                rf"(?:~|\$HOME|/users/[^/\s]+)/\.{PROTECTED_REL}(?![\w.-])|{WORKSPACE_REL}(?![\w.-])",
+                rf"(?:~|\$HOME|/(?:users|home)/[^/\s]+)/\.{PROTECTED_REL}(?![\w.-])|{WORKSPACE_REL}(?![\w.-])",
                 value,
                 re.IGNORECASE,
             )
@@ -387,7 +387,7 @@ def _dotted(node: ast.AST) -> str:
 
 # A string literal that is exactly a protected path (prose mentioning one isn't).
 CODE_PATH_RE = re.compile(
-    rf"""['"](?:(?:~|/users/[^/'"\s]+|\$\{{?HOME\}}?|\{{\w+\}})?/?\.{PROTECTED_REL}(?:/[^'"\s]*)?"""
+    rf"""['"](?:(?:~|/(?:users|home)/[^/'"\s]+|\$\{{?HOME\}}?|\{{\w+\}})?/?\.{PROTECTED_REL}(?:/[^'"\s]*)?"""
     rf"""|(?:[^'"\s]*/)?{WORKSPACE_REL})['"]""",
     re.IGNORECASE,
 )

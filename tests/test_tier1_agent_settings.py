@@ -157,3 +157,16 @@ def test_neighbours_stay_allowed(detector, command):
 )
 def test_file_tools_elsewhere_stay_allowed(detector, path):
     assert not detector.is_dangerous("Write", {"file_path": path, "content": "x"})[0]
+
+
+@pytest.mark.parametrize("home", ["/Users/someone", "/home/someone"])
+@pytest.mark.parametrize(
+    "rel", [".claude/settings.json", ".claude/hooks/x.sh", ".gemini/config/hooks.json"]
+)
+def test_both_kinds_of_home_folder_are_known(detector, home, rel):
+    path = f"{home}/{rel}"
+    assert detector.is_dangerous("Write", {"file_path": path, "content": "x"})[0]
+    assert denied(detector, f"echo x > {path}")
+    assert denied(detector, f"node -e \"require('fs').writeFileSync('{path}','x')\"")
+    assert denied(detector, f"python3 -c \"open('{path}','w')\"")
+    assert denied(detector, f"mv {home}/.claude /tmp/x")
