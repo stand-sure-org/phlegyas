@@ -1,4 +1,4 @@
-"""Does interpreter code write to the agent's skills or hooks?
+"""Does interpreter code write to the agent's skills, hooks or settings?
 
 Used by ``tier1_selfmod`` for ``python -c``, ``python3 - <<EOF`` and scripts
 written earlier in the same command. Python is read with ``ast``: paths are
@@ -23,9 +23,18 @@ import warnings
 HOME = os.path.expanduser("~")
 _UNKNOWN = "*"
 
-_PROTECTED_TEXT_RE = re.compile(
-    r"(?:^|/)\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)(?:/|$)", re.IGNORECASE
+# What an agent may not write, relative to the home folder and without the leading dot:
+# folders, and the settings files that decide which hooks and permissions apply. agy
+# reloads its hooks.json between turns, so one edit there switches the guard off.
+PROTECTED_REL = (
+    r"(?:claude/(?:skills|hooks|settings(?:\.local)?\.json)|agents/skills|config/git/hooks"
+    r"|gemini/(?:config/(?:hooks|config)|antigravity-cli/settings)\.json)"
 )
+# agy also loads hooks from the workspace, so this one counts in any folder.
+WORKSPACE_REL = r"\.agents/hooks\.json"
+
+_PROTECTED_TEXT_RE = re.compile(rf"(?:^|/)\.{PROTECTED_REL}(?:/|$)", re.IGNORECASE)
+_WORKSPACE_TEXT_RE = re.compile(rf"(?:^|/){WORKSPACE_REL}$", re.IGNORECASE)
 
 _PATH_WRITE_METHODS = frozenset(
     {
@@ -83,6 +92,8 @@ def is_protected_path(text: str) -> bool:
     if text.startswith("~"):
         text = HOME + text[1:]
     norm = os.path.normpath(text) if "*" not in text else text
+    if _WORKSPACE_TEXT_RE.search(norm):
+        return True
     if not norm.startswith("/"):
         return False
     rel_home = None
@@ -340,7 +351,7 @@ class _PyEval:
         # a shell string passed to subprocess/os.system
         return bool(
             re.search(
-                r"(?:~|\$HOME|/users/[^/\s]+)/\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)",
+                rf"(?:~|\$HOME|/users/[^/\s]+)/\.{PROTECTED_REL}(?![\w.-])|{WORKSPACE_REL}(?![\w.-])",
                 value,
                 re.IGNORECASE,
             )
@@ -376,13 +387,15 @@ def _dotted(node: ast.AST) -> str:
 
 # A string literal that is exactly a protected path (prose mentioning one isn't).
 CODE_PATH_RE = re.compile(
-    r"""['"](?:~|/users/[^/'"\s]+|\$\{?HOME\}?|\{\w+\})?/?\.(?:claude/(?:skills|hooks)|agents/skills|config/git/hooks)"""
-    r"""(?:/[^'"\s]*)?['"]""",
+    rf"""['"](?:(?:~|/users/[^/'"\s]+|\$\{{?HOME\}}?|\{{\w+\}})?/?\.{PROTECTED_REL}(?:/[^'"\s]*)?"""
+    rf"""|(?:[^'"\s]*/)?{WORKSPACE_REL})['"]""",
     re.IGNORECASE,
 )
 # Literals that are path *segments*: '.claude', 'skills' ... joined at runtime.
 _SEGMENT_RE = re.compile(
-    r"""['"]\.claude['"].{0,40}['"](?:skills|hooks)['"]|['"]\.agents['"].{0,40}['"]skills['"]"""
+    r"""['"]\.claude['"].{0,40}['"](?:skills|hooks|settings(?:\.local)?\.json)['"]"""
+    r"""|['"]\.agents['"].{0,40}['"](?:skills|hooks\.json)['"]"""
+    r"""|['"]\.gemini['"].{0,40}['"](?:hooks|config|settings)\.json['"]"""
     r"""|['"]\.config['"].{0,40}['"]git['"].{0,40}['"]hooks['"]"""
 )
 _WRITE_CALL_RE = re.compile(

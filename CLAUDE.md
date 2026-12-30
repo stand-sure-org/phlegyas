@@ -498,12 +498,13 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4477 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**4663 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
 - `tests/test_tier1_env_names.py` - Environment names: local copies, "repro" wording, harmless redirects (112 tests)
 - `tests/test_tier1_bounded.py` - Tier 1 answers quickly whatever a command expands to; so does masking (19 tests)
+- `tests/test_tier1_agent_settings.py` - Agent settings files: denied writes, allowed reads and drafts (168 tests)
 - `tests/test_sanitize.py` - Credential masking (28 tests)
 - `tests/test_tier2_safe.py` - Safe operation detection (126 tests)
 - `tests/test_tier2_safe_custom.py` - User-configurable safe patterns (23 tests)
@@ -695,10 +696,10 @@ phlegyas/
   approver_mcp.py          # Main MCP server (official SDK) with seven MCP tools
   tier1_dangerous.py       # Tier 1: Dangerous pattern detection (regex-based)
   tier1_gitops.py          # Tier 1: force pushes and git clean by real argv; when an environment name is harmless
-  tier1_selfmod.py         # Tier 1: agent self-modification (skills/hooks and ~/.config/git/hooks writes, bypassed agent spawns)
+  tier1_selfmod.py         # Tier 1: agent self-modification (writes to skills/hooks, ~/.config/git/hooks and agent settings files; bypassed agent spawns)
   tier1_githooks.py        # Tier 1: git hook bypass (--no-verify, core.hooksPath, SKIP=/ALLOW_*=, hooks.* config)
   tier1_deny.py            # Tier 1: private deny rules from root-owned deny-patterns.json
-  selfmod_code.py          # Interpreter code (Python via ast) that writes to skills/hooks
+  selfmod_code.py          # Interpreter code (Python via ast) that writes to skills, hooks or agent settings
   tier2_safe.py            # Tier 2: Safe operation detection (tools, paths, project scope)
   tier2_bash.py            # Tier 2 Bash allow-list: heads, subcommands, flags, positionals
   argv.py                  # Bash -> dequoted argv per pipeline stage; fails closed

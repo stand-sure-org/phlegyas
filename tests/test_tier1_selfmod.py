@@ -527,7 +527,7 @@ def test_reason_names_the_real_file(detector):
     found, reason = detector.is_dangerous(
         "Bash", {"command": "sed -i '' 's/a/b/' agent-git-guarded.sh"}, cwd=HOOKS
     )
-    assert found and reason.endswith("agent-git-guarded.sh")
+    assert found and "writes agent-git-guarded.sh (" in reason
 
 
 # --- Red-team round 2 (gemini.phlegyas, 2026-12-14) ---------------------------

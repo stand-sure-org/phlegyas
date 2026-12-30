@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The agy hook answers `deny` when the guard fails.** agy 1.6.5 runs the tool call when a hook exits non-zero (1.5.22 refused it), so a crashed or stalled guard would have let the call through. The command in `deploy/agy-hooks.json` now prints a `deny` itself if the guard dies, prints anything but a decision or takes over 20 seconds. **Run `deploy/install-agy-hook.sh` again to get it;** a new runtime alone doesn't change the installed hook.
+- **Agents can't edit the settings that control them.** Tier 1 now denies writes to `~/.claude/settings.json`, `~/.claude/settings.local.json`, agy's `~/.gemini/config/hooks.json`, `~/.gemini/config/config.json` and `~/.gemini/antigravity-cli/settings.json`, and any `.agents/hooks.json`. agy reloads its hooks between turns, so a session that skips approvals could edit that file and lose the guard on its next turn. Renaming or deleting a folder that holds a protected file is denied too, and so is copying a file into such a folder under a protected name. Reading them stays allowed, and the message tells the agent to prepare a draft and give you the command.
+
 ### Fixed
 
 - **`start-mcp-server.sh` runs the server in the caller's folder.** It used to stay in the phlegyas checkout, which the server then took for the project: writes in the caller's own project went to Tier 3, and writes into the checkout passed Tier 2 from any project. The audit log still goes to the checkout unless `AUDIT_LOG_FILE` is an absolute path. The guard hook doesn't use this script.

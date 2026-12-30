@@ -103,10 +103,17 @@ def _parse(raw: str) -> tuple[str, dict[str, Any]]:
     return name, args
 
 
-def _tier1(tool_name: str, input_data: dict[str, Any], cwd: str | None = None) -> bool:
+def _tier1(tool_name: str, input_data: dict[str, Any], cwd: str | None = None) -> str | None:
+    """Why Tier 1 blocks this call, without quoting the call; None if it doesn't."""
     from phlegyas.tier1_dangerous import DangerousPatternDetector
+    from phlegyas.tier1_selfmod import SELFMOD_ADVICE, SELFMOD_REASON
 
-    return DangerousPatternDetector().is_dangerous(tool_name, input_data, cwd=cwd)[0]
+    found, reason = DangerousPatternDetector().is_dangerous(tool_name, input_data, cwd=cwd)
+    if not found:
+        return None
+    if (reason or "").startswith(SELFMOD_REASON):
+        return f"blocked by Tier 1 (agent self-modification); {SELFMOD_ADVICE}"
+    return f"blocked by Tier 1 (dangerous {tool_name} operation)"
 
 
 def _load_trust_store():
@@ -269,7 +276,7 @@ def decide(
             return _decision(ASK, f"Tier 1 unavailable ({type(exc).__name__}); policy fails open")
         return _decision(DENY, f"Tier 1 unavailable ({type(exc).__name__}); failing closed")
     if dangerous:
-        return _decision(DENY, f"blocked by Tier 1 (dangerous {tool_name} operation)")
+        return _decision(DENY, dangerous)
 
     if tool_name == "Bash":
         try:
@@ -317,8 +324,9 @@ def main(
     """Read one payload, print one decision, return 0.
 
     agy reads the decision from stdout, so this always exits 0 and every
-    failure is a printed ``deny``. (If it did exit non-zero, agy refuses the
-    tool call anyway.)
+    failure is a printed ``deny``. agy 1.6.5 runs the tool call when a hook
+    fails, so the command in ``deploy/agy-hooks.json`` answers ``deny`` if this
+    process dies, stalls or prints anything else.
     """
     out = stdout if stdout is not None else sys.stdout
     env = os.environ if env is None else env
