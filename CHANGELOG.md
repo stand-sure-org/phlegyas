@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The responder and shadow judge examples ask fnox for one secret.** `deploy/responder.plist.example` and `deploy/shadow-judge.plist.example` now run `fnox exec --only ANTHROPIC_API_KEY`. Plain `fnox exec` gave both services every secret fnox could see. An installed copy keeps the old command until you edit it and load it again (`launchctl bootout`, then `bootstrap`).
+
 ## [0.15.0] - 2026-12-30
 
 **Security release for agy users. agy 1.6.5 runs a tool call when a hook fails, so upgrade the runtime and run `deploy/install-agy-hook.sh` again.** Agents can also no longer edit the settings files that control them, in agy or Claude Code.
