@@ -485,8 +485,9 @@ are the calibration set before a judge gets to decide.
 - The owner-policy paragraph in the prompt comes from
   `/Library/Application Support/Phlegyas/judge-owner-policy.txt` when that file is
   root-owned and not group/other-writable; otherwise a generic default is used.
-- Run it under launchd with `fnox exec` supplying `ANTHROPIC_API_KEY`: see
-  `deploy/shadow-judge.plist.example`. After installing a new runtime, restart it with
+- Run it under launchd with `fnox exec --only ANTHROPIC_API_KEY`: see
+  `deploy/shadow-judge.plist.example`. Without `--only`, fnox also hands over every other secret
+  it finds in that folder, its parents and your global config. After installing a new runtime, restart it with
   `launchctl kickstart -k gui/$(id -u)/io.phlegyas.shadow-judge`.
 
 ## NudgeHound alerts (optional)
