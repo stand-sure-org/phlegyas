@@ -130,6 +130,34 @@ def test_log_mode_only_records(run, env, would, session):
     }
 
 
+@pytest.mark.parametrize("session", ["default", "acceptEdits", "auto", "bypassPermissions", "plan"])
+@pytest.mark.parametrize(
+    "command", ["git status", UNCLEAR["command"], "git push --force origin main"]
+)
+def test_every_decision_records_the_permission_mode(run, session, command):
+    """Without it, the log can't tell how often a session could have skipped approvals."""
+    record = run(args={"command": command}, mode=session, policy=_policy("log"))[2]
+    assert record["context"]["permission_mode"] == session
+    assert record["context"]["mode"] == "advisory"  # the guard's own mode keeps its name
+
+
+@pytest.mark.parametrize("session", [None, 7, ["plan"], "", "x" * 65, "plan\nforged"])
+def test_an_odd_permission_mode_is_left_out(run, session):
+    code, asked, record = run(mode=session)
+    assert (code, asked) == (0, False)
+    assert "permission_mode" not in record["context"]
+
+
+def test_the_permission_mode_survives_a_guard_error(run, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(guard, "_judge", broken)
+    code, _, record = run()
+    assert (code, record["tier"]) == (2, "guard_error")
+    assert record["context"]["permission_mode"] == "bypassPermissions"
+
+
 def test_off_records_nothing(run):
     assert "approvals_skipped" not in run(policy=_policy("off"))[2]["context"]
 

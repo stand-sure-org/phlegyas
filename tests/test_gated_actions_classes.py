@@ -144,6 +144,15 @@ def test_merges_enforced_alone(monkeypatch) -> None:
     assert g["class"] == "repo_delete" and g["would"] == "ask"
 
 
+def test_every_class_is_logged(monkeypatch) -> None:
+    """``class`` is only the first, so a delete chained to a merge looked like a merge."""
+    chained = "gh pr merge 5 && gh repo delete o/n --yes"
+    _, g, _ = _judge(chained, monkeypatch=monkeypatch)
+    assert g["class"] == "merge" and g["classes"] == ["merge", "repo_delete"]
+    _, g, _ = _judge("gh pr merge 5", monkeypatch=monkeypatch)
+    assert g["classes"] == ["merge"]
+
+
 def test_admin_merge_is_never_covered(monkeypatch) -> None:
     v, g, calls = _judge("gh pr merge 5 --admin", default="enforce", monkeypatch=monkeypatch)
     assert v.tier == "gated_action_uncovered" and g["covered_by"] is None and calls == []

@@ -98,7 +98,7 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def session_id(raw: str, key: str) -> str | None:
-    """The session's id from a hook's stdin, to join this log with others. Never raises.
+    """The session's id, or another short word, from a hook's stdin. Never raises.
 
     It comes from the client, but only labels a line: nothing decides on it.
     """

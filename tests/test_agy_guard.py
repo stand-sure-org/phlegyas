@@ -517,6 +517,7 @@ def test_log_mode_records_a_gated_action_and_changes_nothing(monkeypatch):
     decision, logged = _gated(monkeypatch, ADMIN)
     assert decision == "ask"
     assert logged["class"] == "merge_admin" and logged["mode"] == "log"
+    assert logged["classes"] == ["merge_admin", "merge"]
     assert logged["would"] == "ask" and logged["covered_by"] is None
 
 

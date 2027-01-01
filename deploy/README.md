@@ -353,6 +353,9 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
   `CLAUDE_CODE_ENTRYPOINT` when set. Use them to check how a session will be treated
   before you set `approval_mode_noninteractive` to `blocking`. Lines that stop before the
   policy is read (`unparseable`, `guard_error`) have none of the three.
+- `permission_mode` is Claude Code's own mode for the session (`default`, `acceptEdits`, `auto`,
+  `plan`, `bypassPermissions`), as the client sent it. Every line has it unless the client sent
+  none; agy sends none. Don't confuse it with `mode`, the guard's.
 - `session_id` is the id the client sent with the call: Claude Code's `session_id`, or agy's
   `conversationId`. `judge.jsonl` has it too. It is missing if the client sent none.
   An agy subagent has its own; `root_session_id` is the conversation it belongs to.
@@ -368,7 +371,7 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 
 `"gated_actions"` is `"off"`, `"log"` (the default) or `"enforce"`. It applies in advisory mode too, after Tier 1 and before any tier can approve. It covers `gh pr merge`, `gh api` on `…/pulls/<n>/merge`, any command naming that endpoint, and MCP `*merge_pull_request*` tools, also when they run through a shell tool that `tool_aliases` maps to Bash (never covered by a rule).
 
-- `log` changes nothing. Each `guard.jsonl` line for a merge gets `context.gated_action`: `kind`, `plain`, the target `github_repo`, `covered_by`, and `would` (`covered`, `ask` or `deny`).
+- `log` changes nothing. Each `guard.jsonl` line for a merge gets a `gated_action` object: `kind`, `class`, `classes`, `plain`, the target `github_repo`, `covered_by`, and `would` (`covered`, `ask` or `deny`).
 - `enforce` asks in interactive sessions and denies in unattended ones, unless an ask-gate standing rule covers the merge (tier `gated_action_uncovered`). A covered merge still goes through the normal tiers and Claude Code's own permissions.
 - A rule covers a merge only if it can tell the target: `-R owner/name`, a github.com PR URL, or a full `repos/<o>/<n>/pulls/<n>/merge` endpoint with nothing after it. A merge that names no repository counts only when `origin` is the repository's only remote and nothing (`GH_REPO`, `gh repo set-default`, a config include, `extensions.worktreeConfig`) can choose another. Otherwise the line has a `gated_action_target_unknown` note. `GH_HOST` set to anything but `github.com` means no merge is covered. Not checked: your global git config and `gh`'s own config, which an agent running as you can also change.
 - Only a plain call can be covered: the `gh` command alone, called by its bare name, with no prefix, list, pipe or substitution. Its target is `-R`/`--repo`, a PR URL or the `gh api` path, else the session's repo. A call to another GitHub host (`--hostname`) is never covered.
@@ -376,7 +379,7 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
 - Plan: keep `log` for a week, review the `would` values, then switch to `enforce`.
 - `gh api graphql` calls carrying `mergePullRequest` or `enablePullRequestAutoMerge` are gated, but never covered.
 - **Classes, each with its own mode.** `"gated_actions_by_class"` maps a class to a mode; `"gated_actions"` is the default for any class not named. Classes: `merge` (the above), `merge_admin` (`gh pr merge --admin`), `repo_delete` (`gh repo delete`, a DELETE of `repos/<o>/<n>`, MCP `*delete_repo*`, GraphQL `deleteRepository`), `api_delete` (any other `gh api`/`curl` DELETE) and `ruleset_write` (POST/PUT/PATCH/DELETE on `…/rulesets`, including `gh api` with fields and no `-X`, and ruleset GraphQL mutations). Unknown class names make the policy invalid, so a typo can't leave merges in `log`. Example: `{"gated_actions": "log", "gated_actions_by_class": {"merge": "enforce"}}`.
-- Only a plain `merge` can be covered. The other classes always ask or deny when enforced. An admin merge also counts as a `merge`, so it gets the tighter of the two modes and can't slip past an enforced merge. The log line gains `class`.
+- Only a plain `merge` can be covered. The other classes always ask or deny when enforced. An admin merge also counts as a `merge`, so it gets the tighter of the two modes and can't slip past an enforced merge. The log line gains `class`, the first class found, and `classes`, all of them: a delete chained to a merge has `"class": "merge"`, so count `classes`.
 - Runtimes before this ignore `gated_actions_by_class`, so a rollback keeps the policy valid (everything follows `gated_actions`). The new classes' log week starts when this runtime is installed.
 - agy sessions get the same step (see "agy" below). Before 0.13 they had none, so a log week from an older runtime has no agy merges in it.
 - Known gaps: gh aliases, and `git push` to a protected branch (branch protection covers that one).
