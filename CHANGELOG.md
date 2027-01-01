@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`phlegyas-tune report` tells you what enforcing a check would change.** It reads your own `guard.jsonl` (or files you name, or stdin) and counts, for each gated class and for sessions that skip approvals, the calls `enforce` would have asked about or denied. It also lists your Tier 1 denials with guesses at the false alarms, `safe_bash` rules that allow more than reading, and rules and pins that the log never shows in use. It only reads, and prints text from the log only with `--examples`.
 - **`guard.jsonl` records the session's permission mode.** `permission_mode` is on every Claude Code line, not only on calls that `skipped_approvals` would stop, so you can see how your sessions really run before you set it to `enforce`.
 - **`guard.jsonl` records every gated class.** `gated_action` had only `class`, the first one found, so a repository delete chained to a merge looked like a merge. `classes` lists them all. What gets asked or denied hasn't changed: `enforce` always looked at every class.
 
