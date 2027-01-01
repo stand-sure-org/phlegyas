@@ -498,7 +498,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**4878 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**5092 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -529,6 +529,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_askgate_publish.py` - Ask-gate capture: the Stop hook that writes question events (41 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
+- `tests/test_tune.py` - `phlegyas-tune report`: reading the log, counting, guesses, rule checks, no log text by default (189 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (38 tests)
@@ -718,6 +719,8 @@ phlegyas/
   opa_wasm.py              # Evaluates OPA policy.wasm in-process (wasmtime, ABI 1.2+ fast path); fails closed
   setup_cli.py             # phlegyas-setup: guided root-owned install; prints sudo commands, never runs them
   rules_cli.py             # CLI for pinning ask-gate standing rules (phlegyas-rules)
+  tune.py                  # phlegyas-tune report: what enforcing would change, from guard.jsonl; read-only
+  tune_log.py              # Reads guard.jsonl for it; every field is untrusted
   gated_actions.py         # Finds merges (gh pr merge, pulls/N/merge, MCP); guard checks them vs standing rules
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   shadow_judge.py          # Follows guard.jsonl; records a judge's verdict on unattended passthroughs (judge.jsonl)

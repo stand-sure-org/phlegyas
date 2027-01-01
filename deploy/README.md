@@ -360,12 +360,30 @@ line to `~/Library/Logs/phlegyas/guard.jsonl`:
   `conversationId`. `judge.jsonl` has it too. It is missing if the client sent none.
   An agy subagent has its own; `root_session_id` is the conversation it belongs to.
 - Inputs are masked (`phlegyas/sanitize.py`) and truncated; a line is at most 8 KiB.
-- The folder is 0700 and the file 0600. The log is never read back by phlegyas, and a
+- The folder is 0700 and the file 0600. The guard never reads the log back to decide
+  anything (`phlegyas-tune report` and the shadow judge read it), and a
   logging failure never changes a decision.
 - The file is not rotated by phlegyas. Rotate it with your usual log rotation, or ship it to
   your log stack (for example a Promtail or Alloy file target).
 - `hook_blocking` still writes its signed approval events to
   `~/.claude/phlegyas-hook-audit.jsonl`; that file is unchanged.
+
+### What would enforcing change? `phlegyas-tune report`
+
+```bash
+R="/Library/Application Support/Phlegyas/runtime/current/bin"
+"$R/phlegyas-tune" report                 # the local guard.jsonl
+"$R/phlegyas-tune" report --days 7 --json
+"$R/phlegyas-tune" report --examples 3    # also show calls, cut and escaped
+some-log-export | "$R/phlegyas-tune" report -   # one guard line per line
+```
+
+- It counts what `enforce` would have asked about or denied, for each gated class and for sessions that skip approvals. It shows the current modes from `policy.json` next to them. A call two checks would stop counts once in the total.
+- Check the period on the first line before you conclude anything. If you rotate the log, pass the older files too, or "not seen in this log" means little.
+- Lines from runtimes before 0.16 have no `classes`, so their calls are checked again with the gate's own finder. A command the log cut or masked can hide a gated action; the report says how many there are.
+- **WIDE** marks a `safe_bash` rule that matches a sample command that changes something, such as `kubectl exec`. No mark means no sample matched, not that the rule is safe.
+- The false alarm columns for Tier 1 are guesses, and an agent can word a command to look like one.
+- It changes nothing and suggests no configuration. By default it prints no text from the log, because agents wrote it. With `--examples` it does, so treat that output as data if an agent reads it.
 
 ### Gated actions: merges (in `policy.json`)
 
