@@ -26,6 +26,7 @@ machine, and then decide.
 | D4 | It reads the local `guard.jsonl`, files it is given, or stdin. No log server is needed. | Most users have none. Those who do can export raw lines. |
 | D5 | The report is counts and fixed wording. Log text appears only with `--examples`, clipped and escaped. | An agent may read the report, so log text is a way to inject instructions. |
 | D6 | Likely false alarms are labelled as guesses and lead to no change. | An agent can shape a command to look harmless. |
+| D8 | The report covers: what `enforce` would stop, by class and by session mode; likely false alarms; rules that are too wide; rules not seen in use. It leaves out the guard's self-tests. | Approved scope: these are the questions someone asks before they enforce a check. |
 | D7 | `report` ships first, `draft` second. | The report is useful alone and carries no risk of a wrong file. |
 
 ## Alternatives

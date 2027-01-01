@@ -14,7 +14,8 @@
 
 1. **Did and would are separate.** A line with tier `gated_action_uncovered` or
    `approvals_skipped` was stopped. Otherwise the recorded `would` says what `enforce` would do.
-2. **Order follows the guard.** Tier 1 denies before the gate runs, so those lines have no class.
+2. **Order follows the guard.** Lines that ended before the gate (Tier 1, broken deny rules, guard
+   errors) have no class.
    The gate runs before the skipped-approvals step, so a call both would stop counts once.
 3. **No recorded `would`** (a line worked out again): `deny` if the line says `noninteractive`,
    `ask` if it says it isn't, else unknown.

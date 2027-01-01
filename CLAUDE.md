@@ -498,7 +498,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**5092 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**5112 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -529,7 +529,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_askgate_publish.py` - Ask-gate capture: the Stop hook that writes question events (41 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
-- `tests/test_tune.py` - `phlegyas-tune report`: reading the log, counting, guesses, rule checks, no log text by default (189 tests)
+- `tests/test_tune.py` - `phlegyas-tune report`: reading the log, counting, guesses, rule checks, no log text by default (209 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (38 tests)

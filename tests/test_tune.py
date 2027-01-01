@@ -189,13 +189,63 @@ def test_cut_or_masked_input_is_counted_as_incomplete(inp):
     assert _report(_row(input=inp))["gated"]["incomplete"] == 1
 
 
-def test_one_plain_gh_call_is_told_from_text():
-    r = _report(
-        _gate("repo_delete", input={"command": "gh repo delete o/n"}),
-        _gate("repo_delete", input={"command": "echo hi && grep 'gh repo delete' notes"}),
-    )
-    got = r["gated"]["classes"]["repo_delete"]
-    assert (got["one_gh_call"], got["in_longer_text"]) == (1, 1)
+WHERE = ("direct_call", "in_longer_command", "only_in_quotes", "unclear_where")
+
+
+def _where(command: str, cls: str, **over) -> str:
+    got = _report(_bash(command, **over))["gated"]["classes"][cls]
+    (found,) = [w for w in WHERE if got[w]]
+    return found
+
+
+@pytest.mark.parametrize(
+    ("command", "cls", "where"),
+    [
+        ("gh repo delete o/n", "repo_delete", "direct_call"),
+        ("cd /w && gh pr merge 5 --admin", "merge_admin", "in_longer_command"),
+        ("cd /w && gh pr merge 5 --admin", "merge", "in_longer_command"),
+        ("echo hi && grep 'gh repo delete' notes", "repo_delete", "only_in_quotes"),
+        ("frob <<'EOF'\ngh repo delete o/n\nEOF", "repo_delete", "only_in_quotes"),
+        ("cd /w && bash -c 'gh repo delete o/n'", "repo_delete", "unclear_where"),
+        ("cd /w && gh pr merge 5 && echo 'not gh repo delete'", "merge", "in_longer_command"),
+        ("cd /w && gh pr merge 5 && echo 'not gh repo delete'", "repo_delete", "only_in_quotes"),
+        (
+            "cd /w && gh api graphql -f query='mutation { deleteRepository(x) }'",
+            "repo_delete",
+            "unclear_where",
+        ),
+        ("cd /w && gh repo delete o/n …[truncated 9 chars]", "repo_delete", "unclear_where"),
+    ],
+)
+def test_where_a_gated_action_was_found(command, cls, where):
+    assert _where(command, cls) == where
+
+
+def test_an_mcp_merge_is_a_direct_call():
+    got = _report(_row(tool="mcp__github__merge_pull_request", input={"n": 1}))
+    assert got["gated"]["classes"]["merge"]["direct_call"] == 1
+
+
+@pytest.mark.parametrize(
+    "tier",
+    ["deny_patterns_invalid", "tier1_unavailable", "tier1_unavailable_fail_open", "guard_error",
+     "unparseable"],
+)  # fmt: skip
+def test_calls_that_never_reached_the_gate_are_not_worked_out(tier):
+    r = _report(_bash("gh repo delete o/n", tier=tier))
+    assert r["gated"]["classes"]["repo_delete"]["calls"] == 0
+
+
+def test_cut_input_is_complete_when_the_runtime_lists_every_class():
+    """It looked at the whole call before the log cut it, so no gated_action means none."""
+    row = _row(input={"command": "x…[truncated 9 chars]"}, permission_mode="auto")
+    assert _report(row)["gated"]["incomplete"] == 0
+
+
+def test_a_known_outcome_beats_an_unknown_one():
+    row = _bash("gh repo delete o/n", noninteractive=...)
+    row["approvals_skipped"] = {"mode": "log", "would": "ask", "session": "plan"}
+    assert _report(row)["combined"] == {"ask": 1, "deny": 0, "unknown": 0}
 
 
 def test_agy_calls_are_mapped_before_they_are_worked_out():
@@ -292,6 +342,8 @@ def _denied(command: str, reason="Blocked: Destructive operation detected - recu
         ("S=/tmp/work-1; read S; rm -rf $S/old", "none"),
         ("S=; rm -rf $S/old", "none"),
         ("S=/tmp/$X; rm -rf $S/old", "none"),
+        ("S=/tmp/a; rm -rf ${S%/*}", "none"),
+        ("S=/tmp/a; rm -rf ${S:-/srv}/x", "none"),
         ("rm -rf $S/old", "none"),
     ],
 )
@@ -348,6 +400,16 @@ def test_use_is_credited_to_the_first_matching_rule(tmp_path):
     rows = [_bash("frob  get x | head -5", tier="tier2_safe"), _bash("frob get y")]
     got = _rules(tmp_path, *rows, safe_bash=rules)["safe_bash"]
     assert [r["used"] for r in got] == [1, 0, 0]
+
+
+def test_a_file_the_guard_ignores_has_no_rules(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({"version": 2, "patterns": {"safe_bash": [{"regex": "^x"}]}}))
+    none = tmp_path / "none"
+    config = tune.load_config(safe_patterns=path, policy=none, trust=none)
+    report = tune.build_report(_read(_row()), config)
+    assert report["rules"]["safe_bash"] == [] and report["rules"]["file"] == "invalid"
+    assert "ignores the whole file" in tune.render(report)
 
 
 def test_broken_rules_are_reported_not_fatal(tmp_path):

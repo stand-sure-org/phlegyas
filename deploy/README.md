@@ -380,6 +380,7 @@ some-log-export | "$R/phlegyas-tune" report -   # one guard line per line
 
 - It counts what `enforce` would have asked about or denied, for each gated class and for sessions that skip approvals. It shows the current modes from `policy.json` next to them. A call two checks would stop counts once in the total.
 - Check the period on the first line before you conclude anything. If you rotate the log, pass the older files too, or "not seen in this log" means little.
+- For each class it also shows where the action was found: a direct call, part of a longer command, only in quoted text, or can't tell. "Only quoted?" is a guess at a call that just mentions the action.
 - Lines from runtimes before 0.16 have no `classes`, so their calls are checked again with the gate's own finder. A command the log cut or masked can hide a gated action; the report says how many there are.
 - **WIDE** marks a `safe_bash` rule that matches a sample command that changes something, such as `kubectl exec`. No mark means no sample matched, not that the rule is safe.
 - The false alarm columns for Tier 1 are guesses, and an agent can word a command to look like one.

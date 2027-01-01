@@ -73,7 +73,7 @@ _BUILD_OUTPUT = frozenset(
 _ASSIGNED = re.compile(
     r"(?:^|[;&\n(]|\bexport[ \t])[ \t]*(\w+)=([\"']?)([\w./@%+:,-]*)\2(?=$|[\s;&)])"
 )
-_VARIABLE = re.compile(r"\$\{?(\w+)\b\}?")
+_VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")  # not `${S%/*}` and the like
 _EXPANDS = set("$`*?[{~")
 
 
@@ -118,7 +118,10 @@ def _delete_targets(command: str) -> list[str] | None:
         named = [w for w in words if not w.startswith("-") and not re.match(r"\d*>", w)]
         if not named:
             return None
-        targets += [_VARIABLE.sub(lambda v: known.get(v.group(1), v.group(0)), w) for w in named]
+        targets += [
+            _VARIABLE.sub(lambda v: known.get(v.group(1) or v.group(2), v.group(0)), w)
+            for w in named
+        ]
     return targets or None
 
 
@@ -266,17 +269,23 @@ class Config:
     tools: tuple[str, ...] = ()
     folders: tuple[str, ...] = ()
     invalid: int = 0
+    file: str = "missing"  # missing | invalid | read
     rules_apply: bool = True
     pins: tuple[str, ...] = field(default_factory=tuple)
 
 
-def _patterns(path: Path) -> dict[str, Any]:
+def _patterns(path: Path) -> tuple[str, dict[str, Any]]:
+    """Whether the guard would read the file, and its patterns."""
     try:
         data = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return "missing", {}
     except (OSError, ValueError, RecursionError):
-        return {}
-    found = data.get("patterns") if isinstance(data, dict) else None
-    return found if isinstance(found, dict) else {}
+        return "invalid", {}
+    found = data.get("patterns", {}) if isinstance(data, dict) else None
+    if not isinstance(found, dict) or data.get("version") != 1:
+        return "invalid", {}
+    return "read", found
 
 
 def _compile(entry: Any) -> tuple[str, re.Pattern[str]] | None:
@@ -299,7 +308,7 @@ def load_config(
 ) -> Config:
     """Read the rule files. A missing one is empty; the report says what it found."""
     rules = safe_patterns or tier2_safe.SAFE_PATTERNS_PATH
-    found = _patterns(rules)
+    state, found = _patterns(rules)
 
     def strings(key: str) -> tuple[str, ...]:
         value = found.get(key)
@@ -317,6 +326,7 @@ def load_config(
         tools=strings("safe_tools"),
         folders=strings("safe_write_dirs"),
         invalid=sum(c is None for c in compiled),
+        file=state,
         # Judged by the guard's own loader: root-owned, not a link, and so on.
         rules_apply=safe_patterns is not None or not tier2_safe.SafePatternStore(rules).notes,
         pins=(*store.list_trusted(), *store.list_binaries()),
@@ -380,6 +390,7 @@ def _rules(log: Log, config: Config, detector: DangerousPatternDetector) -> dict
     return {
         "apply": config.rules_apply,
         "invalid": config.invalid,
+        "file": config.file,
         "safe_bash": [
             {
                 "regex": text,
@@ -413,29 +424,55 @@ class _Gated:
     classes: tuple[str, ...]
     would: str  # ask | deny | covered | unknown
     stopped: bool
-    one_gh_call: bool
+    where: dict[str, str]  # class -> one of _WHERE
+
+
+_WHERE = ("direct_call", "in_longer_command", "only_in_quotes", "unclear_where")
+# These end before the gate runs, or hold no call it could judge.
+_NO_GATE = frozenset(
+    {"tier1_dangerous", "tier1_unavailable", "tier1_unavailable_fail_open",
+     "deny_patterns_invalid", "guard_error", "unparseable"}
+)  # fmt: skip
+
+
+def _call(row: Row) -> tuple[str, dict[str, Any]]:
+    """The logged call as the gate sees it."""
+    if row.hook == "agy":
+        from phlegyas import agy_guard
+
+        return agy_guard.to_phlegyas(row.tool, row.input) or (row.tool, {})
+    return row.tool, row.input
 
 
 def _find(row: Row) -> gated_actions.GatedAction | None:
     """The gate's own finder on the logged call."""
-    tool, inp = row.tool, row.input
-    if row.hook == "agy":
-        from phlegyas import agy_guard
-
-        mapped = agy_guard.to_phlegyas(tool, inp)
-        if mapped is None:
-            return None
-        tool, inp = mapped
+    tool, inp = _call(row)
     action = gated_actions.find(tool, inp)
     if action is None and row.judged_as == "Bash":
         action = gated_actions.find("Bash", inp)
     return action
 
 
+def _where(row: Row, action: gated_actions.GatedAction | None, cls: str) -> str:
+    """Whether the call does this, as far as the text shows. ``only_in_quotes`` is a guess."""
+    if not row.whole_input or action is None:
+        return "unclear_where"
+    if (action.argv or action.kind.startswith("mcp_")) and cls in action.classes:
+        return "direct_call"
+    command = _call(row)[1].get("command")
+    if not isinstance(command, str) or "graphql" in command:  # its mutation is in quotes
+        return "unclear_where"
+    bare = _without_quoted_text(command)
+    found = gated_actions.find("Bash", {"command": bare})
+    if found is not None and cls in found.classes:
+        return "in_longer_command"
+    return "unclear_where" if _RUNS_TEXT.search(bare) else "only_in_quotes"
+
+
 def _gated(row: Row) -> _Gated | None:
     gate = row.gate
-    if row.tier in ("tier1_dangerous", "tier1_unavailable"):
-        return None  # denied before the gate runs
+    if row.tier in _NO_GATE:
+        return None
     if row.hook == "agy" and row.decision == "deny" and gate is None:
         return None
     action = _find(row)
@@ -450,11 +487,12 @@ def _gated(row: Row) -> _Gated | None:
         row.tier == "gated_action_uncovered"
         or (row.hook == "agy" and row.decision in ("force_ask", "deny"))
     )
+    ordered = tuple(c for c in GATE_CLASSES if c in classes)
     return _Gated(
-        classes=tuple(c for c in GATE_CLASSES if c in classes),
+        classes=ordered,
         would=would,
         stopped=stopped,
-        one_gh_call=bool(action and action.argv),
+        where={c: _where(row, action, c) for c in ordered},
     )
 
 
@@ -490,8 +528,7 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
     shown = _Examples(examples)
     decisions: Counter[tuple[str, str, str]] = Counter()
     combined: Counter[str] = Counter()
-    fields = ("calls", "agy", "already_stopped", "ask", "deny", "covered", "unknown",
-              "one_gh_call", "in_longer_text")  # fmt: skip
+    fields = ("calls", "agy", "already_stopped", "ask", "deny", "covered", "unknown", *_WHERE)
     classes = {c: dict.fromkeys(fields, 0) for c in GATE_CLASSES}
     again = incomplete = 0
     skip: Counter[str] = Counter()
@@ -511,13 +548,16 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
                 got["calls"] += 1
                 got["agy"] += row.hook == "agy"
                 got["already_stopped" if gated.stopped else gated.would] += 1
-                got["one_gh_call" if gated.one_gh_call else "in_longer_text"] += 1
+                got[gated.where[c]] += 1
                 shown.add(c, row)
             outcome = None if gated.would == "covered" else gated.would
         if row.gate is None or not row.gate.complete:
             again += gated is not None
             shell = "Bash" in (row.tool, row.judged_as)
-            incomplete += shell and row.tier != "tier1_dangerous" and not row.whole_input
+            # A runtime that logs permission_mode also lists every class, and it saw the whole call.
+            saw_all = row.hook == "claude" and row.has_permission_mode
+            reached = row.tier not in _NO_GATE and not saw_all
+            incomplete += shell and reached and not row.whole_input
 
         if row.skipped_would is not None:
             if row.tier == "approvals_skipped":
@@ -528,7 +568,8 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
                 shown.add("approvals skipped", row)
             if row.session:
                 skip_sessions.add(row.session)
-            outcome = outcome or row.skipped_would
+            if outcome in (None, "unknown"):
+                outcome = row.skipped_would
         if outcome is not None and not stopped:
             combined[outcome] += 1
 
@@ -648,14 +689,15 @@ def _render_modes(r: dict[str, Any]) -> list[str]:
 def _render_gated(r: dict[str, Any]) -> list[str]:
     gated = r["gated"]
     head = ("class", "mode now", "calls", "(agy)", "would ask", "would deny", "covered",
-            "unclear", "stopped already", "one gh call", "in longer text")  # fmt: skip
+            "unclear", "stopped", "direct", "in a command", "only quoted?", "can't tell")  # fmt: skip
     keys = ("mode_now", "calls", "agy", "ask", "deny", "covered", "unknown", "already_stopped",
-            "one_gh_call", "in_longer_text")  # fmt: skip
+            *_WHERE)  # fmt: skip
     rows = [(c, *(v[k] for k in keys)) for c, v in gated["classes"].items()]
     out = [
         "Gated actions: what enforcing each class would do",
         *_table(head, rows),
-        "  A call can have several classes. One found in longer text may only mention the action.",
+        '  A call can have several classes. "Only quoted?" is a guess: the action is named only in',
+        '  quoted text, so the call may not do it. "Can\'t tell": cut, or passed to another program.',
     ]
     if gated["worked_out_again"]:
         out.append(
@@ -693,13 +735,13 @@ def _render_skipped(r: dict[str, Any]) -> list[str]:
 def _render_tier1(r: dict[str, Any]) -> list[str]:
     kinds = r["tier1"]["kinds"]
     if not kinds:
-        return ["Tier 1 denials: none"]
+        return ["Tier 1 denials in Claude Code: none"]
     rows = [
         (name, k["calls"], *(k["guesses"][g] for g in GUESSES), k["cut_in_log"])
         for name, k in sorted(kinds.items(), key=lambda kv: -kv[1]["calls"])
     ]
     return [
-        f"Tier 1 denials: {r['tier1']['calls']}",
+        f"Tier 1 denials in Claude Code: {r['tier1']['calls']}",
         *_table(("kind", "calls", *(f"{g}?" for g in GUESSES), "cut in the log"), rows),
         "  The columns with a question mark are guesses at false alarms. An agent can word a",
         "  command to look like one, so read the call before you draw a conclusion. No guess is",
@@ -739,6 +781,10 @@ def _render_rules(r: dict[str, Any]) -> list[str]:
         wide = "; WIDE: a very broad folder" if d["wide"] else ""
         out.append(f"  safe_write_dirs: {_shown(d['folder'])}  ({_seen(d['used'])}{wide})")
     out += [f"  trusted: {_shown(p['path'])}  ({_seen(p['used'])})" for p in rules["pins"]]
+    if rules["file"] == "invalid":
+        out.append(
+            "  safe-patterns.json is broken or has the wrong version: the guard ignores the whole file."
+        )
     if not out and not rules["invalid"]:
         return ["Your own rules: none found"]
     if rules["invalid"]:
