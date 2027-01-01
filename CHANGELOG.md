@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`guard.jsonl` records the session's permission mode.** `permission_mode` is on every Claude Code line, not only on calls that `skipped_approvals` would stop, so you can see how your sessions really run before you set it to `enforce`.
+- **`guard.jsonl` records every gated class.** `gated_action` had only `class`, the first one found, so a repository delete chained to a merge looked like a merge. `classes` lists them all. What gets asked or denied hasn't changed: `enforce` always looked at every class.
+
 ### Changed
 
 - **The responder and shadow judge examples ask fnox for one secret.** `deploy/responder.plist.example` and `deploy/shadow-judge.plist.example` now run `fnox exec --only ANTHROPIC_API_KEY`. Plain `fnox exec` gave both services every secret fnox could see. An installed copy keeps the old command until you edit it and load it again (`launchctl bootout`, then `bootstrap`).

@@ -234,6 +234,10 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
     try:
         from phlegyas import audit_log
 
+        context = dict(seen.get("ctx") or {})
+        permission_mode = audit_log.session_id(seen.get("raw", ""), "permission_mode")
+        if permission_mode:
+            context["permission_mode"] = permission_mode
         audit_log.record_decision(
             env,
             hook="claude",
@@ -243,7 +247,7 @@ def _record(env: Mapping[str, str], verdict: Verdict, code: int, seen: dict) -> 
             input_data=seen.get("input"),
             reason=verdict.reason,
             judged_as=seen.get("judged_as"),
-            context=seen.get("ctx"),
+            context=context,
             session=audit_log.session_id(seen.get("raw", ""), "session_id"),
             notes=seen.get("notes"),
         )
@@ -322,6 +326,7 @@ def _gated_action(
     seen.setdefault("ctx", {})["gated_action"] = {
         "kind": action.kind,
         "class": action.classes[0],
+        "classes": list(action.classes),
         "plain": action.plain,
         "github_repo": action.github_repo,
         "covered_by": rule,

@@ -220,6 +220,7 @@ def _gated_action(
     logged = {
         "kind": action.kind,
         "class": action.classes[0],
+        "classes": list(action.classes),
         "plain": action.plain,
         "github_repo": action.github_repo,
         "covered_by": None,
