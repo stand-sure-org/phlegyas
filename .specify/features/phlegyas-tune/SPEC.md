@@ -1,8 +1,8 @@
 # SPEC: phlegyas-tune
 
-**Version:** 1.0
-**Date:** 2027-01-01
-**Changes:** First version (from DECISION 1.0).
+**Version:** 1.1
+**Date:** 2027-01-02
+**Changes:** Draft: every copy of a rule goes, a file the guard doesn't trust is refused. Report: lines without a time (from DECISION 1.0).
 
 ## Reading the log
 
@@ -12,7 +12,7 @@
 | FR-002 | Line order doesn't matter, and an exact duplicate line counts once. | D4 |
 | FR-003 | A line that isn't a JSON object, or is longer than the guard ever writes, is skipped and counted. A field of the wrong type never stops the report. | D5 |
 | FR-004 | Self-test lines (the guard's own dangerous sample, denied by Tier 1, no session id) are left out and counted. | D8 |
-| FR-005 | The report starts with the first and last time and the number of lines used. `--days N` keeps the N days before the newest line. | D4 |
+| FR-005 | The report starts with the first and last time and the number of lines used. `--days N` keeps the N days before the newest line, drops lines without a valid time and says how many. | D4 |
 
 ## The report
 
@@ -38,11 +38,12 @@
 | NFR-003 | With `--examples N`, text is cut, and control, ANSI and bidi characters are escaped. | D5 |
 | NFR-004 | The report prints no configuration and no install command. | D1 |
 
-## Draft (second release)
+## Draft
 
 | ID | Requirement | Source |
 |----|-------------|--------|
 | FR-030 | `draft policy --enforce CLASS` (repeatable) and `--enforce-skipped` raise modes in the installed policy. Lowering is refused. | D2 |
-| FR-031 | `draft safe-patterns --remove REGEX` removes one `safe_bash`, `safe_tools` or `safe_write_dirs` entry. `sensitive_files` can't be changed. | D2 |
-| FR-032 | Keys it doesn't know are kept. A missing or invalid installed file is refused, with a pointer to `phlegyas-setup`. | D3 |
+| FR-031 | `draft safe-patterns --remove RULE` (repeatable) removes the `safe_bash`, `safe_tools` or `safe_write_dirs` entry with exactly that text, and every copy of it. `sensitive_files` can't be changed. | D2 |
+| FR-032 | Keys it doesn't know are kept. An installed file that is missing, invalid, or not protected the way the guard requires is refused, with a pointer to `phlegyas-setup`. | D3 |
 | FR-033 | The file goes to stdout and the install steps to stderr. The result is checked with the guard's own parser first. | D3 |
+| FR-034 | If nothing would change, or one of the rules isn't found, nothing goes to stdout and the exit code is 1. | FR-033 |

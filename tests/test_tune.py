@@ -519,3 +519,29 @@ def test_the_report_writes_nothing(tmp_path):
     before = sorted(tmp_path.iterdir())
     assert tune.main(["report", str(log), *_no_config(tmp_path)]) == 0
     assert sorted(tmp_path.iterdir()) == before
+
+
+# --- small things ------------------------------------------------------------------------
+
+
+def test_days_says_how_many_lines_have_no_time():
+    rows = (_row(), _row(ts="yesterday"), _row(ts=None))
+    assert _read(*rows).undated == 0 and len(_read(*rows).rows) == 3
+    log = _read(*rows, days=1)
+    assert log.undated == 2 and len(log.rows) == 1
+    report = tune.build_report(log, tune.Config())
+    assert report["log"]["undated"] == 2
+    assert "2 without a valid time" in tune.render(report)
+
+
+def test_days_with_no_times_at_all_keeps_nothing():
+    log = _read(_row(ts=None), days=1)
+    assert log.rows == [] and log.undated == 1
+
+
+def test_examples_zero_is_allowed_and_days_zero_is_not():
+    parser = tune.build_parser()
+    assert parser.parse_args(["report", "--examples", "0"]).examples == 0
+    for bad in (["--days", "0"], ["--examples", "-1"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["report", *bad])

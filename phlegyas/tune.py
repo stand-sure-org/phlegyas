@@ -1,5 +1,5 @@
 """
-phlegyas-tune: what the guard's own log says enforcement would change.
+phlegyas-tune report: what the guard's own log says enforcement would change.
 
     phlegyas-tune report                      # ~/Library/Logs/phlegyas/guard.jsonl
     phlegyas-tune report old.jsonl new.jsonl --days 7
@@ -9,7 +9,8 @@ phlegyas-tune: what the guard's own log says enforcement would change.
 
 Read-only: it writes no file, runs no command and uses no network. It prints counts and fixed
 wording, because agents write the text in the log and an agent may read the report. It never
-prints configuration: what to change is a person's decision. Design:
+prints configuration: what to change is a person's decision, which ``phlegyas-tune draft``
+(``tune_draft``) takes as flags, without the log. Design:
 ``.specify/features/phlegyas-tune/DESIGN.md``.
 """
 
@@ -29,8 +30,9 @@ from pathlib import Path
 from typing import Any
 
 from phlegyas import argv as shell_argv
-from phlegyas import audit_log, gated_actions, tier2_5_trust, tier2_bash, tier2_safe
+from phlegyas import audit_log, gated_actions, tier2_5_trust, tier2_bash, tier2_safe, tune_draft
 from phlegyas import policy as policy_mod
+from phlegyas.cli_output import shown
 from phlegyas.policy import GATE_CLASSES
 from phlegyas.tier1_dangerous import DangerousPatternDetector
 from phlegyas.tune_log import Log, Row, read
@@ -604,6 +606,7 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
             "duplicates": log.duplicates,
             "unreadable": log.unreadable,
             "self_tests": log.self_tests,
+            "undated": log.undated,
         },
         "policy_installed": config.policy.protected,
         "decisions": [
@@ -636,12 +639,7 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
 
 
 def _shown(text: str) -> str:
-    """Text from a file, cut, with anything that could redraw or reorder the screen escaped."""
-    cut = text if len(text) <= _EXAMPLE_CHARS else text[:_EXAMPLE_CHARS] + "…"
-    return "".join(
-        c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii")
-        for c in cut
-    )
+    return shown(text, _EXAMPLE_CHARS)
 
 
 def _table(head: tuple[str, ...], rows: Iterable[tuple[Any, ...]]) -> list[str]:
@@ -665,7 +663,8 @@ def _render_log(r: dict[str, Any]) -> list[str]:
     return [
         f"phlegyas-tune: {log['lines']} lines, {log['first'] or '?'} to {log['last'] or '?'}",
         f"Left out: {log['duplicates']} duplicates, {log['unreadable']} unreadable, "
-        f"{log['self_tests']} guard self-tests.",
+        f"{log['self_tests']} guard self-tests"
+        + (f", {log['undated']} without a valid time (--days)." if log["undated"] else "."),
         "Everything below is about this period only. Any program you run can write this log, so",
         "treat the counts as evidence, not proof.",
     ]
@@ -853,7 +852,9 @@ def cmd_report(args: argparse.Namespace) -> int:
         except OSError as exc:
             return _error(f"can't read the log: {exc.strerror}")
     if not log.rows:
-        return _error(f"no usable lines ({log.unreadable} unreadable)")
+        return _error(
+            f"no usable lines ({log.unreadable} unreadable, {log.undated} without a valid time)"
+        )
     config = load_config(
         safe_patterns=args.safe_patterns, policy=args.policy, trust=args.trust_store
     )
@@ -872,9 +873,14 @@ def _count(text: str) -> int:
     return value
 
 
+def _count_or_none(text: str) -> int:
+    return 0 if text.strip() == "0" else _count(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="phlegyas-tune", description="What the guard's log says enforcement would change."
+        prog="phlegyas-tune",
+        description="What the guard's log says enforcement would change, and tighter settings.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("report", help="Read the log and print counts; changes nothing")
@@ -882,13 +888,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--days", type=_count, help="Only the last N days before the newest line")
     r.add_argument("--json", action="store_true", help="Print the facts as JSON")
     r.add_argument(
-        "--examples", type=_count, default=0, metavar="N",
+        "--examples", type=_count_or_none, default=0, metavar="N",
         help="Also show up to N calls per group, cut and escaped (text written by agents)",
     )  # fmt: skip
     r.add_argument("--policy", type=Path, help="Compare with this policy.json")
     r.add_argument("--safe-patterns", type=Path, help="Check this safe-patterns.json")
     r.add_argument("--trust-store", type=Path, help="Check this trusted-scripts.json")
     r.set_defaults(func=cmd_report)
+    tune_draft.add_parser(sub)
     return parser
 
 

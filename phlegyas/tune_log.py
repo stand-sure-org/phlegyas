@@ -15,8 +15,8 @@ from datetime import datetime, timedelta
 from typing import Any, BinaryIO
 
 from phlegyas.audit_log import MAX_LINE_BYTES
-from phlegyas.guard import _SELF_TEST_DANGEROUS
 from phlegyas.policy import GATE_CLASSES
+from phlegyas.self_test import DANGEROUS
 
 OTHER = "other"
 HOOKS = ("claude", "agy")
@@ -92,6 +92,7 @@ class Log:
     duplicates: int = 0
     unreadable: int = 0
     self_tests: int = 0
+    undated: int = 0  # dropped by --days: no valid time
 
     @property
     def first(self) -> str | None:
@@ -163,7 +164,7 @@ def _row(data: dict[str, Any]) -> Row:
 
 def _is_self_test(row: Row) -> bool:
     """The guard's own dangerous sample, as an installer's check sends it: no session."""
-    tool, sample = _SELF_TEST_DANGEROUS
+    tool, sample = DANGEROUS
     return (
         row.tier == "tier1_dangerous"
         and row.session is None
@@ -214,7 +215,9 @@ def read(sources: Iterable[BinaryIO], *, days: int | None = None) -> Log:
                 log.self_tests += 1
             else:
                 log.rows.append(row)
-    if days is not None and log.last is not None:
-        start = datetime.fromisoformat(log.last) - timedelta(days=days)
-        log.rows = [r for r in log.rows if r.ts and datetime.fromisoformat(r.ts) >= start]
+    if days is not None:
+        dated = [(datetime.fromisoformat(r.ts), r) for r in log.rows if r.ts]
+        log.undated = len(log.rows) - len(dated)
+        newest = max((ts for ts, _ in dated), default=None)
+        log.rows = [r for ts, r in dated if newest - ts <= timedelta(days=days)]
     return log
