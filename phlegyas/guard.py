@@ -38,11 +38,6 @@ if TYPE_CHECKING:
 PROCEED = 0
 BLOCK = 2
 
-_SELF_TEST_DANGEROUS = ("Bash", {"command": "rm -rf /"})
-# Safe in any cwd: install-runtime.sh runs it as `nobody` from `/`, outside any
-# project, where git (repo config and hooks are code) is not Tier 2.
-_SELF_TEST_SAFE = ("Bash", {"command": "pwd"})
-
 
 # Claude Code tools that only steer the session. What they start on this machine runs as
 # further tool calls, which are judged on their own. A tool not listed here (a new one,
@@ -579,15 +574,16 @@ def self_test() -> int:
     """Smoke test for a freshly built runtime. Prints ``ok`` and returns 0 on success."""
     problems: list[str] = []
     try:
+        from phlegyas.self_test import DANGEROUS, SAFE
         from phlegyas.tier1_dangerous import DangerousPatternDetector
         from phlegyas.tier2_safe import SafeOperationDetector
 
         detector = DangerousPatternDetector()
-        if not detector.is_dangerous(*_SELF_TEST_DANGEROUS)[0]:
+        if not detector.is_dangerous(*DANGEROUS)[0]:
             problems.append("Tier 1 missed a known-dangerous sample")
-        if detector.is_dangerous(*_SELF_TEST_SAFE)[0]:
+        if detector.is_dangerous(*SAFE)[0]:
             problems.append("Tier 1 flagged a known-safe sample")
-        if not SafeOperationDetector().is_safe(*_SELF_TEST_SAFE)[0]:
+        if not SafeOperationDetector().is_safe(*SAFE)[0]:
             problems.append("Tier 2 missed a known-safe sample")
         # The blocking path imports these lazily; they must import in the runtime.
         from phlegyas import hook_blocking, signing  # noqa: F401

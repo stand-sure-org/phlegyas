@@ -259,7 +259,7 @@ Query with the `get_approval_stats` MCP tool or directly:
 cat audit.jsonl | jq '.'
 ```
 
-The guard hook keeps its own log, `~/Library/Logs/phlegyas/guard.jsonl`. `phlegyas-tune report` reads it and tells you what enforcing a check would have stopped (see [deploy/README.md](deploy/README.md)).
+The guard hook keeps its own log, `~/Library/Logs/phlegyas/guard.jsonl`. `phlegyas-tune report` reads it and tells you what enforcing a check would have stopped, and `phlegyas-tune draft` prints the tighter settings file once you have decided (see [deploy/README.md](deploy/README.md)).
 
 In a typical 8-hour coding session, expect ~250 requests: 95% auto-approved (Level 2), 2% blocked (Level 1), 4% AI-evaluated (Level 3). Total cost: ~$0.01.
 

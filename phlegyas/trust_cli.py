@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 from phlegyas import tier2_5_trust
+from phlegyas.cli_output import install_steps, shown
 from phlegyas.tier2_5_trust import ScriptTrustStore
 
 
@@ -43,39 +44,23 @@ def _load(store_arg: str | None) -> ScriptTrustStore:
 def _emit(store: ScriptTrustStore) -> None:
     sys.stdout.write(store.to_json())
     target = tier2_5_trust.TRUST_STORE_PATH
-    copy = target.parent / "incoming" / target.name
     # A bare name could resolve to a file an agent can write, so name a root-owned program.
     cli = target.parent / "runtime/current/bin/phlegyas-trust"
     review = f'"{cli}" --list --store' if cli.is_file() else "/bin/cat -v"
-    print(
-        "\nThe complete new store is on stdout. Save it, copy it to a root-owned folder where no"
-        "\nagent can change it, read that copy, and only then install it:\n"
-        f'  sudo install -d -o root -g wheel -m 755 "{target.parent}" "{copy.parent}"\n'
-        f'  sudo install -o root -g wheel -m 644 <saved-file> "{copy}"\n'
-        f'  {review} "{copy}"\n'
-        f'  sudo install -o root -g wheel -m 644 "{copy}" "{target}"',
-        file=sys.stderr,
-    )
-
-
-def _shown(value: object) -> str:
-    """Text from the store with anything that could redraw or reorder the screen escaped."""
-    return "".join(
-        c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in str(value)
-    )
+    print(install_steps(target, what="store", review=review), file=sys.stderr)
 
 
 def _list_sections(store: ScriptTrustStore) -> bool:
     """Everything that isn't a script or a binary, long values shortened. False if none."""
     sections = store.sections()
     for name, value in sorted(sections.items()):
-        print(f"Section {_shown(name)}:")
+        print(f"Section {shown(name)}:")
         items = value.items() if isinstance(value, dict) else [("value", value)]
         for key, item in items:
-            text = _shown(json.dumps(item) if not isinstance(item, str) else item)
+            text = shown(json.dumps(item) if not isinstance(item, str) else item)
             if len(text) > 200:
                 text = f"{text[:40]}... ({len(text)} characters)"
-            print(f"    {_shown(key)}: {text}")
+            print(f"    {shown(key)}: {text}")
         print()
     return bool(sections)
 
@@ -146,15 +131,15 @@ def cmd_list(args: argparse.Namespace) -> int:
     if binaries:
         print(f"Pinned binaries ({len(binaries)}), full path only:")
         for path, entry in sorted(binaries.items()):
-            print(f"\n  {_shown(path)}")
+            print(f"\n  {shown(path)}")
             print(f"    hash:        {entry['content_hash']}")
-            print(f"    approved_at: {_shown(entry.get('approved_at', '?'))}")
+            print(f"    approved_at: {shown(entry.get('approved_at', '?'))}")
             if entry.get("note"):
-                print(f"    note:        {_shown(entry['note'])}")
+                print(f"    note:        {shown(entry['note'])}")
             for sub in entry["subcommands"]:
                 refused = sub.get("deny_flags")
                 extra = f" (refuses {', '.join(refused)})" if refused else ""
-                print(f"    subcommand:  {_shown(' '.join(sub['words']) + extra)}")
+                print(f"    subcommand:  {shown(' '.join(sub['words']) + extra)}")
         if entries:
             print()
     if not entries:
@@ -163,13 +148,13 @@ def cmd_list(args: argparse.Namespace) -> int:
         return 0
     print(f"Trusted scripts ({len(entries)}):")
     for path, entry in sorted(entries.items()):
-        print(f"\n  {_shown(path)}")
+        print(f"\n  {shown(path)}")
         print(f"    hash:        {entry['content_hash']}")
-        print(f"    approved_at: {_shown(entry.get('approved_at', '?'))}")
+        print(f"    approved_at: {shown(entry.get('approved_at', '?'))}")
         if entry.get("note"):
-            print(f"    note:        {_shown(entry['note'])}")
+            print(f"    note:        {shown(entry['note'])}")
         for dep, digest in entry.get("dependencies", {}).items():
-            print(f"    depends on:  {_shown(dep)} ({digest})")
+            print(f"    depends on:  {shown(dep)} ({digest})")
     return 0
 
 

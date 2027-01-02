@@ -1,14 +1,15 @@
 # DESIGN: phlegyas-tune
 
-**Version:** 1.0
-**Date:** 2027-01-01
-**Changes:** First version (from SPEC 1.0, DECISION 1.0).
+**Version:** 1.1
+**Date:** 2027-01-02
+**Changes:** Adds `draft` (from SPEC 1.1, DECISION 1.0).
 
 ## Shape
 
 - `phlegyas/tune_log.py`: reads lines into checked `Row` objects. The only code that touches raw log text.
 - `phlegyas/tune.py`: the report (a plain dict), its text form, and the CLI `phlegyas-tune`.
-- `draft` gets its own module later and may not import `tune_log`; a test holds that line (D1).
+- `phlegyas/tune_draft.py`: `draft`. It may not import `tune` or `tune_log`, even through another
+  module; a test holds that line in a fresh interpreter (D1).
 
 ## Counting
 
@@ -44,6 +45,18 @@ For a Bash denial whose input is whole, and which Tier 1 still denies today:
   one of them, to catch a rule that matches everything.
 - The report names a rule by its position and its regex. The regex comes from the user's own
   file, not from the log, and is escaped like any other text.
+
+## Draft
+
+1. **Only a file the guard trusts is a start.** Owner and mode are checked as the guard checks
+   them. Otherwise an agent's settings could end up in a file a human installs as root. There is
+   no option to start from another file.
+2. **The raw JSON is edited**, not a parsed policy, so unknown keys survive. Output is ASCII, so
+   the review copy can't hide a character.
+3. **The guard's parser reads the draft** and must see exactly the old settings plus the change.
+   This also catches a file that grew past the size the guard accepts.
+4. **Every copy of a removed rule goes.** If one stayed, with other flags say, the rule would
+   still approve calls.
 
 ## Residual risks
 

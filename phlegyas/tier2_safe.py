@@ -86,11 +86,7 @@ class SafePatternStore:
         else:
             self._path = Path(store_path)
             legacy = None if legacy_path is None else Path(legacy_path)
-        self.bash_patterns: list[tuple[re.Pattern, str]] = []
-        self.tool_names: set[str] = set()
-        self.write_dirs: list[str] = []
-        self.sensitive_files: list[str] = []
-        self.notes: tuple[str, ...] = ()
+        self._clear(self._path)
         for path, legacy_file in ((self._path, False), (legacy, True)):
             if path is None or (legacy_file and path == self._path):
                 continue
@@ -182,19 +178,41 @@ class SafePatternStore:
         if read is None:
             return
         raw, problem = read
+        self._apply(raw, problem, path, legacy=legacy)
+
+    @classmethod
+    def parse(cls, raw: bytes, path: Path) -> "SafePatternStore | None":
+        """The rules Tier 2 would use if ``path`` held ``raw`` and was properly installed.
+        None if it would ignore the file."""
+        store = cls.__new__(cls)
+        store._clear(path)
+        if len(raw) > MAX_SAFE_PATTERNS_BYTES or not store._apply(raw, None, path, legacy=False):
+            return None
+        return store
+
+    def _clear(self, path: Path) -> None:
+        self._path = path
+        self.bash_patterns: list[tuple[re.Pattern, str]] = []
+        self.tool_names: set[str] = set()
+        self.write_dirs: list[str] = []
+        self.sensitive_files: list[str] = []
+        self.notes: tuple[str, ...] = ()
+
+    def _apply(self, raw: bytes, problem: str | None, path: Path, *, legacy: bool) -> bool:
+        """Add the file's rules. False if the file as a whole is invalid."""
         try:
             data = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.warning(f"Could not read safe-patterns store at {path}: {exc}")
-            return
+            return False
 
         if not isinstance(data, dict) or data.get("version") != 1:
             logger.warning(f"Invalid safe-patterns schema at {path}: expected version 1")
-            return
+            return False
 
         patterns = data.get("patterns", {})
         if not isinstance(patterns, dict):
-            return
+            return False
 
         # Sensitive files only tighten, so they apply whoever owns the file.
         # A blank entry would match every path, so it is skipped.
@@ -209,14 +227,14 @@ class SafePatternStore:
                     f"safe_patterns_legacy: {path} has safe_bash/safe_tools/safe_write_dirs, "
                     f"which no longer apply; install it root-owned at {SAFE_PATTERNS_PATH}"
                 )
-            return
+            return True
 
         if problem:
             note = f"safe_patterns_unprotected: {problem}; only its sensitive_files apply"
             self._note(note)
             if loosens:
                 logger.warning(note)
-            return
+            return True
 
         # Load bash patterns
         for entry in self._list(patterns, "safe_bash"):
@@ -250,6 +268,7 @@ class SafePatternStore:
         for d in self._list(patterns, "safe_write_dirs"):
             if isinstance(d, str) and d.strip():
                 self.write_dirs.append(d)
+        return True
 
 
 # ---------------------------------------------------------------------------
