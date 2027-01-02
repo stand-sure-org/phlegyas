@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2027-01-02
+
+**See what enforcing a check would change before you turn it on.** `phlegyas-tune` reads the guard's own log, and drafts tighter settings once you decide. What the guard allows, asks or denies hasn't changed.
+
 ### Added
 
 - **`phlegyas-tune report` tells you what enforcing a check would change.** It reads your own `guard.jsonl` (or files you name, or stdin) and counts, for each gated class and for sessions that skip approvals, the calls `enforce` would have asked about or denied. It also lists your Tier 1 denials with guesses at the false alarms, `safe_bash` rules that allow more than reading, and rules and pins that the log never shows in use. It only reads, and prints text from the log only with `--examples`.
@@ -19,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The responder and shadow judge examples ask fnox for one secret.** `deploy/responder.plist.example` and `deploy/shadow-judge.plist.example` now run `fnox exec --only ANTHROPIC_API_KEY`. Plain `fnox exec` gave both services every secret fnox could see. An installed copy keeps the old command until you edit it and load it again (`launchctl bootout`, then `bootstrap`).
+
+### Upgrading from 0.15.0
+
+- **Upgrading the package doesn't update a root-owned guard.** Build and install the new runtime (`uvx --from phlegyas@0.16.0 phlegyas-setup --ref 0.16.0` or deploy/README.md), then restart `io.phlegyas.shadow-judge` and `io.phlegyas.responder` if you run them. The root-owned scripts haven't changed since 0.13.0, and the agy hook hasn't changed since 0.15.0.
+- **Your settings files stay valid.** Nothing needs editing. `permission_mode` and `classes` appear only on log lines written after the upgrade; `phlegyas-tune report` copes with older lines.
 
 ## [0.15.0] - 2026-12-30
 
@@ -607,6 +616,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.16.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.16.0
 [0.15.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.15.0
 [0.14.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.14.0
 [0.13.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.13.0
