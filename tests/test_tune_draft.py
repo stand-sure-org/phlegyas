@@ -114,6 +114,8 @@ def test_policy_changes_only_what_was_asked(installed, capsys):
 
 def test_policy_without_a_class_table_gets_one(installed, capsys):
     (installed / "policy.json").write_text('{"version": 1}')
+    _, out, _ = _run(capsys, "policy", "--enforce", "pr_approve")
+    assert json.loads(out)["gated_actions_by_class"] == {"pr_approve": "enforce"}
     _, out, _ = _run(capsys, "policy", "--enforce", "ruleset_write")
     assert json.loads(out) == {
         "version": 1,

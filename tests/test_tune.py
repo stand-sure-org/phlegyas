@@ -215,10 +215,21 @@ def _where(command: str, cls: str, **over) -> str:
             "unclear_where",
         ),
         ("cd /w && gh repo delete o/n …[truncated 9 chars]", "repo_delete", "unclear_where"),
+        ("gh pr review 5 --approve", "pr_approve", "direct_call"),
+        ("cd /w && gh pr review 5 --approve", "pr_approve", "in_longer_command"),
+        ("cd /w && gh pr comment 5 -b '@claude approve'", "pr_approve", "unclear_where"),
+        ("git commit -m 'gh pr review --approve'", "pr_approve", "only_in_quotes"),
     ],
 )
 def test_where_a_gated_action_was_found(command, cls, where):
     assert _where(command, cls) == where
+
+
+def test_an_approval_that_an_older_runtime_did_not_list_is_counted():
+    gate = {"class": "merge", "classes": ["merge"], "would": "ask", "mode": "log"}
+    row = _bash("gh pr review 5 --approve && gh pr merge 5", gated_action=gate)
+    got = _report(row)["gated"]["classes"]
+    assert got["merge"]["calls"] == 1 and got["pr_approve"]["calls"] == 1
 
 
 def test_an_mcp_merge_is_a_direct_call():

@@ -67,6 +67,7 @@ _RUNS_TEXT = re.compile(
     r"|python[\d.]*|node|deno|bun|perl|ruby|php|awk|osascript|docker|podman|kubectl|make|at"
     r"|crontab|tmux|screen|nohup|timeout|time|trap)\b"
 )
+_CALLS_GITHUB = re.compile(r"\b(?:gh|curl)\s")
 _SCRATCH = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
 _BUILD_OUTPUT = frozenset(
     {"node_modules", "dist", "build", "out", "target", "bin", "obj", ".venv", "venv", "coverage",
@@ -468,6 +469,8 @@ def _where(row: Row, action: gated_actions.GatedAction | None, cls: str) -> str:
     found = gated_actions.find("Bash", {"command": bare})
     if found is not None and cls in found.classes:
         return "in_longer_command"
+    if cls == "pr_approve" and _CALLS_GITHUB.search(bare):
+        return "unclear_where"  # what makes it an approval is often in quotes
     return "unclear_where" if _RUNS_TEXT.search(bare) else "only_in_quotes"
 
 
@@ -481,6 +484,8 @@ def _gated(row: Row) -> _Gated | None:
     classes = set(gate.classes) if gate else set()
     if gate is None or not gate.complete:
         classes |= set(action.classes) if action else set()
+    elif action and "pr_approve" in action.classes:
+        classes.add("pr_approve")  # a runtime before this class listed only the others
     if not classes:
         return None
     by_session = {True: "deny", False: "ask", None: "unknown"}[row.noninteractive]
@@ -556,7 +561,8 @@ def build_report(log: Log, config: Config, *, examples: int = 0) -> dict[str, An
         if row.gate is None or not row.gate.complete:
             again += gated is not None
             shell = "Bash" in (row.tool, row.judged_as)
-            # A runtime that logs permission_mode also lists every class, and it saw the whole call.
+            # A runtime that logs permission_mode lists every class it knows, and it saw the whole
+            # call. Before 0.17 it didn't know pr_approve, so a cut line may hide one.
             saw_all = row.hook == "claude" and row.has_permission_mode
             reached = row.tier not in _NO_GATE and not saw_all
             incomplete += shell and reached and not row.whole_input

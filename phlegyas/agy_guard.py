@@ -200,7 +200,8 @@ def _gated_action(
         return None, None
     unattended = bool(resolved.noninteractive)
     enforced = _decision(
-        DENY if unattended else FORCE_ASK, "this merge, delete or rule change needs a human"
+        DENY if unattended else FORCE_ASK,
+        "this merge, approval, delete or rule change needs a human",
     )
     try:
         from phlegyas import gated_actions
@@ -208,7 +209,9 @@ def _gated_action(
         action = gated_actions.find(tool_name, input_data)
     except Exception as exc:  # noqa: BLE001 - unsure: treat a likely one as found
         likely = re.search(
-            r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets", input_data.get("command", "")
+            r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets"
+            r"|pr\s+review|@claude|/(?:reviews|dismissals)\b|PullRequestReview",
+            input_data.get("command", ""),
         )
         logged = {"unchecked": type(exc).__name__}
         return logged, enforced if likely and "enforce" in modes else None

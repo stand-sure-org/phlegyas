@@ -31,7 +31,7 @@ SIGNED_LEVELS = ("off", "warn", "enforce")  # ordered loosest -> tightest
 GATED_LEVELS = ("off", "log", "enforce")  # ordered loosest -> tightest (ask-gate, DESIGN s7)
 # Classes of gated action, each with its own mode (gated_actions_by_class); gated_actions is
 # the default for any class not named. Only "merge" can ever be covered by a standing rule.
-GATE_CLASSES = ("merge", "merge_admin", "repo_delete", "api_delete", "ruleset_write")
+GATE_CLASSES = ("merge", "merge_admin", "repo_delete", "api_delete", "ruleset_write", "pr_approve")
 CATEGORIES = ("benign", "moderate_risk", "high_risk", "critical")
 SCHEMA_VERSION = 1
 

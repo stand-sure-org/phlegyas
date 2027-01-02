@@ -1,17 +1,17 @@
 # SPEC: the `pr_approve` gated class
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** 2027-01-02
-**Changes:** Dismissals count (FR-006), MCP tools named, requirements renumbered (from DECISION 1.0).
+**Changes:** As built: `--input` with the JSON in plain sight and another event doesn't count (FR-002); closing or reopening with a comment does (FR-004).
 
 ## What counts
 
 | ID | Requirement | Source |
 |----|-------------|--------|
 | FR-001 | `gh pr review` with `--approve` or `-a`, also grouped with other short flags, or with any value except an explicit false (`--approve=1` counts, `--approve=false` doesn't). `--comment` and `--request-changes` alone don't count. | D2 |
-| FR-002 | `gh api` writes to `…/pulls/<n>/reviews` or `…/reviews/<id>/events` with the event `APPROVE` in any case, with `--input`, or with an event the guard can't read (a variable, `@file`). Reading reviews, and writing one whose fields show another event or none, don't count. | D5, D6 |
+| FR-002 | `gh api` writes to `…/pulls/<n>/reviews` or `…/reviews/<id>/events` with the event `APPROVE` in any case, with `--input` (unless the JSON itself is in the command and gives only other events; fields go to the URL then), or with an event the guard can't read (a variable, `@file`). Reading reviews, and writing one whose fields show another event or none, don't count. | D5, D6 |
 | FR-003 | `gh api graphql` with the mutation `addPullRequestReview` or `submitPullRequestReview`, unless the call visibly gives only other events. The exact name is needed: `addPullRequestReviewThread`, `…ThreadReply` and `…Comment` are ordinary replies and don't count. | D5 |
-| FR-004 | `gh pr comment`, `gh issue comment`, `gh pr review`, `gh api` comment or review writes, and the GraphQL mutation `addComment`, when the text holds `@claude approve` or `@claude approvals resolve`. Case and extra spaces don't matter. | D2 |
+| FR-004 | `gh pr comment`, `gh issue comment`, `gh pr review`, `close` and `reopen` with a comment, `gh api` comment or review writes, and the GraphQL mutation `addComment`, when the text holds `@claude approve` or `@claude approvals resolve`. Case and extra spaces don't matter. | D2 |
 | FR-005 | An MCP tool whose name holds `review` and whose `event` is `APPROVE` in any case (GitHub's server: `pull_request_review_write`, and the older `create_and_submit_pull_request_review` and `submit_pending_pull_request_review`). Also one whose name holds `comment` or `review` and whose `body` holds a command from FR-004 (`add_issue_comment`). Another event, or none, doesn't count. | D2 |
 | FR-006 | Dismissing a review: `gh api` writes to `…/reviews/<id>/dismissals`, the GraphQL mutation `dismissPullRequestReview`, and an MCP tool whose name holds `dismiss` and `review`. Reading a review doesn't count. | D7 |
 | FR-007 | The same calls inside a longer command (`cd … &&`, pipes, `bash -c`, `curl` to the same endpoints) are found from the text, as for the other classes. A command chained to a merge or delete gets every class. | D5 |
