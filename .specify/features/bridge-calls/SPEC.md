@@ -1,8 +1,8 @@
 # SPEC: gated actions behind an MCP bridge
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** 2027-01-02
-**Changes:** First version, from DECISION 1.0. FR-012 follows the recommendation for Q1, which is open.
+**Changes:** From DECISION 1.1: Q1 is answered (D8, FR-012).
 
 ## Finding the inner call
 
@@ -23,7 +23,7 @@
 |----|-------------|--------|
 | FR-010 | The inner call goes through the same MCP rules as a direct one, for merges, repository deletes, approvals and ruleset writes. In all of them, case doesn't matter and `-` is read as `_`, for direct calls too. An inner tool named `Bash` is not treated as Claude Code's `Bash`. | D3 |
 | FR-011 | An MCP tool counts as `ruleset_write` if its own name (the part after the last `__`) holds `ruleset`, unless one of its words is `read`, `get`, `list` or `search`. `create_repository_ruleset` counts; `repository_ruleset_read` doesn't. The kind is `mcp_ruleset`. | D6 |
-| FR-012 | An MCP merge has the class `merge`, not `merge_admin`. | Q1 |
+| FR-012 | An MCP merge has the class `merge`, not `merge_admin`. | D8 |
 | FR-013 | The action is never plain, so no standing rule covers it. Kinds stay the same as for direct calls. | D3 |
 
 ## What happens

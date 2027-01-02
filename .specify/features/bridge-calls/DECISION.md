@@ -1,9 +1,9 @@
 # Decision: gated actions behind an MCP bridge
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** 2027-01-02
-**Changes:** First version.
-**Status:** Proposed. Q1 is open.
+**Changes:** Owner answered Q1: an MCP merge is a `merge` (D8).
+**Status:** Approved by the owner, 2027-01-02.
 
 ## Problem
 
@@ -38,6 +38,7 @@ asked. That should hold whichever way the agent reaches GitHub's tools.
 | D5 | If the inner call may be gated and the guard can't tell, it counts. | The same rule as for the other calls: over-matching only means asking. |
 | D6 | An MCP tool that writes rulesets counts as `ruleset_write`, direct or bridged. | Without this, looking inside the bridge would still find no ruleset write. |
 | D7 | phlegyas's own tools that ask about a call (`validate_operation`, `permissions__approve`) are not calls. | They are how an agent checks first. Stopping them would punish the right behaviour. |
+| D8 | An MCP merge counts as `merge`, not `merge_admin`. | Owner's answer to Q1. |
 
 ## Alternatives
 
@@ -67,8 +68,8 @@ asked. That should hold whichever way the agent reaches GitHub's tools.
 - Other GitHub writes through MCP, such as deleting a file or a branch. `api_delete` is about
   `gh api` and `curl`.
 
-## Open question
+## Answered question
 
-| ID | Question | Recommendation |
-|----|----------|----------------|
-| Q1 | Should a merge through MCP count as `merge_admin` too? GitHub's tool has no admin option, so the call never shows it. But if the login may bypass the branch's rules, GitHub can accept the merge although a required check or review is missing. | No: count it as `merge`. A `gh api` merge has the same uncertainty and is a `merge` today, and counting both as admin would ask about every ordinary one. Someone who wants to be asked can enforce `merge`. |
+| ID | Question | Answer |
+|----|----------|--------|
+| Q1 | Should a merge through MCP count as `merge_admin` too? GitHub's tool has no admin option, so the call never shows it. But if the login may bypass the branch's rules, GitHub can accept the merge although a required check or review is missing. | No (2027-01-02). A `gh api` merge has the same uncertainty and is a `merge` today. Someone who wants to be asked can enforce `merge`. |
