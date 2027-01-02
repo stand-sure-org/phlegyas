@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2027-01-02
+
+### Fixed
+
+- **`phlegyas-tune` is in the installed runtime.** 0.16.0 left it out of `runtime/current/bin`, so the commands in deploy/README.md and the `phlegyas-tune` skill failed there. On 0.16.0, run `runtime/current/bin/python -I -m phlegyas.tune` instead. The weekly review example already does.
+
+### Upgrading from 0.16.0
+
+- **Build and install the new runtime** (`uvx --from phlegyas@0.16.1 phlegyas-setup --ref 0.16.1` or deploy/README.md). The guard itself hasn't changed.
+
 ## [0.16.0] - 2027-01-02
 
 **See what enforcing a check would change before you turn it on.** `phlegyas-tune` reads the guard's own log, and drafts tighter settings once you decide. What the guard allows, asks or denies hasn't changed.
@@ -616,6 +626,7 @@ The first release published from stand-sure-org. It adds a pinned, fail-closed P
 - JSONL audit logging with credential masking
 - 299 tests (100% passing)
 
+[0.16.1]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.16.1
 [0.16.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.16.0
 [0.15.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.15.0
 [0.14.0]: https://github.com/stand-sure-org/phlegyas/releases/tag/0.14.0

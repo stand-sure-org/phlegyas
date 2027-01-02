@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -447,6 +448,17 @@ class TestReleaseUsesStandalonePython:
         assert "bin/phlegyas-rules" in self.text
         assert "-m phlegyas.rules_cli" in self.text
 
+    def test_every_documented_runtime_command_is_in_bin(self):
+        """The docs and skills run "$R/<name>" with R=<runtime>/current/bin."""
+        files = [REPO_ROOT / "deploy" / "README.md", *(REPO_ROOT / "skills").glob("*/SKILL.md")]
+        named = {
+            name for f in files for name in re.findall(r"\$R/([a-z][a-z-]*)", f.read_text("utf-8"))
+        }
+        assert {"python", "phlegyas-trust", "phlegyas-tune"} <= named
+        made = set(re.findall(r'"\$DEST/bin/([a-z-]+)"', self.text))
+        assert named <= made, f"not in the runtime: {sorted(named - made)}"
+        assert "-m phlegyas.tune " in self.text
+
     def test_precompiles_so_runs_write_no_bytecode(self):
         assert "compileall" in self.text
         assert "unchecked-hash" in self.text
@@ -696,6 +708,11 @@ class TestReleaseBuild:
         )
         assert rules.returncode == 0, rules.stderr
         assert "phlegyas-rules" in rules.stdout
+        tune = subprocess.run(
+            [str(copy / "bin" / "phlegyas-tune"), "--help"], capture_output=True, text=True
+        )
+        assert tune.returncode == 0, tune.stderr
+        assert "phlegyas-tune" in tune.stdout
 
         # Re-releasing an existing build only re-tests and re-points (rollback path).
         back = _release_in(scratch_repo, "HEAD~1", home)

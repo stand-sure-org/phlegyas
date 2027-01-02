@@ -133,7 +133,7 @@ else
     cp -a "${PY_SRC[0]}" "$DEST/python"
     ln -s ../python/bin/python3 "$DEST/bin/python"
     # pip's console scripts have an absolute shebang, which breaks if the release
-    # is copied. Ship the trust and rules CLIs as wrappers that find python next to them.
+    # is copied. Ship the trust, rules and tune CLIs as wrappers that find python next to them.
     cat > "$DEST/bin/phlegyas-trust" <<'EOF'
 #!/bin/sh
 exec "$(dirname "$0")/python" -I -m phlegyas.trust_cli "$@"
@@ -142,7 +142,11 @@ EOF
 #!/bin/sh
 exec "$(dirname "$0")/python" -I -m phlegyas.rules_cli "$@"
 EOF
-    chmod 755 "$DEST/bin/phlegyas-trust" "$DEST/bin/phlegyas-rules"
+    cat > "$DEST/bin/phlegyas-tune" <<'EOF'
+#!/bin/sh
+exec "$(dirname "$0")/python" -I -m phlegyas.tune "$@"
+EOF
+    chmod 755 "$DEST/bin/phlegyas-trust" "$DEST/bin/phlegyas-rules" "$DEST/bin/phlegyas-tune"
     # The standalone build marks itself EXTERNALLY-MANAGED; this interpreter is ours.
     "$DEST/bin/python" -I -m pip install --quiet --disable-pip-version-check \
         --no-warn-script-location --break-system-packages "$WORK/src"
