@@ -84,11 +84,11 @@
         },
         {
           "sequence": 1,
-          "commit_sha": "pending",
+          "commit_sha": "e695d3501f6744381b2bf5e0ed75523bc40e250b",
           "parent_sha": "afd19a2acfcdad5a6a604983689779c4c379421b",
           "timestamp": "2027-01-02T16:41:54.311393+00:00",
-          "instruction_summary": "# Title: Summary, imperative, start upper case, don't end with a period",
-          "instruction_hash": "sha256:b2fa7a82a0ad357c8123127567ac6700c9f58e054a97b793f9d7cb5a28dbee43",
+          "instruction_summary": "fix plist example",
+          "instruction_hash": "sha256:801e3f0c52632a362c7d1fdd5ccd84f75316d8212c7f66078671cc852ae12ff7",
           "conversation_id": "78da7d68-f338-44d9-b37e-0a2ad7616d8f",
           "files": [
             "CHANGELOG.md",
@@ -97,14 +97,20 @@
             "tests/test_launchd_examples.py"
           ],
           "diff_stat": {
-            "insertions": 0,
-            "deletions": 0
+            "insertions": 60,
+            "deletions": 20
           },
-          "entry_hash": "sha256:3e5e3aea41cc2626e57415bc068569791056250f62e61e72d46e2ac749248f4b"
+          "entry_hash": "sha256:93d2f22883b918b7ede3a7c8a887091b778b325c5f8e200a64de455f9874b9e2",
+          "instruction_summary_precommit": "# Title: Summary, imperative, start upper case, don't end with a period",
+          "instruction_hash_precommit": "sha256:b2fa7a82a0ad357c8123127567ac6700c9f58e054a97b793f9d7cb5a28dbee43",
+          "instruction_corrected_at": "post-commit"
         }
       ],
-      "chain_hash": "sha256:3e5e3aea41cc2626e57415bc068569791056250f62e61e72d46e2ac749248f4b",
-      "sealed": false
+      "chain_hash": "sha256:93d2f22883b918b7ede3a7c8a887091b778b325c5f8e200a64de455f9874b9e2",
+      "sealed": true,
+      "sealed_at": "2027-01-02T16:46:27.069720+00:00",
+      "sealed_by_identity": "11789693+stand-sure@users.noreply.github.com",
+      "sealed_by_commit": "9875fa915c05d88a880266ca1b4ff8fff3801384"
     },
     "74a9fcc7-aa19-4823-a25e-42d11178fdbc": {
       "branch": "fix/agy-hook-hardening",
