@@ -1,0 +1,16 @@
+# Imported by `pyxis import` from the live io.phlegyas.tune-weekly plist.
+
+[app]
+id = "io.phlegyas.tune-weekly"
+name = "Tune Weekly"
+arguments = ["/bin/sh","-c","exec \"/Library/Application Support/Phlegyas/runtime/current/bin/python\" -I -m phlegyas.tune report --days 7 >> \"$HOME/Library/Logs/phlegyas/tune-weekly.txt\" 2>> \"$HOME/Library/Logs/phlegyas/tune-weekly.err.log\""]
+
+[launchd]
+label = "io.phlegyas.tune-weekly"
+process_type = "Background"
+
+[launchd.start_calendar_interval]
+weekday = 1
+hour = 9
+minute = 0
+

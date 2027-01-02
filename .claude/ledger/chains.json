@@ -81,9 +81,29 @@
           "instruction_summary_precommit": "Automated commit",
           "instruction_hash_precommit": "sha256:d23f91a0c16751aa28889e9b003dd034d65bd61fef63fe9b3b47df279562fed8",
           "instruction_corrected_at": "post-commit"
+        },
+        {
+          "sequence": 1,
+          "commit_sha": "pending",
+          "parent_sha": "afd19a2acfcdad5a6a604983689779c4c379421b",
+          "timestamp": "2027-01-02T16:41:54.311393+00:00",
+          "instruction_summary": "# Title: Summary, imperative, start upper case, don't end with a period",
+          "instruction_hash": "sha256:b2fa7a82a0ad357c8123127567ac6700c9f58e054a97b793f9d7cb5a28dbee43",
+          "conversation_id": "78da7d68-f338-44d9-b37e-0a2ad7616d8f",
+          "files": [
+            "CHANGELOG.md",
+            "deploy/tune-weekly.plist.example",
+            "deploy/tune-weekly.toml",
+            "tests/test_launchd_examples.py"
+          ],
+          "diff_stat": {
+            "insertions": 0,
+            "deletions": 0
+          },
+          "entry_hash": "sha256:3e5e3aea41cc2626e57415bc068569791056250f62e61e72d46e2ac749248f4b"
         }
       ],
-      "chain_hash": "sha256:2e169007bc781eee2aa5bc626692488885dd1aeeb53704533308a0224d6840d6",
+      "chain_hash": "sha256:3e5e3aea41cc2626e57415bc068569791056250f62e61e72d46e2ac749248f4b",
       "sealed": false
     },
     "74a9fcc7-aa19-4823-a25e-42d11178fdbc": {
