@@ -37,8 +37,12 @@ def m(tmp_path: Path) -> Machine:
 
 
 @pytest.fixture(autouse=True)
-def fakes(monkeypatch, m):
+def fakes(monkeypatch, m, tmp_path):
     """No network, no build, and a guard that works. Tests override what they need."""
+    # Setup reads the current folder's .claude, and this checkout may have one.
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
     built: list[str] = []
     monkeypatch.setattr(setup_cli.sys, "platform", "darwin")
     monkeypatch.setattr(setup_cli.os, "geteuid", lambda: 501)
@@ -205,6 +209,14 @@ class TestLastStep:
         assert not _commands(out)
         assert _run(m, "--hooks-reviewed") == 0
         assert _commands(capsys.readouterr().out)
+
+    def test_lists_the_hooks_of_the_current_folder(self, m, tmp_path, capsys):
+        _install_all_but_settings(m)
+        hook = {"hooks": [{"type": "command", "command": "project.sh"}]}
+        _put(tmp_path / "project/.claude/settings.json", {"hooks": {"Stop": [hook]}})
+        assert _run(m) == 0
+        out = capsys.readouterr().out
+        assert "project.sh" in out and not _commands(out)
 
     def test_after_installing_it_everything_passes(self, m, fakes, capsys):
         _install_all_but_settings(m)
