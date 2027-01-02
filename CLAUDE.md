@@ -498,7 +498,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**5159 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**5161 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -535,10 +535,10 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
 - `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (38 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
-- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (80 tests)
+- `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (81 tests)
 - `tests/test_handback_gate.py` - Hand-back gate: modes, masking, storage, failing open (88 tests)
 - `tests/test_start_mcp_server.py` - `start-mcp-server.sh`: the caller's folder, fnox config, audit log, environment allow-list (22 tests)
-- `tests/test_launchd_examples.py` - Example launchd jobs ask fnox for one secret; the weekly review only reports (3 tests)
+- `tests/test_launchd_examples.py` - Example launchd jobs ask fnox for one secret; the weekly review only reports, and the Pyxis copy matches it (4 tests)
 - `tests/test_main.py` - Module entry point smoke tests (3 tests)
 - `tests/conftest.py` - Shared fixtures and test data
 

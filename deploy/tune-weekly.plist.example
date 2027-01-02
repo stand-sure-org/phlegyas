@@ -14,7 +14,7 @@
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>exec "/Library/Application Support/Phlegyas/runtime/current/bin/python" -I -m phlegyas.tune report --days 7 &gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.txt" 2&gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.err.log"</string>
+    <string>mkdir -p "$HOME/Library/Logs/phlegyas" &amp;&amp; exec "/Library/Application Support/Phlegyas/runtime/current/bin/python" -I -m phlegyas.tune report --days 7 &gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.txt" 2&gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.err.log"</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>

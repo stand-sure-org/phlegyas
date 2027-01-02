@@ -3,6 +3,7 @@
 import plistlib
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -39,8 +40,11 @@ def test_weekly_review_only_reports() -> None:
     shell, flag, script = job["ProgramArguments"]
     assert (shell, flag) == ("/bin/sh", "-c")
 
-    logs = "$HOME/Library/Logs/phlegyas/tune-weekly"
+    folder = "$HOME/Library/Logs/phlegyas"
+    logs = f"{folder}/tune-weekly"
     words = shlex.split(script)
+    assert words[:4] == ["mkdir", "-p", folder, "&&"]  # the shell opens the logs after this
+    words = words[4:]
     assert words[-4:] == [">>", f"{logs}.txt", "2>>", f"{logs}.err.log"]
     python = "/Library/Application Support/Phlegyas/runtime/current/bin/python"
     assert words[:5] == ["exec", python, "-I", "-m", "phlegyas.tune"]
@@ -49,3 +53,15 @@ def test_weekly_review_only_reports() -> None:
     assert args.func is tune.cmd_report
     assert args.days == 7 and args.examples == 0
     assert "EnvironmentVariables" not in job and job["StartCalendarInterval"]["Weekday"] == 1
+
+
+@pytest.mark.unit
+def test_pyxis_runs_the_same_weekly_review() -> None:
+    job = plistlib.loads((ROOT / "deploy" / "tune-weekly.plist.example").read_bytes())
+    pyxis = tomllib.loads((ROOT / "deploy" / "tune-weekly.toml").read_text())
+    schedule = {key.lower(): value for key, value in job["StartCalendarInterval"].items()}
+
+    assert pyxis["app"]["arguments"] == job["ProgramArguments"]
+    assert pyxis["launchd"]["label"] == job["Label"]
+    assert pyxis["launchd"]["process_type"] == job["ProcessType"]
+    assert pyxis["launchd"]["start_calendar_interval"] == schedule
