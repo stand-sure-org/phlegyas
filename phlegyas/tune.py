@@ -873,7 +873,7 @@ def _count(text: str) -> int:
     return value
 
 
-def _count_or_none(text: str) -> int:
+def _count_allow_zero(text: str) -> int:
     return 0 if text.strip() == "0" else _count(text)
 
 
@@ -888,7 +888,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--days", type=_count, help="Only the last N days before the newest line")
     r.add_argument("--json", action="store_true", help="Print the facts as JSON")
     r.add_argument(
-        "--examples", type=_count_or_none, default=0, metavar="N",
+        "--examples", type=_count_allow_zero, default=0, metavar="N",
         help="Also show up to N calls per group, cut and escaped (text written by agents)",
     )  # fmt: skip
     r.add_argument("--policy", type=Path, help="Compare with this policy.json")
