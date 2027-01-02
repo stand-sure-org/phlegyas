@@ -1,9 +1,9 @@
 # Decision: a gated class for pull request approvals
 
-**Version:** 0.1
+**Version:** 1.0
 **Date:** 2027-01-02
-**Changes:** First draft.
-**Status:** Proposed. Nothing is built.
+**Changes:** Owner answered Q1: dismissals count (D7).
+**Status:** Approved by the owner, 2027-01-02.
 
 ## Problem
 
@@ -36,6 +36,7 @@ person looked. They want to see whether agents ever approve, and then to be aske
 | D4 | It follows `gated_actions` like every class, so it starts on `log` unless that is set to `enforce`. | One way to set modes. Someone who enforces everything has asked for new classes too. |
 | D5 | If the call may approve and the guard can't tell, it counts. An ordinary review or comment does not. | Over-matching only means asking, but asking about every comment would teach people to click yes. |
 | D6 | The guard does not open files named by `--body-file` or `--input`. A review sent with `--input` counts, because it can approve. A comment from a file does not count, unless its text is in the same command. | The file can change after the check. Agents often comment from files, so counting them all would break D5. This leaves a gap, listed below. |
+| D7 | Dismissing a review counts too. | Owner's answer to Q1. Like `@claude approvals resolve`, it clears an objection in the name of the person logged in. |
 
 ## Alternatives
 
@@ -63,8 +64,8 @@ person looked. They want to see whether agents ever approve, and then to be aske
   a pull request. It could be a class of its own.
 - `@claude review` and `@claude approvals rerun`. They cost money but approve nothing.
 
-## Question for the owner
+## Answered question
 
-| ID | Question | Recommendation |
-|----|----------|----------------|
-| Q1 | Should dismissing someone's review be in this class? | Yes. Like `@claude approvals resolve`, it clears a person's or a reviewer's objection in the name of the person logged in. It is rare, and `log` costs nothing. |
+| ID | Question | Answer |
+|----|----------|--------|
+| Q1 | Should dismissing someone's review be in this class? | Yes (2027-01-02). |
