@@ -339,7 +339,7 @@ Level 3: AI evaluation
 
 ## Agent Skills
 
-`skills/` holds four Agent Skills (a folder per skill with a `SKILL.md`, in the open Agent Skills format) that teach a coding agent to set up and look after phlegyas:
+`skills/` holds five Agent Skills (a folder per skill with a `SKILL.md`, in the open Agent Skills format) that teach a coding agent to set up and look after phlegyas:
 
 | Skill | Use it for |
 |-------|------------|
@@ -347,6 +347,7 @@ Level 3: AI evaluation
 | `phlegyas-upgrade` | Moving to a new release (or rolling back): CHANGELOG upgrade notes, rebuilding the runtime from the tag, self-tests |
 | `phlegyas-trust` | Pinning, verifying, re-pinning and revoking scripts in the Tier 2.5 trust store |
 | `phlegyas-triage` | "Why was this blocked?" and "why am I being prompted?": find the tier and rule, then recommend one fix |
+| `phlegyas-tune` | "What would change if I enforced this?": explain the guard's log, then draft the tighter settings you choose |
 
 In every skill the agent prepares, explains and verifies, and **a human runs every `sudo`, deploy and install step**. The skills never work around a Tier 1 block or weaken the guard.
 

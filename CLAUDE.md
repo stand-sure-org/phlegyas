@@ -498,7 +498,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**5151 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**5157 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -758,6 +758,7 @@ skills/                      # Agent Skills (SKILL.md each); the agent prepares,
   phlegyas-upgrade/            # New release or rollback: CHANGELOG notes, rebuild runtime, self-tests
   phlegyas-trust/              # Pin, verify, re-pin and revoke Tier 2.5 trusted scripts
   phlegyas-triage/             # Why was this blocked / prompted: find the tier and rule, recommend one fix
+  phlegyas-tune/               # Explain the guard's log; draft the tighter settings a human chose
 
 audit.jsonl              # Audit log (JSONL format, gitignored)
 .env                     # Environment variables (gitignored)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,13 @@ SKILLS_DIR = REPO_ROOT / "skills"
 if not SKILLS_DIR.is_dir():  # the sdist ships tests/ but not skills/
     pytest.skip("skills/ is not in this tree", allow_module_level=True)
 
-EXPECTED_SKILLS = {"phlegyas-setup", "phlegyas-upgrade", "phlegyas-trust", "phlegyas-triage"}
+EXPECTED_SKILLS = {
+    "phlegyas-setup",
+    "phlegyas-upgrade",
+    "phlegyas-trust",
+    "phlegyas-triage",
+    "phlegyas-tune",
+}
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 # Every skill must carry these, word for word.
@@ -67,7 +74,7 @@ def _repo_paths(body: str) -> set[str]:
     return paths
 
 
-def test_the_four_skills_exist():
+def test_the_skills_exist():
     assert {p.parent.name for p in _skill_files()} == EXPECTED_SKILLS
 
 
@@ -96,6 +103,18 @@ class TestSkill:
         assert paths, "expected at least one repo path reference"
         missing = sorted(p for p in paths if not (REPO_ROOT / p).exists())
         assert not missing, f"referenced paths not in the repo: {missing}"
+
+
+def test_tune_commands_parse():
+    """The tune skill's commands exist as written, and a draft needs the human's choice."""
+    from phlegyas import tune
+
+    text = (SKILLS_DIR / "phlegyas-tune" / "SKILL.md").read_text(encoding="utf-8")
+    commands = re.findall(r'^"\$R/phlegyas-tune" ([^>#\n]+)', text, re.MULTILINE)
+    assert {c.split()[0] for c in commands} == {"report", "draft"}
+    for command in commands:
+        tune.build_parser().parse_args(shlex.split(command))
+    assert "Run `draft` only for a class or rule the human has named or agreed to" in text
 
 
 def test_path_extraction():
