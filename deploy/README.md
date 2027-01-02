@@ -391,15 +391,14 @@ some-log-export | "$R/phlegyas-tune" report -   # one guard line per line
 #### Tighten a setting: `phlegyas-tune draft`
 
 ```bash
-"$R/phlegyas-tune" draft policy --enforce merge_admin --enforce repo_delete > /tmp/policy.json
-"$R/phlegyas-tune" draft policy --enforce-skipped > /tmp/policy.json
+"$R/phlegyas-tune" draft policy --enforce merge_admin --enforce repo_delete --enforce-skipped > /tmp/policy.json
 "$R/phlegyas-tune" draft safe-patterns --remove '^make ' > /tmp/safe-patterns.json
 ```
 
 Each prints the complete new file, what changed, and the `sudo` steps to review and install it. Nothing is installed for you.
 
 - It only tightens. There is no option to lower a mode, add a rule or change `sensitive_files`; edit the file by hand for that.
-- It never reads the log: you name the change. It starts from the installed file and keeps every other key.
+- It never reads the log: you name the change. It starts from the installed file and keeps every other key. So give all your changes to one file in one command, or install the first draft before you make the next.
 - `--remove` needs the exact regex, tool name or folder from the file, and removes every copy of it. The report shortens long rules, so copy the rule from the file.
 - It refuses a file that is missing, invalid, or that the guard ignores because others can write it. `phlegyas-setup` installs those properly.
 
