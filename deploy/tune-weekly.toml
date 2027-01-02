@@ -3,7 +3,7 @@
 [app]
 id = "io.phlegyas.tune-weekly"
 name = "Tune Weekly"
-arguments = ["/bin/sh","-c","exec \"/Library/Application Support/Phlegyas/runtime/current/bin/python\" -I -m phlegyas.tune report --days 7 >> \"$HOME/Library/Logs/phlegyas/tune-weekly.txt\" 2>> \"$HOME/Library/Logs/phlegyas/tune-weekly.err.log\""]
+arguments = ["/bin/sh","-c","mkdir -p \"$HOME/Library/Logs/phlegyas\" && exec \"/Library/Application Support/Phlegyas/runtime/current/bin/python\" -I -m phlegyas.tune report --days 7 >> \"$HOME/Library/Logs/phlegyas/tune-weekly.txt\" 2>> \"$HOME/Library/Logs/phlegyas/tune-weekly.err.log\""]
 
 [launchd]
 label = "io.phlegyas.tune-weekly"
