@@ -286,11 +286,15 @@ def _gated_action(
         if (
             mode == "enforce"
             and isinstance(command, str)
-            and re.search(r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets", command)
+            and re.search(
+                r"pr\s+merge|/merge\b|repo\s+delete|DELETE|rulesets"
+                r"|pr\s+review|@claude|/(?:reviews|dismissals)\b|PullRequestReview",
+                command,
+            )
         ):
             if resolved.noninteractive:
-                return _deny("gated_action_uncovered", "phlegyas: could not check this merge")
-            return _ask("gated_action_uncovered", "phlegyas: could not check this merge")
+                return _deny("gated_action_uncovered", "phlegyas: could not check this call")
+            return _ask("gated_action_uncovered", "phlegyas: could not check this call")
         return None
     if action is None:
         return None

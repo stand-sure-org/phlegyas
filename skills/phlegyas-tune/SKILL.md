@@ -52,6 +52,8 @@ Recommend at most a few changes, each with its count and its cost. Then ask whic
 - A **WIDE** rule is worth removing. If the human still needs part of it, they can have a narrower one, but they write and read that themselves (`phlegyas-setup` skill).
 - If nothing is worth changing, say that.
 
+- `pr_approve` counts approvals an agent gave in the human's name. Any real one is worth showing them. Before they enforce it, check that the installed runtime lists the class: an older one ignores the whole policy.
+
 ## 4. Draft what they chose
 
 ```sh

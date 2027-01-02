@@ -12,6 +12,10 @@ v2 (rollout step 6) adds classes with their own mode (policy ``gated_actions_by_
 ``ruleset_write`` (writes to ``…/rulesets``, ruleset GraphQL mutations). None of them is ever
 plain, so no standing rule covers them; an admin merge is also a ``merge``, so it can't
 escape the merge class's mode.
+
+``pr_approve`` is a call that records a person's judgement on a pull request: an approving
+review, a dismissed review, or a comment that Claude Approvals counts as either
+(``@claude approve``, ``@claude approvals resolve``). Spec: pr-approve-gate/SPEC.md.
 """
 
 from __future__ import annotations
@@ -45,7 +49,8 @@ _LONG_BOOL = frozenset(
      "accept-cascading-deletion-of-private-forks"}
 )  # fmt: skip
 _PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/\d+/?$")
-_GATED_TEXT = re.compile(r"merge|delete|ruleset", re.IGNORECASE)  # generous pre-filter
+# A generous pre-filter.
+_GATED_TEXT = re.compile(r"merge|delete|ruleset|review|@claude", re.IGNORECASE)
 _GRAPHQL_MERGE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge")
 # One command of a list or pipeline. Words are looked for one after the other in each, since a
 # single pattern with a gap (`pr.*merge`) takes quadratic time when the first word repeats.
@@ -65,6 +70,34 @@ _WRITE_TEXT = re.compile(
 )
 _BODY_FLAGS = ("raw-field", "field", "input")
 ADMIN_MERGE = ("merge_admin", "merge")
+# Approvals. A comment holding these words is obeyed as its author's own approval or resolve.
+_CLAUDE_COMMAND = re.compile(r"@claude\s+(?:approve|approvals\s+resolve)\b", re.IGNORECASE)
+_POSTING_COMMANDS = frozenset(
+    (kind, verb) for kind in ("pr", "issue") for verb in ("comment", "review", "close", "reopen")
+)
+_PATH_END = r"(?=$|[\s'\"?#;&|)])"
+_REVIEW_PATH = re.compile(r"/(?:pulls/[^/\s'\"]+/reviews|reviews/[^/\s'\"]+/events)" + _PATH_END)
+_DISMISS_PATH = re.compile(r"/reviews/[^/\s'\"]+/dismissals" + _PATH_END)
+_COMMENT_PATH = re.compile(r"/(?:comments|reviews|replies|events)" + _PATH_END)
+# The exact names: addPullRequestReviewThread and the like only reply.
+_GRAPHQL_REVIEW = re.compile(r"\b(?:add|submit)PullRequestReview\b")
+_GRAPHQL_DISMISS = re.compile(r"\bdismissPullRequestReview\b")
+_GRAPHQL_COMMENT = re.compile(r"\badd(?:Comment|PullRequestReview\w*)\b")
+# `event=APPROVE`, `event: APPROVE`, `"event":"APPROVE"`, also with escaped quotes. Not `$event:`,
+# which declares a GraphQL variable.
+_EVENT = re.compile(r"(?<![\w$])event[\\\"']*\s*[:=]\s*[\\\"']*([^\s,;&|\\\"'})]*)")
+_OTHER_EVENTS = frozenset({"COMMENT", "REQUEST_CHANGES", "DISMISS"})
+_JSON_EVENT = re.compile(r"\"event\\*\"\s*:")
+# An escaped quote opens nothing; reading it first also keeps this linear.
+_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
+_FALSE = frozenset({"0", "f", "F", "false", "FALSE", "False"})  # as gh's flag parser reads it
+_PR_WORD = re.compile(r"(?<![\w-])pr\s")
+_PR_OR_ISSUE_WORD = re.compile(r"(?<![\w-])(?:pr|issue)\s")
+_REVIEW_WORD = re.compile(r"(?<![\w-])review(?![\w-])")
+_POSTING_WORD = re.compile(r"(?<![\w-])(?:comment|review|close|reopen)(?![\w-])")
+_APPROVE_FLAG = re.compile(
+    r"(?<![\w-])(?:--approve(?!=(?:0|[fF]|false|FALSE|False)(?!\w))(?![\w-])|-[cr]*a(?=$|[\s'\"=)`bFR]))"
+)
 _REPO = re.compile(
     r"^(?:https?://)?(?:github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
@@ -153,6 +186,11 @@ def _from_plain(words: tuple[str, ...]) -> GatedAction | None:
         return GatedAction("gh_repo_delete", False, words, target, ("repo_delete",))
     if command[:1] == ("api",):
         return _api(words, call, readable)
+    approves = command == ("pr", "review") and any(
+        name in ("approve", "a") and value not in _FALSE for name, value in call.flags
+    )
+    if approves or (command in _POSTING_COMMANDS and _says_claude_command(words)):
+        return GatedAction(f"gh_{command[0]}_{command[1]}", False, words, None, ("pr_approve",))
     return None
 
 
@@ -197,11 +235,13 @@ def _api(words: tuple[str, ...], call: _Call, readable: bool) -> GatedAction | N
 
 
 def _api_write(words: tuple[str, ...], call: _Call, endpoint: str) -> GatedAction | None:
-    """A ``gh api`` delete or ruleset write (never plain), or None for a read."""
+    """A ``gh api`` delete, ruleset write or approval (never plain), or None for the rest."""
     if endpoint == "graphql":
         classes = ("repo_delete",) if any(_GRAPHQL_REPO_DELETE.search(w) for w in words) else ()
         if any(_GRAPHQL_RULESET.search(w) for w in words):
             classes += ("ruleset_write",)
+        if _graphql_approves(" ".join(words)):
+            classes += ("pr_approve",)
         return GatedAction("gh_api_graphql", False, words, None, classes) if classes else None
     method = _method(call) or ("POST" if call.has(*_BODY_FLAGS) else "GET")
     rulesets = bool(_RULESETS.search(endpoint))
@@ -211,7 +251,41 @@ def _api_write(words: tuple[str, ...], call: _Call, endpoint: str) -> GatedActio
         return GatedAction("gh_api_delete", False, words, None, (*first, "api_delete"))
     if rulesets and method in ("POST", "PUT", "PATCH"):
         return GatedAction("gh_api_ruleset", False, words, None, ("ruleset_write",))
+    # Only the field itself: a review's body may well say "event: click".
+    fields = (*call.values("raw-field"), *call.values("field"))
+    events = [f for f in fields if f.startswith("event=")]
+    if method in ("POST", "PUT", "PATCH") and (
+        _DISMISS_PATH.search(endpoint)
+        or (_COMMENT_PATH.search(endpoint) and _says_claude_command(words))
+        or (
+            _REVIEW_PATH.search(endpoint)
+            and (call.has("input") or _event_approves(" ".join(events)))
+        )
+    ):
+        return GatedAction("gh_api_review", False, words, None, ("pr_approve",))
     return None
+
+
+def _says_claude_command(words: tuple[str, ...]) -> bool:
+    return any(_CLAUDE_COMMAND.search(w) for w in words)
+
+
+def _event_approves(text: str) -> bool:
+    """Whether an event the text shows is, or could be, an approval."""
+    return any(e.upper() not in _OTHER_EVENTS for e in _EVENT.findall(text))
+
+
+def _graphql_approves(text: str) -> bool:
+    if _GRAPHQL_DISMISS.search(text):
+        return True
+    if _GRAPHQL_COMMENT.search(text) and _CLAUDE_COMMAND.search(text):
+        return True
+    if not _GRAPHQL_REVIEW.search(text):
+        return False
+    events = {e.upper() for e in _EVENT.findall(text)}
+    if len(events) > 1:  # `event:$event` is a GraphQL variable; its value is given elsewhere
+        events.discard("$EVENT")
+    return not events <= _OTHER_EVENTS or not events
 
 
 def _method(call: _Call) -> str | None:
@@ -237,6 +311,8 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
         return GatedAction("mcp_merge", False)
     if tool_name.startswith("mcp__") and "delete_repo" in tool_name:
         return GatedAction("mcp_repo_delete", False, classes=("repo_delete",))
+    if tool_name.startswith("mcp__") and _mcp_approves(tool_name.lower(), input_data):
+        return GatedAction("mcp_review", False, classes=("pr_approve",))
     if tool_name != "Bash" or not isinstance(input_data, dict):
         return None
     written = input_data.get("command")
@@ -282,8 +358,60 @@ def find(tool_name: str, input_data: Any) -> GatedAction | None:
     return GatedAction(kind or "text", False, classes=tuple(dict.fromkeys(classes)))
 
 
+def _mcp_approves(name: str, given: Any) -> bool:
+    if "review" in name and "dismiss" in name:
+        return True
+    if not isinstance(given, dict):
+        return False
+    event, body = given.get("event"), given.get("body")
+    if "review" in name and isinstance(event, str) and event.strip().upper() == "APPROVE":
+        return True
+    posts = "review" in name or "comment" in name
+    return posts and isinstance(body, str) and bool(_CLAUDE_COMMAND.search(body))
+
+
+def _in_order(command: str, *patterns: re.Pattern[str]) -> bool:
+    """Whether one command in the text matches each pattern, one after the other.
+
+    Read twice: as written (`bash -c '…'` runs its text), and without quoted text, where a
+    separator inside a message doesn't end the command.
+    """
+    for text in (command, _QUOTED.sub(" _ ", command)):
+        for part in _SEPARATOR.split(text):
+            end = 0
+            for pattern in patterns:
+                m = pattern.search(part, end)
+                if m is None:
+                    break
+                end = m.end()
+            else:
+                return True
+    return False
+
+
+def _approve_text(command: str) -> bool:
+    """An approval in a command that is not one plain gh call."""
+    if _in_order(command, _PR_WORD, _REVIEW_WORD, _APPROVE_FLAG):
+        return True
+    if "graphql" in command and _graphql_approves(command):
+        return True
+    says = bool(_CLAUDE_COMMAND.search(command))
+    if says and _in_order(command, _PR_OR_ISSUE_WORD, _POSTING_WORD):
+        return True
+    curl_body = _followed_by(command, "curl", _CURL_BODY)
+    if not curl_body and not _WRITE_TEXT.search(command):
+        return False
+    if _DISMISS_PATH.search(command) or (says and _COMMENT_PATH.search(command)):
+        return True
+    if not _REVIEW_PATH.search(command):
+        return False
+    # With --input, gh puts `-f event=…` in the URL, so only JSON shows what the body says.
+    unseen = (curl_body or "--input" in command) and not _JSON_EVENT.search(command)
+    return unseen or _event_approves(command)
+
+
 def _write_text(command: str) -> tuple[str | None, list[str]]:
-    """Deletes and ruleset writes in a command that is not one plain gh call: all of them."""
+    """Deletes, ruleset writes and approvals in a command that is not one plain gh call."""
     kind = None
     classes: list[str] = []
     if _REPO_DELETE_TEXT.search(command) or _GRAPHQL_REPO_DELETE.search(command):
@@ -302,4 +430,7 @@ def _write_text(command: str) -> tuple[str | None, list[str]]:
         if rulesets:
             classes.append("ruleset_write")
         classes.append("api_delete")
+    if _approve_text(command):
+        kind = kind or "review_text"
+        classes.append("pr_approve")
     return kind, classes

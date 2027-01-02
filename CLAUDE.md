@@ -402,7 +402,7 @@ Policy `skipped_approvals` (`off`, `log` by default, `enforce`): in advisory mod
 
 ## Ask-Gate Standing Rules (groundwork)
 
-Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. The guard's gated-actions step (policy `gated_actions`, default `log`, plus `gated_actions_by_class` for a mode per class: `merge`, `merge_admin`, `repo_delete`, `api_delete`, `ruleset_write`; see deploy/README.md) consults them for plain merges; the other classes are never covered. The SessionStart hook comes next.
+Rules for the ask-gate (`.specify/features/ask-gate/DESIGN.md` sections 4 to 6) are written in Rego, compiled to Wasm and pinned by SHA-256 in the trust store's `standing_rules` section. The guard's gated-actions step (policy `gated_actions`, default `log`, plus `gated_actions_by_class` for a mode per class: `merge`, `merge_admin`, `repo_delete`, `api_delete`, `ruleset_write`, `pr_approve`; see deploy/README.md) consults them for plain merges; the other classes are never covered. The SessionStart hook comes next.
 
 ```bash
 opa build -t wasm -e phlegyas/askgate/covers -e phlegyas/askgate/rules_for_role \
@@ -498,7 +498,7 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 
 ## Testing Strategy
 
-**5161 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
+**5296 tests passing** (plus one opt-in runtime build test: `PHLEGYAS_RELEASE_TEST=1`).
 
 **Test Files:**
 - `tests/test_tier1_dangerous.py` - Dangerous pattern detection (107 tests)
@@ -529,10 +529,11 @@ See `examples/SLACK_SETUP.md` for full Slack App creation, scopes, Socket Mode c
 - `tests/test_askgate_publish.py` - Ask-gate capture: the Stop hook that writes question events (41 tests)
 - `tests/test_opa_wasm.py` - OPA Wasm evaluator (16 tests)
 - `tests/test_rules_cli.py` - Rules CLI (13 tests)
-- `tests/test_tune.py` - `phlegyas-tune report`: reading the log, counting, guesses, rule checks, no log text by default (212 tests)
+- `tests/test_tune.py` - `phlegyas-tune report`: reading the log, counting, guesses, rule checks, no log text by default (217 tests)
 - `tests/test_tune_draft.py` - `phlegyas-tune draft`: tighten only, keeps the rest, refuses untrusted files, never reads the log (36 tests)
 - `tests/test_gated_actions.py` - Gated actions: finding merges, the guard step (63 tests)
 - `tests/test_gated_actions_classes.py` - Per-class modes, admin merges, deletes, ruleset writes (51 tests)
+- `tests/test_gated_actions_approve.py` - Approving a pull request or dismissing a review as a person (130 tests)
 - `tests/test_skipped_approvals.py` - Unclear calls in sessions that skip approvals (38 tests)
 - `tests/test_readme_hook.py` - The hook documented in the README really blocks (11 tests)
 - `tests/test_setup_cli.py` - `phlegyas-setup`: inspection, order of steps, refusals (81 tests)
@@ -725,7 +726,7 @@ phlegyas/
   cli_output.py            # Shared by the CLIs: escaped text, sudo install steps
   self_test.py             # The guard self-test's sample calls
   tune_log.py              # Reads guard.jsonl for it; every field is untrusted
-  gated_actions.py         # Finds merges (gh pr merge, pulls/N/merge, MCP); guard checks them vs standing rules
+  gated_actions.py         # Finds merges, deletes, ruleset writes and PR approvals; guard checks merges vs standing rules
   hook_blocking.py         # Blocking hook mode: delegation chain, file polling, supervisor notification
   shadow_judge.py          # Follows guard.jsonl; records a judge's verdict on unattended passthroughs (judge.jsonl)
   responder.py             # Answers unattended queue requests in the policy's window (approves; records the judge)

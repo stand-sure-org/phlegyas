@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The guard notices when an agent approves a pull request as you.** An agent that uses your `gh` login can meet a rule that asks for a human review. The new gated class `pr_approve` covers approving or dismissing a review through `gh`, the API or an MCP tool, and the comments that Claude Approvals obeys as yours (`@claude approve`, `@claude approvals resolve`). It starts on `log`, so nothing new is asked or denied. See deploy/README.md for what it can't see.
+
+### Upgrading
+
+- **If your policy has `"gated_actions": "enforce"`, this class is enforced from the upgrade on**, like every class you don't name. To only log it, set `"pr_approve": "log"` in `gated_actions_by_class`.
+- **Name `pr_approve` in the policy only after the new runtime is installed**, and take it out before a rollback. An older runtime ignores a whole policy that names it, including everything you enforce.
+
 ### Fixed
 
 - **The weekly review example has no path to fill in.** `deploy/tune-weekly.plist.example` had a `USER` placeholder in its log paths, and a job loaded with it unchanged never wrote a report. It now writes to your own log folder by itself. If you loaded the old one, copy the new one and load it again. It also creates the log folder if it's missing.
