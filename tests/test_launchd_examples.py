@@ -2,6 +2,7 @@
 
 import plistlib
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -32,12 +33,19 @@ def test_job_asks_fnox_for_the_secret_it_reads_and_no_other(example: str, module
 
 @pytest.mark.unit
 def test_weekly_review_only_reports() -> None:
-    job = plistlib.loads((ROOT / "deploy" / "tune-weekly.plist.example").read_bytes())
-    python, *flags = job["ProgramArguments"]
-    assert python == "/Library/Application Support/Phlegyas/runtime/current/bin/python"
-    assert flags[:3] == ["-I", "-m", "phlegyas.tune"]
+    text = (ROOT / "deploy" / "tune-weekly.plist.example").read_text()
+    assert "USER" not in text  # nothing to fill in, so nothing to forget
+    job = plistlib.loads(text.encode())
+    shell, flag, script = job["ProgramArguments"]
+    assert (shell, flag) == ("/bin/sh", "-c")
 
-    args = tune.build_parser().parse_args(flags[3:])
+    logs = "$HOME/Library/Logs/phlegyas/tune-weekly"
+    words = shlex.split(script)
+    assert words[-4:] == [">>", f"{logs}.txt", "2>>", f"{logs}.err.log"]
+    python = "/Library/Application Support/Phlegyas/runtime/current/bin/python"
+    assert words[:5] == ["exec", python, "-I", "-m", "phlegyas.tune"]
+
+    args = tune.build_parser().parse_args(words[5:-4])
     assert args.func is tune.cmd_report
     assert args.days == 7 and args.examples == 0
     assert "EnvironmentVariables" not in job and job["StartCalendarInterval"]["Weekday"] == 1

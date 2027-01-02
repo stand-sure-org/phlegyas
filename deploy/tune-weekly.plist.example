@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Weekly review (phlegyas.tune report): counts from the last seven days of the guard's log,
      added to the end of tune-weekly.txt. It only reports. Needs runtime 0.16 or later.
-     Replace USER with your short name, copy to
-     ~/Library/LaunchAgents/io.phlegyas.tune-weekly.plist, then:
+     Nothing to fill in: launchd doesn't expand $HOME in its own log paths, so the shell here
+     writes the files. Copy to ~/Library/LaunchAgents/io.phlegyas.tune-weekly.plist, then:
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.phlegyas.tune-weekly.plist
      Mondays at 09:00. If the Mac is asleep then, launchd runs it after it wakes. -->
 <plist version="1.0">
@@ -12,13 +12,9 @@
   <string>io.phlegyas.tune-weekly</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Library/Application Support/Phlegyas/runtime/current/bin/python</string>
-    <string>-I</string>
-    <string>-m</string>
-    <string>phlegyas.tune</string>
-    <string>report</string>
-    <string>--days</string>
-    <string>7</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>exec "/Library/Application Support/Phlegyas/runtime/current/bin/python" -I -m phlegyas.tune report --days 7 &gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.txt" 2&gt;&gt; "$HOME/Library/Logs/phlegyas/tune-weekly.err.log"</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>
@@ -31,9 +27,5 @@
   </dict>
   <key>ProcessType</key>
   <string>Background</string>
-  <key>StandardOutPath</key>
-  <string>/Users/USER/Library/Logs/phlegyas/tune-weekly.txt</string>
-  <key>StandardErrorPath</key>
-  <string>/Users/USER/Library/Logs/phlegyas/tune-weekly.err.log</string>
 </dict>
 </plist>

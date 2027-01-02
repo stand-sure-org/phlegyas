@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The weekly review example has no path to fill in.** `deploy/tune-weekly.plist.example` had a `USER` placeholder in its log paths, and a job loaded with it unchanged never wrote a report. It now writes to your own log folder by itself. If you loaded the old one, copy the new one and load it again.
+
 ## [0.16.1] - 2027-01-02
 
 ### Fixed

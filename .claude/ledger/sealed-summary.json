@@ -11,6 +11,17 @@
       "sealed_at": "2026-12-30T15:13:41.816231+00:00",
       "sealed_by_identity": "11789693+stand-sure@users.noreply.github.com",
       "sealed_by_commit": "70986eee7e511de7022f2a21f49825064f5a28f5"
+    },
+    "78da7d68-f338-44d9-b37e-0a2ad7616d8f": {
+      "branch": "fix/gitleaks-scan-staged",
+      "worktree": "/private/tmp/claude-502/s/219816143954/scratchpad/wt/phlegyas",
+      "started_at": "2026-12-29T21:03:12.807693+00:00",
+      "agent": "claude-code",
+      "chain_hash": "sha256:93d2f22883b918b7ede3a7c8a887091b778b325c5f8e200a64de455f9874b9e2",
+      "sealed": true,
+      "sealed_at": "2027-01-02T16:46:27.069720+00:00",
+      "sealed_by_identity": "11789693+stand-sure@users.noreply.github.com",
+      "sealed_by_commit": "9875fa915c05d88a880266ca1b4ff8fff3801384"
     }
   }
 }
