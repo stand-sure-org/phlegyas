@@ -24,6 +24,8 @@ It reads `~/Library/Logs/phlegyas/guard.jsonl`, changes nothing and prints count
 
 Look at the first line before anything else. If it covers less than a week, say so; a few days can't show what is rare. If the log is rotated, pass the older files too: `report old.jsonl ~/Library/Logs/phlegyas/guard.jsonl`. A log server isn't needed, but raw lines exported from one can be piped to `report -`.
 
+If `~/Library/Logs/phlegyas/tune-weekly.txt` exists, it holds earlier weekly reports (`deploy/tune-weekly.plist.example`): compare the counts with those.
+
 Leave out `--examples` unless the human asks to see calls. It prints text that agents wrote.
 
 ## 2. Explain it

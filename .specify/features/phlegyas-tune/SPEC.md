@@ -1,8 +1,8 @@
 # SPEC: phlegyas-tune
 
-**Version:** 1.1
+**Version:** 1.2
 **Date:** 2027-01-02
-**Changes:** Draft: every copy of a rule goes, a file the guard doesn't trust is refused. Report: lines without a time (from DECISION 1.0).
+**Changes:** Adds the weekly review (from DECISION 1.1).
 
 ## Reading the log
 
@@ -37,6 +37,12 @@
 | NFR-002 | Without `--examples`, no free text from the log is printed. An unknown tier, mode or decision is shown as `other`. | D5 |
 | NFR-003 | With `--examples N`, text is cut, and control, ANSI and bidi characters are escaped. | D5 |
 | NFR-004 | The report prints no configuration and no install command. | D1 |
+
+## Weekly review
+
+| ID | Requirement | Source |
+|----|-------------|--------|
+| FR-020 | `deploy/tune-weekly.plist.example` runs `report --days 7` once a week from the installed runtime and adds the output to a file. It runs nothing else, and never with `--examples`. | D9 |
 
 ## Draft
 

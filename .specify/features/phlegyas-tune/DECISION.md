@@ -1,8 +1,8 @@
 # Decision: phlegyas-tune
 
-**Version:** 1.0
-**Date:** 2027-01-01
-**Changes:** First version.
+**Version:** 1.1
+**Date:** 2027-01-02
+**Changes:** Adds the weekly review (D9).
 
 ## Problem
 
@@ -27,6 +27,7 @@ machine, and then decide.
 | D5 | The report is counts and fixed wording. Log text appears only with `--examples`, clipped and escaped. | An agent may read the report, so log text is a way to inject instructions. |
 | D6 | Likely false alarms are labelled as guesses and lead to no change. | An agent can shape a command to look harmless. |
 | D8 | The report covers: what `enforce` would stop, by class and by session mode; likely false alarms; rules that are too wide; rules not seen in use. It leaves out the guard's self-tests. | Approved scope: these are the questions someone asks before they enforce a check. |
+| D9 | The weekly review is the plain report on a schedule, written to a file. No model runs, and nothing is drafted or proposed. | It must only report. A model would read agents' text with nobody watching (D5). |
 | D7 | `report` ships first, `draft` second. | The report is useful alone and carries no risk of a wrong file. |
 
 ## Alternatives
@@ -39,4 +40,4 @@ machine, and then decide.
 
 ## Out of scope
 
-Changing Tier 1 patterns, proposing allow rules, reading `judge.jsonl`, and the scheduled review.
+Changing Tier 1 patterns, proposing allow rules, and reading `judge.jsonl`.

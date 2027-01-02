@@ -388,6 +388,10 @@ some-log-export | "$R/phlegyas-tune" report -   # one guard line per line
 - `--days` leaves out lines without a valid time and says how many.
 - Your own `safe_bash` rules are run against the logged commands, so a very slow regex can make the report hang. It would slow the guard too; stop the report and fix the rule.
 
+#### A weekly review
+
+`deploy/tune-weekly.plist.example` is a launchd job that runs `report --days 7` every Monday and adds it to `~/Library/Logs/phlegyas/tune-weekly.txt`, so you can compare weeks. It uses no model or network, and only reports. The steps to load it are in the file. If your log is rotated more often than weekly, the first line of each report shows the shorter period.
+
 #### Tighten a setting: `phlegyas-tune draft`
 
 ```bash
